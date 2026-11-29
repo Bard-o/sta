@@ -20,7 +20,14 @@ import {
 import { Glass } from "@/components/ui/glass";
 import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
-import { agruparNumero, pasaLuhn, soloDigitos, tarjetaVencida } from "@/lib/tarjeta";
+import {
+  agruparNumero,
+  pasaLuhn,
+  soloDigitos,
+  tarjetaVencida,
+  vencimientoMaximo,
+  vencimientoMuyLejano,
+} from "@/lib/tarjeta";
 
 const MENSAJE_RED = "No pudimos comunicarnos con el servidor. Intenta de nuevo.";
 
@@ -55,7 +62,11 @@ const esquema = z.object({
   vencimiento: z
     .string()
     .regex(/^(0[1-9]|1[0-2])\/\d{2}$/, "Escribe el vencimiento como MM/AA.")
-    .refine((valor) => !tarjetaVencida(valor), "La tarjeta está vencida."),
+    .refine((valor) => !tarjetaVencida(valor), "La tarjeta está vencida.")
+    .refine(
+      (valor) => !vencimientoMuyLejano(valor),
+      `El vencimiento no puede pasar de ${vencimientoMaximo()}.`,
+    ),
   cvv: z.string().regex(/^\d{3,4}$/, "El CVV debe tener 3 o 4 dígitos."),
 });
 

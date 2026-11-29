@@ -1997,7 +1997,7 @@ export interface components {
       tarjeta_id: number;
       /**
        * Valor
-       * @description COP, entero mayor que 0 (HU-30).
+       * @description COP, entero de 1 a 15.000.000 (HU-30).
        */
       valor: number;
     };
