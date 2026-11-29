@@ -1,6 +1,8 @@
 // Módulo monedero (HU-28 a HU-31). Solo cliente. 4242424242424241 no pasa Luhn; un vencimiento
-// anterior al mes actual está vencido; la tarjeta 23 de lauragomez (**** 1111) venció en 05/26.
+// anterior al mes actual está vencido y uno a más de 10 años no es válido; la tarjeta 23 de
+// lauragomez (**** 1111) venció en 05/26. Cada recarga va de $ 1 a $ 15.000.000.
 import type { Schemas } from "@/api/client";
+import { vencimientoMaximo, vencimientoMuyLejano } from "@/lib/tarjeta";
 import type { TarjetaGuardada } from "../datos-monedero";
 import {
   aMovimiento,
@@ -95,6 +97,13 @@ export const monederoHandlers = [
         }),
       );
     }
+    if (vencimientoMuyLejano(datos.vencimiento)) {
+      return response.untyped(
+        error(422, "tarjeta_invalida", "Revisa los datos de la tarjeta.", {
+          vencimiento: `El vencimiento no puede pasar de ${vencimientoMaximo()}.`,
+        }),
+      );
+    }
     // RNF-12: solo se guardan los últimos 4 dígitos; el número y el CVV se descartan.
     const nueva: TarjetaGuardada = {
       id: nuevoId(),
@@ -128,6 +137,13 @@ export const monederoHandlers = [
       return response.untyped(
         error(422, "datos_invalidos", "Revisa los campos marcados.", {
           valor: "Debe ser mayor que 0.",
+        }),
+      );
+    }
+    if (datos.valor > 15_000_000) {
+      return response.untyped(
+        error(422, "datos_invalidos", "Revisa los campos marcados.", {
+          valor: "Debe ser menor o igual que 15000000.",
         }),
       );
     }

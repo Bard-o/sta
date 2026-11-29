@@ -56,7 +56,8 @@ export function TarjetaViajero({
       fecha_nacimiento: perfil.fecha_nacimiento,
       genero: perfil.genero,
       email: perfil.email,
-      telefono: perfil.telefono ?? "",
+      // El perfil admite espacios y signos; aquí el teléfono es solo de dígitos.
+      telefono: (perfil.telefono ?? "").replace(/\D/g, ""),
     } as const;
     for (const [campo, valor] of Object.entries(ajustes)) {
       setValue(`${prefijo}.${campo}` as `viajeros.${number}.nombres`, valor, {

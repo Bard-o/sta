@@ -58,7 +58,7 @@ Además de los de [`README.md`](README.md) y de la [iteración 1](iteracion-1.md
 | 409 | `reserva_no_vigente` | Pagar una reserva vencida, cancelada o ya pagada (HU-27). Mensaje: «La reserva ya no está vigente: venció, se canceló o ya está pagada.» |
 | 409 | `estado_invalido` | Confirmar o soltar una compra que ya está pagada. Mensaje: «La compra ya está pagada.» |
 | 422 | `rango_invalido` | Un rango con el mínimo mayor que el máximo o la fecha final antes de la inicial, o un regreso con fecha anterior a la ida. Mensaje: «Revisa los rangos marcados.»; `campos` con el extremo que falla. |
-| 422 | `tarjeta_invalida` | El número no pasa el algoritmo de Luhn (RF-46). Mensaje: «Revisa los datos de la tarjeta.»; `campos.numero`: «El número no es válido. Revisa los dígitos.» |
+| 422 | `tarjeta_invalida` | El número no pasa el algoritmo de Luhn (RF-46). Mensaje: «Revisa los datos de la tarjeta.»; `campos.numero`: «El número no es válido. Revisa los dígitos.». También si el vencimiento pasa del mes actual dentro de 10 años: `campos.vencimiento`: «El vencimiento no puede pasar de MM/AA.» |
 | 422 | `tarjeta_vencida` | La tarjeta ya venció: al registrarla (`campos.vencimiento`: «La tarjeta está vencida.») o al recargar con ella (`campos.tarjeta_id`: «La tarjeta está vencida. Elige otra o registra una nueva.»). |
 | 501 | `no_implementado` | El endpoint todavía es un stub. |
 
@@ -639,13 +639,13 @@ Reglas:
 ```
 
 - `numero`: 13 a 19 dígitos, sin espacios (el frontend los quita). Se valida con el algoritmo de Luhn (RF-46).
-- `vencimiento`: `MM/AA`, no anterior al mes actual. `cvv`: 3 o 4 dígitos. `titular`: 1 a 100 caracteres, letras y espacios.
+- `vencimiento`: `MM/AA`, no anterior al mes actual ni posterior al mes actual dentro de 10 años (en 11/26, el máximo es 11/36). `cvv`: 3 o 4 dígitos. `titular`: 1 a 100 caracteres, letras y espacios.
 - Solo se guardan los últimos 4 dígitos y un token simulado. El número completo y el CVV se validan y se descartan: nunca llegan a la base de datos ni a los logs (RNF-12). La respuesta nunca los devuelve.
 - Se puede registrar la misma tarjeta más de una vez.
 
 | HTTP | `codigo` | Cuándo |
 |---|---|---|
-| 422 | `tarjeta_invalida` | `4242 4242 4242 4241` no pasa Luhn. `campos.numero`. |
+| 422 | `tarjeta_invalida` | `4242 4242 4242 4241` no pasa Luhn: `campos.numero`. Un vencimiento a más de 10 años: `campos.vencimiento`. |
 | 422 | `tarjeta_vencida` | `campos.vencimiento`. |
 | 422 | `datos_invalidos` | Formato de `numero`, `vencimiento`, `cvv` o `titular`. |
 
@@ -673,7 +673,7 @@ Reglas:
 { "tarjeta_id": 21, "valor": 500000 }
 ```
 
-- `valor`: entero mayor que 0. No hay tope de negocio (SUP-21); el schema solo rechaza valores de un billón de pesos o más, para no desbordar la base de datos.
+- `valor`: entero de 1 a 15.000.000 por recarga.
 - La recarga se aprueba de forma simulada si la tarjeta es del cliente, no está eliminada y está vigente (RF-47). Registra un movimiento `recarga` con la referencia `**** 1234` y el saldo resultante: una recarga de $ 500.000 aumenta el saldo exactamente en $ 500.000.
 - Si el cliente no tiene tarjetas, el frontend lo lleva a registrar una y vuelve a la recarga. Si llega desde una compra o una reserva con saldo insuficiente, propone el valor faltante y al terminar vuelve a donde estaba (ver [Rutas del frontend](#rutas-del-frontend)).
 
@@ -1137,4 +1137,4 @@ Otros valores que disparan errores:
 
 - Búsqueda: `precio_min` mayor que `precio_max`, o `fecha_hasta`, `hora_hasta` o `duracion_max` menores que su inicio → `rango_invalido`. Regresos de STA-00101 con fecha 14/04/2027 → `rango_invalido`; `vuelo_ida_id=9999` → `404`.
 - Viajeros: un único viajero nacido el 02/05/2012 → `menor_sin_adulto`; nacido el 14/04/2009 cumple 18 el 14/04/2027 y puede viajar solo el 15/04; nacido el 16/04/2009, no.
-- Tarjetas: `4242424242424241` → `tarjeta_invalida`; un vencimiento anterior al mes actual (p. ej. `05/26`) → `tarjeta_vencida`; recargar con la tarjeta 23 → `tarjeta_vencida`; `valor` 0 → `datos_invalidos`. Números válidos: `4242424242424242` (Visa), `5555555555554444` (Mastercard) y `378282246310005` (American Express).
+- Tarjetas: `4242424242424241` → `tarjeta_invalida`; un vencimiento anterior al mes actual (p. ej. `05/26`) → `tarjeta_vencida`; recargar con la tarjeta 23 → `tarjeta_vencida`; `valor` 0 o 15.000.001 → `datos_invalidos`; un vencimiento a más de 10 años (p. ej. `12/99`) → `tarjeta_invalida`. Números válidos: `4242424242424242` (Visa), `5555555555554444` (Mastercard) y `378282246310005` (American Express).

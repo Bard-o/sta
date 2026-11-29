@@ -1111,6 +1111,7 @@ Total: 50 historias (iteración 1: 19 · iteración 2: 12 · iteración 3: 12 ·
 **Observaciones:**
 
 - Datos: tipo (crédito o débito), franquicia, nombre del titular, número, fecha de vencimiento y CVV.
+- El vencimiento llega como máximo al mes actual dentro de 10 años: ninguna tarjeta se emite con más vigencia.
 - El número se valida con el algoritmo de Luhn. Solo se guardan los últimos 4 dígitos y un token simulado; el CVV se valida pero nunca se almacena.
 - La tarjeta se muestra enmascarada (p. ej. \*\*\*\* 1234).
 - Trazabilidad: CU-40 · RF-46, RNF-12.
@@ -1119,6 +1120,7 @@ Total: 50 historias (iteración 1: 19 · iteración 2: 12 · iteración 3: 12 ·
 
 - Un número que no pasa el algoritmo de Luhn es rechazado.
 - Una tarjeta vencida es rechazada.
+- Un vencimiento posterior al mes actual dentro de 10 años es rechazado.
 - Después de registrar 20 tarjetas de prueba, la base de datos y los logs no contienen ningún número completo ni ningún CVV.
 
 **Mockup:** wireframe S23, Registrar tarjeta y recargar. Pantalla compartida con HU-30.
@@ -1168,7 +1170,7 @@ Total: 50 historias (iteración 1: 19 · iteración 2: 12 · iteración 3: 12 ·
 
 **Observaciones:**
 
-- La recarga se aprueba de forma simulada si la tarjeta está vigente. No hay tope de recarga. El valor debe ser un entero mayor que 0.
+- La recarga se aprueba de forma simulada si la tarjeta está vigente. El valor es un entero de $ 1 a $ 15.000.000 por recarga.
 - Si el cliente llega desde una compra con saldo insuficiente, se le muestra el valor faltante y, al terminar, vuelve a la compra.
 - Si no tiene tarjetas registradas, se le pide registrar una (HU-28).
 - Trazabilidad: CU-42 · RF-47, RF-48.
@@ -1176,7 +1178,7 @@ Total: 50 historias (iteración 1: 19 · iteración 2: 12 · iteración 3: 12 ·
 **Criterio de Aceptación:**
 
 - Una recarga de $ 500.000 aumenta el saldo exactamente en $ 500.000 y registra el movimiento con la referencia de la tarjeta.
-- Una recarga con una tarjeta vencida o con un valor menor o igual a 0 es rechazada.
+- Una recarga con una tarjeta vencida, con un valor menor o igual a 0 o mayor que $ 15.000.000 es rechazada.
 - Desde una compra con saldo insuficiente, después de recargar el cliente vuelve a la confirmación de la compra.
 
 **Mockup:** wireframe S23, Registrar tarjeta y recargar. Pantalla compartida con HU-28.

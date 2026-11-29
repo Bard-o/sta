@@ -104,3 +104,21 @@ def test_hu30_rechaza_un_valor_menor_o_igual_a_cero(
     assert error["codigo"] == "datos_invalidos"
     assert error["campos"]["valor"].startswith("Debe ser mayor que 0")
     assert cliente_http.get(RUTA_MONEDERO).json() == {"saldo": 0}
+
+
+def test_hu30_el_tope_por_recarga_es_15_millones(
+    db: Session, client: TestClient, crear_usuario: Callable[..., Any]
+) -> None:
+    """HU-30: se recarga hasta $ 15.000.000; un peso más responde 422 en `campos.valor`."""
+    cliente_http = entrar(client, crear_cliente(db, crear_usuario, "recarga_tope"))
+    tarjeta = registrar_tarjeta(cliente_http)
+
+    excedida = cliente_http.post(
+        RUTA_RECARGAS, json={"tarjeta_id": tarjeta["id"], "valor": 15_000_001}
+    )
+    assert excedida.status_code == 422
+    assert "valor" in error_de(excedida)["campos"]
+
+    tope = cliente_http.post(RUTA_RECARGAS, json={"tarjeta_id": tarjeta["id"], "valor": 15_000_000})
+    assert tope.status_code == 201
+    assert cliente_http.get(RUTA_MONEDERO).json() == {"saldo": 15_000_000}

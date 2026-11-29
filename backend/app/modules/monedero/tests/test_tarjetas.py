@@ -46,6 +46,15 @@ def test_hu28_rechaza_una_tarjeta_vencida() -> None:
     assert exc.value.campos == {"vencimiento": "La tarjeta está vencida."}
 
 
+def test_hu28_rechaza_un_vencimiento_a_mas_de_10_anios() -> None:
+    """HU-28: el vencimiento llega como máximo al mes actual dentro de 10 años (11/36)."""
+    assert service.validar_tarjeta(NUMERO_VISA, "11/36", ahora=AHORA) == "visa"
+    for vencimiento in ("12/36", "12/99"):
+        with pytest.raises(service.TarjetaInvalida) as exc:
+            service.validar_tarjeta(NUMERO_VISA, vencimiento, ahora=AHORA)
+        assert exc.value.campos == {"vencimiento": "El vencimiento no puede pasar de 11/36."}
+
+
 def test_hu28_la_tarjeta_sirve_hasta_el_ultimo_dia_de_su_mes() -> None:
     """HU-28: el mes de vencimiento en curso todavía es válido."""
     assert not service.tarjeta_vencida("11/26", ahora=AHORA)

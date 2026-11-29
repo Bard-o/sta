@@ -22,6 +22,8 @@ from app.modules.monedero.models import Franquicia, Movimiento, Tarjeta
 
 # La tarjeta sirve hasta el último día de su mes de vencimiento, en hora de Colombia.
 _ZONA_NEGOCIO = ZoneInfo("America/Bogota")
+# Ninguna tarjeta se emite con más de 10 años de vigencia: un vencimiento más lejano es un error.
+_ANIOS_MAXIMOS_DE_VIGENCIA = 10
 
 # RNF-17, RF-48: los débitos y créditos de un cliente se serializan con un lock de asesoría
 # por cliente. Es la primera clave del par; la segunda es el id del cliente. Debe ser distinta
@@ -118,6 +120,12 @@ def validar_tarjeta(numero: str, vencimiento: str, *, ahora: datetime | None = N
         raise TarjetaInvalida(campos={"numero": "El número no es válido. Revisa los dígitos."})
     if tarjeta_vencida(vencimiento, ahora=ahora):
         raise TarjetaVencida(campos={"vencimiento": "La tarjeta está vencida."})
+    maximo = _vencimiento_maximo(ahora or datetime.now(UTC))
+    mes, anio = vencimiento.split("/")
+    if (2000 + int(anio), int(mes)) > (maximo.year, maximo.month):
+        raise TarjetaInvalida(
+            campos={"vencimiento": f"El vencimiento no puede pasar de {maximo:%m/%y}."}
+        )
     return franquicia_de(numero)
 
 
@@ -359,6 +367,12 @@ def _vencida(vencimiento: date, ahora: datetime) -> bool:
     """La tarjeta pasó su mes de vencimiento, en hora de Colombia (HU-28)."""
     actual = ahora.astimezone(_ZONA_NEGOCIO)
     return (vencimiento.year, vencimiento.month) < (actual.year, actual.month)
+
+
+def _vencimiento_maximo(ahora: datetime) -> date:
+    """El mes de hoy dentro de 10 años, en hora de Colombia: el vencimiento más lejano aceptado."""
+    actual = ahora.astimezone(_ZONA_NEGOCIO)
+    return date(actual.year + _ANIOS_MAXIMOS_DE_VIGENCIA, actual.month, 1)
 
 
 def _enmascarada(ultimos_4: str) -> str:

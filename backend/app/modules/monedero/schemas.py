@@ -14,8 +14,8 @@ Franquicia = Literal["visa", "mastercard", "amex", "diners", "otra"]
 TipoMovimiento = Literal["recarga", "compra", "reembolso"]
 
 PATRON_NOMBRE_PROPIO = r"^\p{L}[\p{L} '.-]*$"
-# La recarga no tiene tope de negocio (SUP-21): este límite técnico solo evita desbordes.
-MAXIMO_TECNICO_RECARGA = 1_000_000_000_000
+# Tope por recarga: $ 15.000.000.
+MAXIMO_RECARGA = 15_000_000
 
 
 class Monedero(BaseModel):
@@ -53,7 +53,7 @@ class Tarjeta(BaseModel):
 class RecargaEntrada(BaseModel):
     tarjeta_id: int = Field(ge=1)
     valor: int = Field(
-        gt=0, lt=MAXIMO_TECNICO_RECARGA, description="COP, entero mayor que 0 (HU-30)."
+        gt=0, le=MAXIMO_RECARGA, description="COP, entero de 1 a 15.000.000 (HU-30)."
     )
 
 

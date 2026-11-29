@@ -15,13 +15,19 @@ import { cop, pesos } from "@/lib/format";
 import { NOMBRE_FRANQUICIA, NOMBRE_TIPO } from "@/lib/tarjeta";
 
 const MENSAJE_RED = "No pudimos comunicarnos con el servidor. Intenta de nuevo.";
+const MAXIMO_RECARGA = 15_000_000;
 
 const esquema = z.object({
   valor: z
     .string()
     .refine((s) => /\d/.test(s), "Escribe el valor de la recarga.")
     .transform(pesos)
-    .pipe(z.number().min(1, "Debe ser mayor que 0.")),
+    .pipe(
+      z
+        .number()
+        .min(1, "Debe ser mayor que 0.")
+        .max(MAXIMO_RECARGA, `El máximo por recarga es ${cop(MAXIMO_RECARGA)}.`),
+    ),
   tarjeta_id: z.string().min(1, "Elige la tarjeta."),
 });
 
@@ -158,7 +164,11 @@ function FormularioRecarga({
         <form onSubmit={enviar} noValidate className="flex flex-col gap-3">
           {errorGeneral && <Notice tone="danger">{errorGeneral}</Notice>}
 
-          <CampoDinero<Entrada> name="valor" label="Valor" />
+          <CampoDinero<Entrada>
+            name="valor"
+            label="Valor"
+            ayuda={`Máximo ${cop(MAXIMO_RECARGA)} por recarga.`}
+          />
           <CampoLista<Entrada> name="tarjeta_id" label="Desde la tarjeta" opciones={opciones} />
 
           <div className="mt-2 flex flex-col gap-2">

@@ -103,6 +103,7 @@ describe("Recargar monedero (HU-30)", () => {
   it.each([
     ["0", "Debe ser mayor que 0."],
     ["-50000", "Debe ser mayor que 0."],
+    ["15000001", "El máximo por recarga es $ 15.000.000."],
     ["", "Escribe el valor de la recarga."],
   ])("rechaza el valor «%s» sin llamar a la API", async (valor, mensaje) => {
     servidor();
@@ -111,7 +112,8 @@ describe("Recargar monedero (HU-30)", () => {
     const user = userEvent.setup();
     await screen.findByLabelText("Valor");
     if (valor) await user.type(screen.getByLabelText("Valor"), valor);
-    await user.click(screen.getByRole("button", { name: "Recargar" }));
+    // Con un monto válido el botón dice «Recargar $ …».
+    await user.click(screen.getByRole("button", { name: /^Recargar/ }));
 
     expect(await screen.findByText(mensaje)).toBeVisible();
     expect(peticiones("POST", "/api/v1/monedero/recargas")).toHaveLength(0);

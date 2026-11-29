@@ -53,6 +53,21 @@ export function tarjetaVencida(mmaa: string, ahora: Date = new Date()): boolean 
   return 2000 + anio < actual.anio || (2000 + anio === actual.anio && mes < actual.mes);
 }
 
+/** Ninguna tarjeta se emite con más de 10 años de vigencia: el máximo es el mes actual dentro
+ *  de 10 años (MM/AA), igual que en el backend. */
+export function vencimientoMaximo(ahora: Date = new Date()): string {
+  const actual = mesActual(ahora);
+  return `${String(actual.mes).padStart(2, "0")}/${String((actual.anio + 10) % 100).padStart(2, "0")}`;
+}
+
+/** El vencimiento pasa del máximo aceptado (`vencimientoMaximo`). */
+export function vencimientoMuyLejano(mmaa: string, ahora: Date = new Date()): boolean {
+  if (!formatoVencimientoValido(mmaa)) return false;
+  const [mes, anio] = mmaa.split("/").map(Number);
+  const actual = mesActual(ahora);
+  return 2000 + anio > actual.anio + 10 || (2000 + anio === actual.anio + 10 && mes > actual.mes);
+}
+
 export const NOMBRE_TIPO: Record<Schemas["Tarjeta"]["tipo"], string> = {
   credito: "Crédito",
   debito: "Débito",

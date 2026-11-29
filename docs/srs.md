@@ -211,7 +211,7 @@ Supuestos. Son decisiones del equipo sobre puntos que el cliente dejó a su crit
 | SUP-18 | P53 | El nombre de usuario es único en todo el sistema. El documento y el correo son únicos dentro de las cuentas de cliente y dentro de las de administrador, de modo que una misma persona puede tener una cuenta de cada tipo. |
 | SUP-19 | P55 | El enlace de verificación de correo vence en 24 horas y el de restablecimiento de contraseña en 30 minutos. Ambos son de un solo uso. |
 | SUP-20 | P65 / P66 | Los vuelos sin cupo aparecen en los resultados marcados como "agotado". Los resultados se ordenan por precio ascendente por defecto y se paginan de 20 en 20. |
-| SUP-21 | P69 / P70 | La recarga del monedero se hace desde una tarjeta registrada, se aprueba de forma simulada si la tarjeta está vigente y no tiene tope. |
+| SUP-21 | P69 / P70 | La recarga del monedero se hace desde una tarjeta registrada, se aprueba de forma simulada si la tarjeta está vigente. Cada recarga va de $ 1 a $ 15.000.000 (tope del equipo, agregado tras la prueba de casos extremos). |
 | SUP-22 | P72 | Las tarjetas se validan con el algoritmo de Luhn y la fecha de vencimiento. Solo se almacenan los últimos 4 dígitos y un token simulado. El CVV nunca se almacena. |
 | SUP-23 | P75 | El check-in cierra 1 hora antes de la salida, tanto en vuelos nacionales como internacionales. |
 | SUP-24 | P78 | Además del envío por correo (R1), el cliente puede reenviar el pasabordo a su correo desde su cuenta. |

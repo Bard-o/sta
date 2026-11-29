@@ -118,6 +118,21 @@ describe("Registrar tarjeta (HU-28)", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  // HU-28: ninguna tarjeta tiene más de 10 años de vigencia.
+  it("marca un vencimiento a más de 10 años", async () => {
+    responderApi({});
+    renderRutas(rutas, "/monedero/tarjetas/nueva");
+
+    const user = await llenar({ vencimiento: "12/99" });
+    await user.click(screen.getByRole("button", { name: "Registrar tarjeta" }));
+
+    expect(
+      await screen.findByText(/^El vencimiento no puede pasar de \d{2}\/\d{2}\.$/),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Vence")).toHaveAttribute("aria-invalid", "true");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   // HU-28: el error del servidor también se muestra junto al campo.
   it("muestra junto al número el error tarjeta_invalida del servidor", async () => {
     responderApi({
