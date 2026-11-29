@@ -13,11 +13,9 @@ import {
 export type Clase = "economica" | "primera";
 const CLASES: [Clase, ...Clase[]] = ["economica", "primera"];
 
+/** Solo dígitos, sin espacios ni signos: entre 7 y 20. */
 const telefonoObligatorio = (mensaje: string) =>
-  requerido(mensaje, 20).regex(
-    /^[0-9 +()-]{7,20}$/,
-    "Escribe un teléfono válido, con al menos 7 números.",
-  );
+  requerido(mensaje, 20).regex(/^\d{7,20}$/, "Escribe solo números, entre 7 y 20 dígitos.");
 
 /** Un viajero (RF-31): todos los datos son obligatorios, así cada viajero recibe su código de
  *  reserva. Los mensajes dicen qué está mal y cómo corregirlo (IU-07). */

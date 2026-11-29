@@ -161,10 +161,10 @@ const DATOS = {
   Nombres: "Daniel",
   Apellidos: "Arango",
   "Fecha de nacimiento": "1990-08-15",
-  Teléfono: "311 555 0188",
+  Teléfono: "3115550188",
   Correo: "daniel.arango@correo.co",
   "Contacto de emergencia": "Laura Gómez",
-  "Teléfono del contacto": "310 555 0192",
+  "Teléfono del contacto": "3105550192",
 };
 
 async function llenar(n: number, datos: Record<string, string> = DATOS) {
@@ -205,7 +205,7 @@ describe("S17 · Datos de los viajeros y reservar o comprar (HU-24, HU-25, HU-26
     expect(v.getByLabelText("Fecha de nacimiento")).toHaveValue("1995-03-14");
     expect(v.getByLabelText("Género")).toHaveValue("femenino");
     expect(v.getByLabelText("Correo")).toHaveValue("laura.gomez@correo.co");
-    expect(v.getByLabelText("Teléfono")).toHaveValue("310 555 0192");
+    expect(v.getByLabelText("Teléfono")).toHaveValue("3105550192");
   });
 
   it("HU-24: la fecha de nacimiento muestra la edad que tendrá el viajero el día del vuelo", async () => {
@@ -245,6 +245,24 @@ describe("S17 · Datos de los viajeros y reservar o comprar (HU-24, HU-25, HU-26
     expect(llamadas("POST", "/api/v1/reservas")).toHaveLength(0);
   });
 
+  it("los dos teléfonos solo admiten números", async () => {
+    responderApi(base());
+    abrir();
+    await screen.findByRole("group", { name: "Viajero 1" });
+    await llenar(1, {
+      ...DATOS,
+      Teléfono: "(+57) 311-555",
+      "Teléfono del contacto": "310 555 0192",
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Reservar 1 tiquete" }));
+
+    expect(
+      await viajero(1).findAllByText("Escribe solo números, entre 7 y 20 dígitos."),
+    ).toHaveLength(2);
+    expect(llamadas("POST", "/api/v1/reservas")).toHaveLength(0);
+  });
+
   it("HU-24: reservar envía el viaje, muestra hasta cuándo se congela y lleva a Mis viajes", async () => {
     responderApi(base({ [RESERVAR]: { status: 201, body: VIAJE }, [QUITAR]: { status: 204 } }));
     const { router } = abrir();
@@ -268,10 +286,10 @@ describe("S17 · Datos de los viajeros y reservar o comprar (HU-24, HU-25, HU-26
           apellidos: "Arango",
           fecha_nacimiento: "1990-08-15",
           genero: "masculino",
-          telefono: "311 555 0188",
+          telefono: "3115550188",
           email: "daniel.arango@correo.co",
           contacto_nombre: "Laura Gómez",
-          contacto_telefono: "310 555 0192",
+          contacto_telefono: "3105550192",
           clases: ["economica"],
         },
       ],
