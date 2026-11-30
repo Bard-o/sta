@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm, useWatch, type FieldPath } from "react-hook-form";
 import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
@@ -98,6 +98,7 @@ function FormularioViajeros({ seleccion }: { seleccion: SeleccionCarrito }) {
 
   const form = useForm<Entrada, unknown, Datos>({
     resolver: zodResolver(esquema),
+    mode: "onTouched",
     defaultValues: {
       viajeros: Array.from({ length: seleccion.viajeros }, () =>
         viajeroVacio(tramos.map((t) => t.clase)),
@@ -105,6 +106,16 @@ function FormularioViajeros({ seleccion }: { seleccion: SeleccionCarrito }) {
     },
   });
   const viajeros = useWatch({ control: form.control, name: "viajeros" });
+
+  // IU-07: el documento repetido se recalcula cuando cambia cualquier tipo o número ya tocado.
+  const documentos = viajeros.map((v) => `${v.tipo_documento}:${v.numero_documento}`).join("|");
+  useEffect(() => {
+    const campos = form.getValues("viajeros").flatMap((_, indice) => {
+      const campo = `viajeros.${indice}.numero_documento` as FieldPath<Entrada>;
+      return form.getFieldState(campo, form.formState).isTouched ? [campo] : [];
+    });
+    if (campos.length > 0) void form.trigger(campos);
+  }, [documentos, form]);
 
   // Precio de cada tramo con la clase elegida: el del vuelo de hoy, o el de la selección si es
   // la misma clase y el detalle del vuelo todavía no llegó.

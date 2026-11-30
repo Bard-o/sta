@@ -100,6 +100,20 @@ describe("S09 · Editar vuelo (HU-15)", () => {
     });
   });
 
+  // IU-07: la fecha se valida al salir del campo, sin guardar.
+  it("valida la fecha de salida al salir del campo, sin guardar", async () => {
+    servidor();
+    await abrir();
+    const user = userEvent.setup();
+
+    const fecha = screen.getByLabelText("Fecha de salida");
+    await user.clear(fecha);
+    await user.tab();
+
+    expect(await screen.findByText("Escribe la fecha de salida.")).toBeVisible();
+    expect(peticiones(GUARDAR_31)).toHaveLength(0);
+  });
+
   it("si cambia la hora, pide la vista previa para recalcular la llegada", async () => {
     servidor();
     await abrir();

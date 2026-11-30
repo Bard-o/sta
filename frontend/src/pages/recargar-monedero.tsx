@@ -91,6 +91,7 @@ function FormularioRecarga({
   const predeterminada = tarjetas.find((tarjeta) => !tarjeta.vencida) ?? tarjetas[0];
   const form = useForm<Entrada, unknown, Datos>({
     resolver: zodResolver(esquema),
+    mode: "onTouched",
     defaultValues: {
       valor: faltante === null ? "" : cop(faltante),
       tarjeta_id: String(predeterminada.id),

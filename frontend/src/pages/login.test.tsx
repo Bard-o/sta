@@ -56,6 +56,25 @@ describe("Inicio de sesión (HU-03)", () => {
     expect(screen.getByLabelText("Contraseña")).toHaveAttribute("aria-invalid", "true");
   });
 
+  // IU-07: el campo se valida al salir, sin esperar a enviar el formulario.
+  it("valida el usuario al salir del campo, sin enviar", async () => {
+    responderApi({ "GET /api/v1/auth/me": SIN_SESION });
+    renderRutas(rutas, "/login");
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByLabelText("Usuario o correo"));
+    await user.tab();
+
+    expect(await screen.findByText("Escribe tu nombre de usuario o tu correo.")).toBeVisible();
+    expect(screen.queryByText("Escribe tu contraseña.")).not.toBeInTheDocument();
+    const llamadas = vi.mocked(fetch).mock.calls.map(([entrada]) => entrada as Request);
+    expect(
+      llamadas.filter(
+        (r) => r.method === "POST" && new URL(r.url).pathname === "/api/v1/auth/login",
+      ),
+    ).toHaveLength(0);
+  });
+
   // HU-03: una contraseña de solo espacios cuenta como vacía y no llega a la API.
   it("trata una contraseña de solo espacios como vacía, sin llamar a la API", async () => {
     responderApi({ "GET /api/v1/auth/me": SIN_SESION });

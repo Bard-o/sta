@@ -238,6 +238,20 @@ describe("S08 · Programar vuelo (HU-13)", () => {
     await waitFor(() => expect(screen.getByLabelText("Origen", { exact: true })).toHaveValue(""));
   });
 
+  // IU-07: la fecha se valida al salir del campo, sin publicar y sin marcar lo no tocado.
+  it("valida la fecha de salida al salir del campo, sin publicar", async () => {
+    servidor();
+    renderRutas(rutas, "/admin/vuelos/nuevo");
+    const user = userEvent.setup();
+
+    await user.type(await screen.findByLabelText("Fecha de salida"), "2026-05-01");
+    await user.tab();
+
+    expect(await screen.findByText("La fecha de salida no puede ser pasada.")).toBeVisible();
+    expect(screen.queryByText("Elige la ciudad de origen.")).not.toBeInTheDocument();
+    expect(peticiones(PUBLICAR)).toHaveLength(0);
+  });
+
   it.each([
     ["una salida en el pasado", { fecha: "2026-05-01" }, "La fecha de salida no puede ser pasada."],
     ["un precio de 0", { economica: "0" }, "El precio debe ser mayor que 0."],

@@ -152,6 +152,22 @@ describe("S05 · Datos personales (HU-07)", () => {
     expect(await screen.findByText("Verificación de correo")).toBeVisible();
   });
 
+  // IU-07: el correo se valida al salir del campo, sin guardar.
+  it("valida el correo al salir del campo, sin guardar", async () => {
+    servidor();
+    renderRutas(rutas, "/perfil");
+    const user = userEvent.setup();
+
+    const correo = await campo("Correo");
+    await user.clear(correo);
+    await user.type(correo, "laura.gomez");
+    await user.tab();
+
+    expect(await screen.findByText(/Escribe un correo válido/)).toBeVisible();
+    expect(screen.getByLabelText("Correo")).toBeInvalid();
+    expect(peticiones(GUARDAR)).toHaveLength(0);
+  });
+
   it("rechaza un correo que ya usa otra cuenta, junto al campo", async () => {
     servidor();
     responderApi({
@@ -433,6 +449,21 @@ describe("S05 · Contraseña (HU-06)", () => {
 
     expect(await screen.findByText("La contraseña debe tener al menos un número.")).toBeVisible();
     expect(screen.getByText("No coincide con la contraseña nueva.")).toBeVisible();
+    expect(peticiones(CONTRASENA)).toHaveLength(0);
+  });
+
+  // IU-07: la confirmación se valida al salir del campo, sin cambiar la contraseña.
+  it("valida la confirmación al salir del campo, sin cambiar la contraseña", async () => {
+    servidor();
+    renderRutas(rutas, "/perfil");
+    const user = userEvent.setup();
+
+    await user.type(await screen.findByLabelText("Nueva"), "OtraClave99");
+    await user.type(screen.getByLabelText("Repite la nueva"), "OtraClave98");
+    await user.tab();
+
+    expect(await screen.findByText("No coincide con la contraseña nueva.")).toBeVisible();
+    expect(screen.queryByText("Escribe tu contraseña actual.")).not.toBeInTheDocument();
     expect(peticiones(CONTRASENA)).toHaveLength(0);
   });
 

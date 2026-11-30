@@ -140,6 +140,24 @@ describe("HU-12 · Completar el registro de administrador", () => {
     expect(screen.queryByLabelText("Correo")).not.toBeInTheDocument();
   });
 
+  // IU-07: la confirmación se valida al salir del campo, sin enviar y sin marcar lo no tocado.
+  it("valida la confirmación al salir del campo, sin enviar", async () => {
+    responderApi({
+      "GET /api/v1/auth/me": SIN_SESION,
+      [VALIDAR]: { status: 200, body: INVITACION },
+    });
+    renderRutas(rutas, `/completar-registro?token=${TOKEN}`);
+    const user = userEvent.setup();
+
+    await user.type(await screen.findByLabelText("Contraseña"), "MiClave2026");
+    await user.type(screen.getByLabelText("Repite la contraseña"), "OtraClave99");
+    await user.tab();
+
+    expect(await screen.findByText("No coincide con la contraseña.")).toBeVisible();
+    expect(screen.queryByText("Escribe tus nombres.")).not.toBeInTheDocument();
+    expect(peticiones(COMPLETAR)).toHaveLength(0);
+  });
+
   it("completa el registro con el token, sin enviar el correo, y abre la sesión", async () => {
     responderApi({
       "GET /api/v1/auth/me": SIN_SESION,

@@ -95,6 +95,7 @@ export function CampoLugarNacimiento<T extends FieldValues>({
                     setDepartamentoElegido("");
                     field.onChange({ pais, municipio: null, ciudad: null });
                   }}
+                  onBlur={field.onBlur}
                   opciones={opcionesDe(paises.data)}
                   placeholder="Elige el país"
                   cargando={paises.isPending}
@@ -116,6 +117,7 @@ export function CampoLugarNacimiento<T extends FieldValues>({
                         setDepartamentoElegido(codigo);
                         field.onChange({ pais: "CO", municipio: null, ciudad: null });
                       }}
+                      onBlur={field.onBlur}
                       opciones={opcionesDe(departamentos.data)}
                       placeholder="Elige el departamento"
                       cargando={departamentos.isPending}
@@ -134,6 +136,7 @@ export function CampoLugarNacimiento<T extends FieldValues>({
                         setDepartamentoElegido("");
                         field.onChange({ pais: "CO", municipio: codigo, ciudad: null });
                       }}
+                      onBlur={field.onBlur}
                       opciones={opcionesDe(municipios.data)}
                       placeholder={departamento ? "Elige el municipio" : "Elige el departamento"}
                       vacio="Sin municipios."
@@ -155,6 +158,7 @@ export function CampoLugarNacimiento<T extends FieldValues>({
                         ciudad: evento.target.value,
                       })
                     }
+                    onBlur={field.onBlur}
                     placeholder={
                       valor.pais ? "Escribe la ciudad de nacimiento" : "Elige primero el país"
                     }

@@ -48,7 +48,35 @@ export const esquemaViajero = z.object({
   clases: z.array(z.enum(CLASES)).min(1),
 });
 
-export const esquema = z.object({ viajeros: z.array(esquemaViajero).min(1) });
+const esCampoDocumento = (ruta: readonly PropertyKey[] | undefined) =>
+  ruta?.[0] === "viajeros" && (ruta?.[2] === "numero_documento" || ruta?.[2] === "tipo_documento");
+
+const esquemaBase = z.object({ viajeros: z.array(esquemaViajero).min(1) });
+
+/** SUP-10: un mismo documento no puede repetirse entre los viajeros de la solicitud. Se marca
+ *  el viajero posterior y se comparan tipo y número sin distinguir mayúsculas, como en el
+ *  servidor. La regla corre aunque los demás campos del viajero estén vacíos (IU-07). */
+export const esquema = esquemaBase.superRefine(
+  (datos, ctx) => {
+    const vistos = new Map<string, number>();
+    datos.viajeros.forEach((viajero, indice) => {
+      const clave = `${viajero.tipo_documento}:${viajero.numero_documento.trim().toUpperCase()}`;
+      const anterior = vistos.get(clave);
+      if (anterior !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["viajeros", indice, "numero_documento"],
+          message: `Este documento ya está en el viajero ${anterior + 1}.`,
+        });
+        return;
+      }
+      vistos.set(clave, indice);
+    });
+  },
+  {
+    when: (payload) => payload.issues.every((iss) => !esCampoDocumento(iss.path)),
+  },
+);
 
 export type Entrada = z.input<typeof esquema>;
 export type Datos = z.output<typeof esquema>;

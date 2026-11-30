@@ -30,6 +30,12 @@ const precio = (mensaje: string) =>
     .transform(pesos)
     .pipe(z.number().min(1, "El precio debe ser mayor que 0."));
 
+/** `when` de una regla cruzada: corre salvo que alguno de sus campos ya tenga error. */
+const sinProblemasEn =
+  (...campos: string[]) =>
+  (payload: { issues: { path?: PropertyKey[] }[] }) =>
+    payload.issues.every((iss) => !campos.includes(String(iss.path?.[0])));
+
 export const esquema = z
   .object({
     origen: z.string().min(1, "Elige la ciudad de origen."),
@@ -43,28 +49,73 @@ export const esquema = z
     desde: z.string(),
     hasta: z.string(),
   })
-  .superRefine((d, ctx) => {
-    const error = (path: string, message: string) =>
-      ctx.addIssue({ code: "custom", path: [path], message });
-
-    if (d.origen && d.origen === d.destino)
-      error("destino", "El destino debe ser distinto del origen.");
-
-    if (!d.repite) {
-      if (!d.fecha_salida) error("fecha_salida", "Escribe la fecha de salida.");
+  // IU-07: cada regla cruzada corre aunque otra tenga error, salvo que alguno de sus propios
+  // campos haya fallado. Así, al salir de un campo, su error aparece sin esperar al resto.
+  .refine((d) => !(d.origen && d.origen === d.destino), {
+    message: "El destino debe ser distinto del origen.",
+    path: ["destino"],
+    when: sinProblemasEn("origen", "destino"),
+  })
+  .superRefine(
+    (d, ctx) => {
+      if (d.repite) return;
+      if (!d.fecha_salida)
+        ctx.addIssue({
+          code: "custom",
+          path: ["fecha_salida"],
+          message: "Escribe la fecha de salida.",
+        });
       else if (d.fecha_salida < hoy())
-        error("fecha_salida", "La fecha de salida no puede ser pasada.");
-      return;
-    }
-    if (d.dias.length === 0) error("dias", "Elige al menos un día de la semana.");
-    if (!d.desde) error("desde", "Escribe desde qué fecha se repite.");
-    if (!d.hasta) error("hasta", "Escribe hasta qué fecha se repite.");
-    else if (d.desde && d.hasta < d.desde) {
-      error("hasta", "La fecha final no puede ser anterior a la inicial.");
-    } else if (d.hasta > maximoHasta()) {
-      error("hasta", "Máximo 12 meses desde hoy.");
-    }
-  });
+        ctx.addIssue({
+          code: "custom",
+          path: ["fecha_salida"],
+          message: "La fecha de salida no puede ser pasada.",
+        });
+    },
+    { when: sinProblemasEn("fecha_salida") },
+  )
+  .superRefine(
+    (d, ctx) => {
+      if (d.repite && d.dias.length === 0)
+        ctx.addIssue({
+          code: "custom",
+          path: ["dias"],
+          message: "Elige al menos un día de la semana.",
+        });
+    },
+    { when: sinProblemasEn("dias") },
+  )
+  .superRefine(
+    (d, ctx) => {
+      if (d.repite && !d.desde)
+        ctx.addIssue({
+          code: "custom",
+          path: ["desde"],
+          message: "Escribe desde qué fecha se repite.",
+        });
+    },
+    { when: sinProblemasEn("desde") },
+  )
+  .superRefine(
+    (d, ctx) => {
+      if (!d.repite) return;
+      if (!d.hasta)
+        ctx.addIssue({
+          code: "custom",
+          path: ["hasta"],
+          message: "Escribe hasta qué fecha se repite.",
+        });
+      else if (d.desde && d.hasta < d.desde)
+        ctx.addIssue({
+          code: "custom",
+          path: ["hasta"],
+          message: "La fecha final no puede ser anterior a la inicial.",
+        });
+      else if (d.hasta > maximoHasta())
+        ctx.addIssue({ code: "custom", path: ["hasta"], message: "Máximo 12 meses desde hoy." });
+    },
+    { when: sinProblemasEn("hasta") },
+  );
 
 export type Entrada = z.input<typeof esquema>;
 export type Datos = z.output<typeof esquema>;

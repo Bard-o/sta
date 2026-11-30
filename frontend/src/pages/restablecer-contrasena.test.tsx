@@ -51,6 +51,19 @@ describe("S04 · Paso 1: pedir el enlace (HU-05)", () => {
     expect(peticiones(SOLICITAR)).toHaveLength(0);
   });
 
+  // IU-07: el correo se valida al salir del campo, sin enviar.
+  it("valida el correo al salir del campo, sin enviar", async () => {
+    responderApi({});
+    renderRutas(rutas, "/restablecer-contrasena");
+    const user = userEvent.setup();
+
+    await user.type(await screen.findByLabelText("Correo de la cuenta"), "laura.gomez");
+    await user.tab();
+
+    expect(await screen.findByText(/Escribe un correo válido/)).toBeVisible();
+    expect(peticiones(SOLICITAR)).toHaveLength(0);
+  });
+
   it("si el servidor falla, lo dice sin mostrar el mensaje de éxito", async () => {
     responderApi({
       [SOLICITAR]: {
@@ -131,6 +144,20 @@ describe("S04 · Paso 2: contraseña nueva desde el enlace (HU-05)", () => {
     responderApi({});
     renderRutas(rutas, "/restablecer-contrasena?token=abc123");
     await escribirNueva("OtraClave99", "OtraClave98");
+
+    expect(await screen.findByText("No coincide con la contraseña nueva.")).toBeVisible();
+    expect(peticiones(CONFIRMAR)).toHaveLength(0);
+  });
+
+  // IU-07: la confirmación se valida al salir del campo, sin enviar.
+  it("valida la confirmación al salir del campo, sin enviar", async () => {
+    responderApi({});
+    renderRutas(rutas, "/restablecer-contrasena?token=abc123");
+    const user = userEvent.setup();
+
+    await user.type(await screen.findByLabelText("Contraseña nueva"), "OtraClave99");
+    await user.type(screen.getByLabelText("Repite la contraseña"), "OtraClave98");
+    await user.tab();
 
     expect(await screen.findByText("No coincide con la contraseña nueva.")).toBeVisible();
     expect(peticiones(CONFIRMAR)).toHaveLength(0);

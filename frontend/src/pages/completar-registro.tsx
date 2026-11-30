@@ -1,3 +1,4 @@
+import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, type FieldPath } from "react-hook-form";
 import { useNavigate, useSearchParams } from "react-router";
 import { z } from "zod";
@@ -82,11 +83,16 @@ const esquema = z
   .refine((datos) => datos.contrasena === datos.confirmacion, {
     path: ["confirmacion"],
     message: "No coincide con la contraseña.",
+    when: ({ value }) => {
+      const datos = value as { contrasena: string; confirmacion: string };
+      return Boolean(datos.contrasena && datos.confirmacion);
+    },
   });
 
-type Datos = z.input<typeof esquema>;
+type Entrada = z.input<typeof esquema>;
+type Datos = z.output<typeof esquema>;
 
-const CAMPOS: FieldPath<Datos>[] = [
+const CAMPOS: FieldPath<Entrada>[] = [
   "tipo_documento",
   "numero_documento",
   "nombres",
@@ -120,7 +126,9 @@ export function CompletarRegistroPage() {
   const validacion = useValidarInvitacion(token);
   const completar = useCompletarInvitacion();
   const navegar = useNavigate();
-  const form = useForm<Datos>({
+  const form = useForm<Entrada, unknown, Datos>({
+    resolver: zodResolver(esquema),
+    mode: "onTouched",
     defaultValues: {
       tipo_documento: "CC",
       numero_documento: "",
@@ -137,22 +145,12 @@ export function CompletarRegistroPage() {
 
   const enviar = form.handleSubmit((datos) => {
     if (!token || !validacion.data) return;
-    const resultado = esquema.safeParse(datos);
-    if (!resultado.success) {
-      for (const problema of resultado.error.issues) {
-        const campo = problema.path[0];
-        if (typeof campo === "string") {
-          form.setError(campo as FieldPath<Datos>, { message: problema.message });
-        }
-      }
-      return;
-    }
     const cuerpo: Schemas["CompletarInvitacionEntrada"] = {
-      ...resultado.data,
+      ...datos,
       token,
       // El wireframe no pide teléfono; el contrato lo deja opcional.
       telefono: null,
-      genero: resultado.data.genero as Schemas["CompletarInvitacionEntrada"]["genero"],
+      genero: datos.genero as Schemas["CompletarInvitacionEntrada"]["genero"],
     };
     completar.mutate(cuerpo, {
       onSuccess: () => navegar(INICIO_ROL.admin, { replace: true }),
@@ -160,8 +158,11 @@ export function CompletarRegistroPage() {
         if (!(error instanceof ApiError)) return;
         // IU-07: el error de cada campo se muestra junto a ese campo.
         for (const [campo, mensaje] of Object.entries(error.campos)) {
-          if (CAMPOS.includes(campo as FieldPath<Datos>) || campo.startsWith("lugar_nacimiento.")) {
-            form.setError(campo as FieldPath<Datos>, { message: mensaje });
+          if (
+            CAMPOS.includes(campo as FieldPath<Entrada>) ||
+            campo.startsWith("lugar_nacimiento.")
+          ) {
+            form.setError(campo as FieldPath<Entrada>, { message: mensaje });
           }
         }
       },

@@ -119,6 +119,20 @@ describe("Recargar monedero (HU-30)", () => {
     expect(peticiones("POST", "/api/v1/monedero/recargas")).toHaveLength(0);
   });
 
+  // IU-07: el valor se valida al salir del campo, sin recargar.
+  it("valida el máximo de la recarga al salir del campo, sin recargar", async () => {
+    servidor();
+    renderRutas(rutas, "/monedero/recargar");
+    const user = userEvent.setup();
+
+    await user.type(await screen.findByLabelText("Valor"), "15000001");
+    await user.tab();
+
+    expect(await screen.findByText("El máximo por recarga es $ 15.000.000.")).toBeVisible();
+    expect(screen.getByLabelText("Valor")).toBeInvalid();
+    expect(peticiones("POST", "/api/v1/monedero/recargas")).toHaveLength(0);
+  });
+
   // HU-30: recargar con una tarjeta vencida muestra el error del servidor junto a la tarjeta.
   it("muestra junto a la tarjeta el error tarjeta_vencida del servidor", async () => {
     servidor({

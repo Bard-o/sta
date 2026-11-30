@@ -1,5 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useForm } from "react-hook-form";
+import { useEffect } from "react";
+import { useForm, useWatch } from "react-hook-form";
 import { Link, useSearchParams } from "react-router";
 import { z } from "zod";
 import { ApiError } from "@/api/client";
@@ -49,6 +50,7 @@ function SolicitarEnlace() {
   const solicitud = useSolicitarRestablecimiento();
   const form = useForm<z.input<typeof esquemaCorreo>, unknown, z.output<typeof esquemaCorreo>>({
     resolver: zodResolver(esquemaCorreo),
+    mode: "onTouched",
     defaultValues: { email: "" },
   });
 
@@ -107,6 +109,10 @@ const esquemaNueva = z
   .refine((d) => d.contrasena_nueva === d.confirmacion, {
     path: ["confirmacion"],
     message: "No coincide con la contraseña nueva.",
+    when: ({ value }) => {
+      const datos = value as { contrasena_nueva: string; confirmacion: string };
+      return Boolean(datos.contrasena_nueva && datos.confirmacion);
+    },
   });
 
 type DatosNueva = z.infer<typeof esquemaNueva>;
@@ -115,8 +121,17 @@ function NuevaContrasena({ token }: { token: string }) {
   const confirmacion = useConfirmarRestablecimiento();
   const form = useForm<DatosNueva>({
     resolver: zodResolver(esquemaNueva),
+    mode: "onTouched",
     defaultValues: { contrasena_nueva: "", confirmacion: "" },
   });
+
+  // IU-07: si se corrige la contraseña nueva, la confirmación ya tocada se vuelve a comparar.
+  const contrasenaNueva = useWatch({ control: form.control, name: "contrasena_nueva" });
+  useEffect(() => {
+    if (form.getFieldState("confirmacion", form.formState).isTouched) {
+      void form.trigger("confirmacion");
+    }
+  }, [contrasenaNueva, form]);
 
   const enviar = form.handleSubmit((datos) =>
     confirmacion.mutate(

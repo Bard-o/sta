@@ -58,6 +58,7 @@ function Formulario({ vuelo }: { vuelo: VueloAdmin }) {
   const editar = useEditarVuelo(vuelo.id);
   const form = useForm<Entrada, unknown, Datos>({
     resolver: zodResolver(esquema),
+    mode: "onTouched",
     defaultValues: datosIniciales(vuelo),
   });
 

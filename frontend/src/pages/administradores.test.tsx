@@ -106,6 +106,22 @@ const lista = (items: Schemas["AdministradorSalida"][] = ADMINISTRADORES) => ({
 });
 
 describe("S06 · Invitar administradores (HU-10)", () => {
+  // IU-07: el campo se valida al salir, sin esperar a enviar la invitación.
+  it("valida el nombre de usuario al salir del campo, sin invitar", async () => {
+    responderApi({ [SESION]: sesionDe(ROOT), [LISTA]: lista() });
+    renderRutas(rutas, "/root/administradores");
+    const user = userEvent.setup();
+
+    const usuario = await screen.findByLabelText("Nombre de usuario");
+    await user.type(usuario, "ab");
+    await user.tab();
+
+    expect(
+      await screen.findByText("Usa de 3 a 50 letras, números, punto, guion o guion bajo."),
+    ).toBeVisible();
+    expect(peticiones(CREAR)).toHaveLength(0);
+  });
+
   it("envía usuario y correo, sin contraseña, y muestra la invitación pendiente", async () => {
     let creado = false;
     responderApi({

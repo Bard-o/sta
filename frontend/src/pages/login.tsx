@@ -30,6 +30,7 @@ export function LoginPage() {
   const sesionVencida = useSesionVencida();
   const form = useForm<Datos>({
     resolver: zodResolver(esquema),
+    mode: "onTouched",
     defaultValues: { usuario: "", contrasena: "" },
   });
 

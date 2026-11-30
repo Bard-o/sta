@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
@@ -84,9 +84,18 @@ function Formulario({ vuelo }: { vuelo: VueloAdmin }) {
   const crear = useCrearPromocion(vuelo.id);
   const form = useForm<Entrada, unknown, Datos>({
     resolver: zodResolver(esquema),
+    mode: "onTouched",
     defaultValues: VACIO,
   });
   const valores = useWatch({ control: form.control }) as Entrada;
+
+  // IU-07: si cambia el inicio, se vuelve a comparar el fin cuando ya se había tocado.
+  const inicio = valores.inicio;
+  useEffect(() => {
+    if (form.getFieldState("fin", form.formState).isTouched) {
+      void form.trigger("fin");
+    }
+  }, [inicio, form]);
 
   const publicar = form.handleSubmit((datos) =>
     crear.mutate(aEntradaApi(datos), {

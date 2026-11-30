@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { ApiError } from "@/api/client";
@@ -44,11 +44,20 @@ export function ProgramarVueloPage() {
   const [resumen, setResumen] = useState<{ serie: SerieSalida; dias: string[] }>();
   const form = useForm<Entrada, unknown, Datos>({
     resolver: zodResolver(esquema),
+    mode: "onTouched",
     defaultValues: VACIO,
   });
 
   const valores = useWatch({ control: form.control }) as Entrada;
   const repite = valores.repite;
+
+  // IU-07: si cambia «desde», se vuelve a comparar «hasta» cuando ya se había tocado.
+  const desde = valores.desde;
+  useEffect(() => {
+    if (form.getFieldState("hasta", form.formState).isTouched) {
+      void form.trigger("hasta");
+    }
+  }, [desde, form]);
   const parseado = esquema.safeParse(valores);
   const vista: Vista = parseado.success
     ? repite
