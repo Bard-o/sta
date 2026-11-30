@@ -98,6 +98,7 @@ export function AdministradoresPage() {
 
   const form = useForm<Datos>({
     resolver: zodResolver(esquema),
+    mode: "onTouched",
     defaultValues: { nombre_usuario: "", email: "" },
   });
 

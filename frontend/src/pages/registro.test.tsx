@@ -184,6 +184,54 @@ describe("S01 · Registro de cliente (HU-01)", () => {
     expect(peticiones(REGISTRO)).toHaveLength(0);
   });
 
+  // IU-07: la confirmación se valida al salir del campo, sin enviar y sin marcar lo no tocado.
+  it("marca la confirmación distinta al salir del campo, sin enviar", async () => {
+    responderApi(ok);
+    renderRutas(rutas, "/registro");
+    const user = userEvent.setup();
+
+    await user.type(await screen.findByLabelText("Contraseña"), "Clave1234");
+    await user.type(screen.getByLabelText("Confirmar contraseña"), "Clave9999");
+    await user.tab();
+
+    expect(await screen.findByText("Las contraseñas no coinciden.")).toBeVisible();
+    expect(screen.getByLabelText("Confirmar contraseña")).toBeInvalid();
+    expect(screen.queryByText("Escribe tus nombres.")).not.toBeInTheDocument();
+    expect(peticiones(REGISTRO)).toHaveLength(0);
+  });
+
+  // IU-07: al corregir cualquiera de las dos, la confirmación ya tocada se vuelve a comparar.
+  it("quita el error de confirmación al corregir cualquiera de las dos contraseñas", async () => {
+    responderApi(ok);
+    renderRutas(rutas, "/registro");
+    const user = userEvent.setup();
+
+    const contrasena = await screen.findByLabelText("Contraseña");
+    const confirmar = screen.getByLabelText("Confirmar contraseña");
+    await user.type(contrasena, "Clave1234");
+    await user.type(confirmar, "Clave9999");
+    await user.tab();
+    expect(await screen.findByText("Las contraseñas no coinciden.")).toBeVisible();
+
+    await user.clear(confirmar);
+    await user.type(confirmar, "Clave1234");
+    await waitFor(() =>
+      expect(screen.queryByText("Las contraseñas no coinciden.")).not.toBeInTheDocument(),
+    );
+
+    await user.clear(confirmar);
+    await user.type(confirmar, "Otra9999");
+    await user.tab();
+    expect(await screen.findByText("Las contraseñas no coinciden.")).toBeVisible();
+
+    await user.clear(contrasena);
+    await user.type(contrasena, "Otra9999");
+    await waitFor(() =>
+      expect(screen.queryByText("Las contraseñas no coinciden.")).not.toBeInTheDocument(),
+    );
+    expect(peticiones(REGISTRO)).toHaveLength(0);
+  });
+
   // RF-03: nombres compuestos y apellidos con apóstrofo son válidos.
   it("acepta nombres compuestos y apellidos con apóstrofo", async () => {
     responderApi(ok);

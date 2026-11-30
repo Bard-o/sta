@@ -83,6 +83,7 @@ export function NuevaTarjetaPage() {
 
   const form = useForm<Entrada, unknown, Datos>({
     resolver: zodResolver(esquema),
+    mode: "onTouched",
     defaultValues: { tipo: "credito", numero: "", titular: "", vencimiento: "", cvv: "" },
   });
 

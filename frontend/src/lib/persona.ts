@@ -75,46 +75,53 @@ export const lugarNacimiento = z
     municipio: z.string().nullable(),
     ciudad: z.string().nullable(),
   })
-  .superRefine((lugar, ctx) => {
-    if (lugar.pais === PAIS_COLOMBIA) {
-      if (!lugar.municipio) {
+  .superRefine(
+    (lugar, ctx) => {
+      if (lugar.pais === PAIS_COLOMBIA) {
+        if (!lugar.municipio) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["municipio"],
+            message: "Elige el municipio de nacimiento.",
+          });
+        }
+        if (lugar.ciudad?.trim()) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["ciudad"],
+            message: "Si naciste en Colombia, elige el municipio y deja la ciudad vacía.",
+          });
+        }
+        return;
+      }
+      if (lugar.municipio) {
         ctx.addIssue({
           code: "custom",
           path: ["municipio"],
-          message: "Elige el municipio de nacimiento.",
+          message: "El municipio solo aplica si el país es Colombia.",
         });
       }
-      if (lugar.ciudad?.trim()) {
+      const ciudad = lugar.ciudad?.trim() ?? "";
+      if (!ciudad) {
         ctx.addIssue({
           code: "custom",
           path: ["ciudad"],
-          message: "Si naciste en Colombia, elige el municipio y deja la ciudad vacía.",
+          message: "Escribe la ciudad de nacimiento.",
+        });
+      } else if (ciudad.length > 120) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["ciudad"],
+          message: "Usa como máximo 120 caracteres.",
         });
       }
-      return;
-    }
-    if (lugar.municipio) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["municipio"],
-        message: "El municipio solo aplica si el país es Colombia.",
-      });
-    }
-    const ciudad = lugar.ciudad?.trim() ?? "";
-    if (!ciudad) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["ciudad"],
-        message: "Escribe la ciudad de nacimiento.",
-      });
-    } else if (ciudad.length > 120) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["ciudad"],
-        message: "Usa como máximo 120 caracteres.",
-      });
-    }
-  })
+    },
+    {
+      // IU-07: la regla corre aunque otro campo del formulario tenga error; solo espera a que
+      // el país (del que dependen municipio y ciudad) sea válido.
+      when: (payload) => payload.issues.every((iss) => iss.path?.[0] !== "pais"),
+    },
+  )
   .transform((lugar) => ({
     pais: lugar.pais,
     municipio: lugar.pais === PAIS_COLOMBIA ? lugar.municipio : null,

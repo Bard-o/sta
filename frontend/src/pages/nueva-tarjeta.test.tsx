@@ -133,6 +133,23 @@ describe("Registrar tarjeta (HU-28)", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  // IU-07: el vencimiento se valida al salir del campo, sin enviar.
+  it("valida el vencimiento al salir del campo, sin enviar", async () => {
+    responderApi({});
+    renderRutas(rutas, "/monedero/tarjetas/nueva");
+    const user = userEvent.setup();
+
+    const vence = await screen.findByLabelText("Vence");
+    await user.type(vence, "12/99");
+    await user.tab();
+
+    expect(
+      await screen.findByText(/^El vencimiento no puede pasar de \d{2}\/\d{2}\.$/),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Vence")).toHaveAttribute("aria-invalid", "true");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   // HU-28: el error del servidor también se muestra junto al campo.
   it("muestra junto al número el error tarjeta_invalida del servidor", async () => {
     responderApi({

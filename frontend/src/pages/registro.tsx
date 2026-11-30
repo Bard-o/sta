@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useState } from "react";
-import { useForm, type FieldPath } from "react-hook-form";
+import { useEffect, useState } from "react";
+import { useForm, useWatch, type FieldPath } from "react-hook-form";
 import { Link } from "react-router";
 import { z } from "zod";
 import { ApiError } from "@/api/client";
@@ -56,6 +56,12 @@ const esquema = z
   .refine((d) => d.contrasena === d.confirmar_contrasena, {
     message: "Las contraseñas no coinciden.",
     path: ["confirmar_contrasena"],
+    // IU-07: la comparación se valida al salir del campo aunque el resto del formulario esté
+    // vacío; solo espera a que las dos contraseñas tengan algún valor.
+    when: ({ value }) => {
+      const datos = value as { contrasena: string; confirmar_contrasena: string };
+      return Boolean(datos.contrasena && datos.confirmar_contrasena);
+    },
   });
 
 type Entrada = z.input<typeof esquema>;
@@ -70,6 +76,7 @@ export function RegistroPage() {
   const [errorImagen, setErrorImagen] = useState<string>();
   const form = useForm<Entrada, unknown, Datos>({
     resolver: zodResolver(esquema),
+    mode: "onTouched",
     defaultValues: {
       tipo_documento: "CC",
       numero_documento: "",
@@ -86,6 +93,14 @@ export function RegistroPage() {
       acepta_politica: false,
     },
   });
+
+  // IU-07: si la persona corrige la contraseña, la confirmación ya tocada se vuelve a comparar.
+  const contrasena = useWatch({ control: form.control, name: "contrasena" });
+  useEffect(() => {
+    if (form.getFieldState("confirmar_contrasena", form.formState).isTouched) {
+      void form.trigger("confirmar_contrasena");
+    }
+  }, [contrasena, form]);
 
   const enviar = form.handleSubmit((entrada) => {
     const { confirmar_contrasena, ...datos } = entrada;

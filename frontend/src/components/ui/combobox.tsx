@@ -23,6 +23,8 @@ type Props = {
   cargando?: boolean;
   disabled?: boolean;
   invalido?: boolean;
+  /** Se llama al cerrar la lista, para que el formulario valide el campo al salir (IU-07). */
+  onBlur?: () => void;
   "aria-describedby"?: string;
   "aria-labelledby"?: string;
 };
@@ -41,6 +43,7 @@ export function Combobox({
   cargando = false,
   disabled = false,
   invalido = false,
+  onBlur,
   "aria-describedby": descritoPor,
   "aria-labelledby": etiquetadoPor,
 }: Props) {
@@ -55,7 +58,13 @@ export function Combobox({
   };
 
   return (
-    <Popover open={abierto} onOpenChange={setAbierto}>
+    <Popover
+      open={abierto}
+      onOpenChange={(nuevo) => {
+        setAbierto(nuevo);
+        if (!nuevo) onBlur?.();
+      }}
+    >
       <PopoverTrigger asChild>
         <button
           id={id}

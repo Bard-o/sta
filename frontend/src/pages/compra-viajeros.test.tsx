@@ -263,6 +263,48 @@ describe("S17 · Datos de los viajeros y reservar o comprar (HU-24, HU-25, HU-26
     expect(llamadas("POST", "/api/v1/reservas")).toHaveLength(0);
   });
 
+  // IU-07: el teléfono se valida al salir del campo, sin reservar y sin marcar lo no tocado.
+  it("valida el teléfono al salir del campo, sin reservar", async () => {
+    responderApi(base());
+    abrir();
+    await screen.findByRole("group", { name: "Viajero 1" });
+    const user = userEvent.setup();
+
+    const telefono = viajero(1).getByLabelText("Teléfono");
+    await user.type(telefono, "(+57) 311");
+    await user.tab();
+
+    expect(
+      await viajero(1).findByText("Escribe solo números, entre 7 y 20 dígitos."),
+    ).toBeVisible();
+    expect(viajero(1).queryByText("Escribe los nombres del viajero.")).toBeNull();
+    expect(llamadas("POST", "/api/v1/reservas")).toHaveLength(0);
+  });
+
+  // SUP-10 / IU-07: el documento repetido se marca al salir del campo y se quita al corregirlo.
+  it("marca el documento repetido entre viajeros y lo quita al corregirlo", async () => {
+    responderApi(base({ [CARRITO]: carritoCon({ ...SIMPLE, viajeros: 2 }) }));
+    abrir();
+    await screen.findByRole("group", { name: "Viajero 2" });
+    const user = userEvent.setup();
+
+    const documento1 = viajero(1).getByLabelText("Número de documento");
+    const documento2 = viajero(2).getByLabelText("Número de documento");
+    await user.type(documento1, "1088999000");
+    await user.tab();
+    await user.type(documento2, "1088999000");
+    await user.tab();
+
+    expect(await viajero(2).findByText("Este documento ya está en el viajero 1.")).toBeVisible();
+
+    await user.clear(documento1);
+    await user.type(documento1, "1088999001");
+    await waitFor(() =>
+      expect(viajero(2).queryByText("Este documento ya está en el viajero 1.")).toBeNull(),
+    );
+    expect(llamadas("POST", "/api/v1/reservas")).toHaveLength(0);
+  });
+
   it("HU-24: reservar envía el viaje, muestra hasta cuándo se congela y lleva a Mis viajes", async () => {
     responderApi(base({ [RESERVAR]: { status: 201, body: VIAJE }, [QUITAR]: { status: 204 } }));
     const { router } = abrir();

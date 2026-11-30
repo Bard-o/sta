@@ -1,5 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useForm } from "react-hook-form";
+import { useEffect } from "react";
+import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 import { ApiError } from "@/api/client";
@@ -20,6 +21,10 @@ const esquema = z
   .refine((d) => d.contrasena_nueva === d.confirmacion, {
     path: ["confirmacion"],
     message: "No coincide con la contraseña nueva.",
+    when: ({ value }) => {
+      const datos = value as { contrasena_nueva: string; confirmacion: string };
+      return Boolean(datos.contrasena_nueva && datos.confirmacion);
+    },
   });
 
 type Datos = z.infer<typeof esquema>;
@@ -29,7 +34,19 @@ const VACIO: Datos = { contrasena_actual: "", contrasena_nueva: "", confirmacion
  *  `principal` pinta el botón como la acción de la vista cuando no hay otra (root). */
 export function CambiarContrasena({ principal = false }: { principal?: boolean }) {
   const cambio = useCambiarContrasena();
-  const form = useForm<Datos>({ resolver: zodResolver(esquema), defaultValues: VACIO });
+  const form = useForm<Datos>({
+    resolver: zodResolver(esquema),
+    mode: "onTouched",
+    defaultValues: VACIO,
+  });
+
+  // IU-07: si se corrige la contraseña nueva, la confirmación ya tocada se vuelve a comparar.
+  const contrasenaNueva = useWatch({ control: form.control, name: "contrasena_nueva" });
+  useEffect(() => {
+    if (form.getFieldState("confirmacion", form.formState).isTouched) {
+      void form.trigger("confirmacion");
+    }
+  }, [contrasenaNueva, form]);
 
   const enviar = form.handleSubmit((datos) =>
     cambio.mutate(datos, {

@@ -158,6 +158,22 @@ describe("S11 · Nueva promoción (HU-17)", () => {
     });
   });
 
+  // IU-07: la vigencia se valida al salir del campo, sin publicar y sin marcar lo no tocado.
+  it("valida la vigencia al salir del campo, sin publicar", async () => {
+    servidor();
+    const user = await abrir();
+
+    await user.type(screen.getByLabelText(/^Inicio/), "2026-10-15T10:00");
+    await user.type(screen.getByLabelText(/^Fin/), "2026-10-15T09:00");
+    await user.tab();
+
+    expect(await screen.findByText("El fin debe ser posterior al inicio.")).toBeVisible();
+    expect(
+      screen.queryByText("El porcentaje debe ser un número entero entre 1 y 90."),
+    ).not.toBeInTheDocument();
+    expect(peticiones(CREAR)).toHaveLength(0);
+  });
+
   it.each([
     [
       "un porcentaje de 0",

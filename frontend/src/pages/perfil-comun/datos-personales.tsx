@@ -86,6 +86,7 @@ export function DatosPersonales({ perfil }: { perfil: Perfil }) {
   const guardar = useGuardarPerfil();
   const form = useForm<Entrada, unknown, Datos>({
     resolver: zodResolver(esquema),
+    mode: "onTouched",
     defaultValues: valoresDe(perfil),
   });
 
