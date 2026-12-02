@@ -893,6 +893,8 @@ def pagar_reserva(
     compra.pagada_en = momento
     db.flush()
     _mover_a_la_compra(db, compra, tramos, tiquetes)
+    # La compra pudo quedar `cancelada` si se cancelaron los tiquetes ya pagados (HU-34).
+    _recalcular_estado_de_compra(db, compra, momento)
     if len(elegidos) == len(pendientes):
         reserva.estado = "pagada"
     db.flush()
@@ -1168,7 +1170,9 @@ def previsualizar_cancelacion_compra(
 
 
 def _analizar_cancelacion(
-    db: Session, compra: Transaccion, momento: datetime
+    db: Session,
+    compra: Transaccion,
+    momento: datetime,
 ) -> tuple[Viaje, list[_TiqueteEnCancelacion]]:
     """Los tiquetes vigentes de la compra con su plazo, su check-in, su arrastre y su motivo.
 
@@ -1185,11 +1189,11 @@ def _analizar_cancelacion(
         for tiquete in viajero.tiquetes
         if tiquete.estado in _ESTADOS_VIGENTES_DE_COMPRA
     ]
-    con_checkin = checkin_service.tiquetes_con_checkin(db, [t.id for _, t in vigentes])
     regresos: dict[int, list[int]] = {}
     for viajero, tiquete in vigentes:
         if viaje.tramos[tiquete.tramo].orden == 1 and tiquete.estado == "comprado":
             regresos.setdefault(viajero.id, []).append(tiquete.id)
+    con_checkin = checkin_service.tiquetes_con_checkin(db, [t.id for _, t in vigentes])
 
     resultado: list[_TiqueteEnCancelacion] = []
     for viajero, tiquete in sorted(vigentes, key=lambda par: par[1].id):
@@ -1246,8 +1250,9 @@ def _recalcular_estado_de_compra(db: Session, compra: Transaccion, momento: date
     """Estado guardado de una compra pagada según sus tiquetes (contrato de la iteración 3).
 
     Con tiquetes vigentes (`comprado` o `pendiente_decision`): `reubicada` si alguno se reubicó,
-    si no `activa`. Sin vigentes: `reembolsada` si todos terminaron `reembolsado`, si no
-    `cancelada`; en ambos casos guarda `cancelada_en` la primera vez. `realizada` no se guarda:
+    si no `activa`, y sin `cancelada_en` (HU-27: pagar de nuevo reactiva la compra). Sin vigentes:
+    `reembolsada` si todos terminaron `reembolsado`, si no `cancelada`; en ambos casos guarda
+    `cancelada_en` la primera vez. `realizada` no se guarda:
     se calcula al leer. Una compra sin pagar no se toca. No hace commit.
     """
     if compra.pagada_en is None:
@@ -1261,6 +1266,7 @@ def _recalcular_estado_de_compra(db: Session, compra: Transaccion, momento: date
     )
     if any(estado in _ESTADOS_VIGENTES_DE_COMPRA for estado in estados):
         compra.estado = "reubicada" if "reubicado" in estados else "activa"
+        compra.cancelada_en = None  # volvió a tener tiquetes vigentes (HU-27 tras cancelar)
     else:
         compra.estado = (
             "reembolsada" if estados and set(estados) == {"reembolsado"} else "cancelada"

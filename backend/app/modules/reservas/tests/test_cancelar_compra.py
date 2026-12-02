@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.modules.checkin.tests.fabricas import crear_checkin
 from app.modules.monedero import service as monedero_service
 from app.modules.monedero.models import Movimiento
+from app.modules.monedero.tests.fabricas import crear_movimiento
 from app.modules.reservas import service
 from app.modules.reservas.models import Tiquete, Tramo, Transaccion, Viajero
 from app.modules.reservas.tests.apoyo import cliente_verificado, comprar, entrada, viajero
@@ -433,3 +434,41 @@ def test_hu34_los_ids_repetidos_se_cancelan_una_vez(
     assert resultado.tiquetes_cancelados == [tiquete.id]
     assert resultado.reembolsado == P
     assert [m.valor for m in _reembolsos(db, cliente.id)] == [P]
+
+
+def test_hu34_hu27_pagar_a_otro_viajero_reactiva_la_compra_cancelada(
+    db: Session, crear_usuario: Callable[..., Any]
+) -> None:
+    """HU-34 · HU-27: si en una reserva pagada en parte se cancelan los tiquetes ya pagados, la
+
+    compra queda `cancelada`; al pagar al otro viajero vuelve a `activa` y sin `cancelada_en`,
+    y conserva lo reembolsado.
+    """
+    cliente = _cliente(db, crear_usuario, "reactiva_compra")
+    vuelo = crear_vuelo(db, salida=SALIDA_NACIONAL)
+    crear_movimiento(db, cliente.id, valor=5_000_000, saldo_resultante=5_000_000)
+    reserva = service.crear_reserva(db, cliente.id, entrada([vuelo], [_v(1), _v(2)]), ahora=COMPRA)
+    por_documento = {v.numero_documento: v.id for v in service.viaje_de(db, reserva).viajeros}
+    _, compra = service.pagar_reserva(
+        db, cliente.id, reserva.id, [por_documento["3000000001"]], ahora=COMPRA
+    )
+    momento = COMPRA + timedelta(hours=1)
+    service.cancelar_compra(
+        db, cliente.id, compra.id, [_tiquete(db, compra, vuelo, 1).id], ahora=momento
+    )
+    assert (compra.estado, compra.cancelada_en) == ("cancelada", momento)
+
+    _, misma = service.pagar_reserva(
+        db, cliente.id, reserva.id, [por_documento["3000000002"]], ahora=momento
+    )
+
+    assert misma.id == compra.id
+    assert (compra.estado, compra.cancelada_en) == ("activa", None)
+    assert reserva.estado == "pagada"
+    assert [_tiquete(db, compra, vuelo, n).estado for n in (1, 2)] == ["cancelado", "comprado"]
+    viaje = service.viaje_de(db, compra)
+    assert viaje.estado == "activa"
+    assert viaje.cancelada_en is None
+    assert viaje.total_reembolsado == P
+    assert viaje.total == 2 * P
+    assert monedero_service.saldo_de(db, cliente.id) == 5_000_000 - P
