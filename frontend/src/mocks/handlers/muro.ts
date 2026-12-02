@@ -2,7 +2,7 @@
 // las respuestas, solo del administrador (el root recibe 403). El texto se guarda tal cual, sin
 // escapar ni recortar. Valores de prueba: docs/api/iteracion-3.md, «Mocks para el frontend».
 import type { Schemas } from "@/api/client";
-import { ADMINS_MURO, CLIENTES_MURO, type MensajeGuardado } from "../datos-muro";
+import { ADMINS_MURO, CLIENTES_SIN_CUENTA, type MensajeGuardado } from "../datos-muro";
 import { db, error, exigirRol, nuevoId, paginar, sesion } from "../estado";
 import { http } from "../http";
 import { fechaLocal, ZONA_COLOMBIA } from "../reglas";
@@ -42,7 +42,18 @@ function aMensaje(m: MensajeGuardado): Schemas["MensajeMuro"] {
   };
 }
 
-const clienteDe = (id: number) => CLIENTES_MURO.find((c) => c.id === id);
+/** El cliente de un mensaje: su cuenta de los mocks (incluidos los que se registran en esta
+ *  sesión) o, si no tiene cuenta, la lista fija. */
+function clienteDe(id: number): Schemas["ClienteMuro"] | undefined {
+  const cuenta = db.cuentas.find((c) => c.usuario.id === id && c.usuario.rol === "cliente");
+  if (!cuenta) return CLIENTES_SIN_CUENTA.find((c) => c.id === id);
+  const { nombres, apellidos, nombre_usuario } = cuenta.usuario;
+  return {
+    id,
+    nombre: [nombres, apellidos].filter(Boolean).join(" ") || nombre_usuario,
+    nombre_usuario,
+  };
+}
 const masReciente = (a: MensajeGuardado, b: MensajeGuardado) =>
   b.creado_en.localeCompare(a.creado_en);
 

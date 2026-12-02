@@ -1,6 +1,6 @@
 // Muro de la API simulada (docs/api/iteracion-3.md, «Mocks para el frontend»). Los clientes de la
 // bandeja son Laura (12), Pedro (13), Ana Pérez (15) y Julián Mesa (16); los dos últimos no tienen
-// cuenta de prueba. sofiamarin (14) tiene el muro vacío. Las horas entre paréntesis son de Bogotá.
+// cuenta de prueba (su nombre sale de `CLIENTES_SIN_CUENTA`; el de los demás, de `db.cuentas`). sofiamarin (14) tiene el muro vacío. Las horas entre paréntesis son de Bogotá.
 import type { Schemas } from "@/api/client";
 import { desdeCarga } from "./tiempo";
 
@@ -19,10 +19,8 @@ export type MensajeGuardado = {
   respuestas: RespuestaGuardada[];
 };
 
-export const CLIENTES_MURO: Schemas["ClienteMuro"][] = [
-  { id: 12, nombre: "Laura Gómez Ríos", nombre_usuario: "lauragomez" },
-  { id: 13, nombre: "Pedro Ríos Arango", nombre_usuario: "pedrorios" },
-  { id: 14, nombre: "Sofía Marín Restrepo", nombre_usuario: "sofiamarin" },
+/** Clientes con mensajes que no tienen cuenta de prueba (los demás salen de `db.cuentas`). */
+export const CLIENTES_SIN_CUENTA: Schemas["ClienteMuro"][] = [
   { id: 15, nombre: "Ana Pérez", nombre_usuario: "anaperez" },
   { id: 16, nombre: "Julián Mesa", nombre_usuario: "julianmesa" },
 ];
