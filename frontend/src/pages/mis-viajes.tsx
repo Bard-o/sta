@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -7,7 +7,14 @@ import { Notice } from "@/components/ui/notice";
 import { Pager } from "@/components/ui/pager";
 import { Segmented } from "@/components/ui/segmented";
 import { useSaldo } from "./compra-pago/api";
-import { POR_PAGINA, useMisViajes, type EstadoReserva, type TipoViaje } from "./mis-viajes/api";
+import {
+  POR_PAGINA,
+  useMisViajes,
+  type EstadoReserva,
+  type TipoViaje,
+  type Viaje,
+} from "./mis-viajes/api";
+import { CancelarReservaDialogo } from "./mis-viajes/cancelar-reserva-dialogo";
 import {
   ESTADOS_COMPRA,
   ESTADOS_RESERVA,
@@ -35,6 +42,9 @@ export function MisViajesPage() {
   const mes = leerMes(params);
   const pagina = leerPagina(params);
   const reservaAPagar = Number(params.get("pagar")) || null;
+  // El diálogo vive aquí y no en la tarjeta: si al recargar la lista la tarjeta sale del
+  // filtro, el resultado o el error de la cancelación no se pierde.
+  const [cancelando, setCancelando] = useState<Viaje | null>(null);
 
   const viajes = useMisViajes({ tipo, estado, mes, pagina });
   const saldo = useSaldo();
@@ -137,6 +147,7 @@ export function MisViajesPage() {
             reserva={viaje}
             saldo={saldo.data?.saldo}
             destacada={viaje.id === reservaAPagar}
+            onCancelar={() => setCancelando(viaje)}
           />
         ) : (
           <TarjetaCompra key={viaje.id} compra={viaje} />
@@ -150,6 +161,10 @@ export function MisViajesPage() {
           porPagina={POR_PAGINA}
           onChange={(p) => escribir({ pagina: p === 1 ? "" : String(p) })}
         />
+      )}
+
+      {cancelando?.tipo === "reserva" && (
+        <CancelarReservaDialogo reserva={cancelando} onClose={() => setCancelando(null)} />
       )}
     </div>
   );

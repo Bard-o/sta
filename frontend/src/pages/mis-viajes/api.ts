@@ -13,6 +13,12 @@ export type EstadoViaje = EstadoReserva | EstadoCompra;
 
 export const POR_PAGINA = 20;
 export const MIS_VIAJES_KEY = ["mis-viajes"] as const;
+// Todas las llaves cuelgan de `MIS_VIAJES_KEY`: invalidarla refresca el listado, los detalles
+// abiertos y la vista previa del diálogo de cancelación.
+export const detalleKey = (tipo: TipoViaje, id: number) =>
+  [...MIS_VIAJES_KEY, "detalle", tipo, id] as const;
+export const cancelacionKey = (compraId: number) =>
+  [...MIS_VIAJES_KEY, "cancelacion", compraId] as const;
 
 /** Las reservas o las compras del cliente (S19), de la más reciente a la más antigua, con filtro
  *  por estado (HU-36) y por mes. El mes
@@ -55,6 +61,24 @@ export function usePagarReserva(reservaId: number) {
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: MIS_VIAJES_KEY });
       void queryClient.invalidateQueries({ queryKey: MONEDERO_KEY });
+    },
+  });
+}
+
+/** Cancela una reserva vigente (HU-35): se liberan sus sillas y no hay cobro ni reembolso
+ *  (RF-44). Pase lo que pase se vuelve a leer la lista: una reserva que dejó de estar vigente
+ *  (`reserva_no_vigente`) se refleja al instante. */
+export function useCancelarReserva() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (reservaId: number) =>
+      unwrap(
+        api.POST("/api/v1/reservas/{reserva_id}/cancelar", {
+          params: { path: { reserva_id: reservaId } },
+        }),
+      ),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: MIS_VIAJES_KEY });
     },
   });
 }
