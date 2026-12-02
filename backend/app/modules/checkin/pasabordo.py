@@ -25,7 +25,6 @@ from zoneinfo import ZoneInfo
 import segno
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
-from PIL import Image
 
 # Codificación de las fuentes núcleo de fpdf2 (WinAnsiEncoding dentro del PDF).
 _CODIFICACION = "cp1252"
@@ -59,10 +58,20 @@ class DatosPasabordo:
     documento, código del vuelo, códigos y nombres de origen y destino, salida con la zona de
     origen, llegada con la zona de destino, duración, clase y silla.
 
-    Los nombres de campo siguen a `reservas.service.TiqueteDeViaje`. Las fechas van en UTC y con
-    zona; el pasabordo las muestra en la hora local de cada ciudad. `checkin_en` es la hora del
-    check-in (`Checkin.realizado_en`): es la fecha del documento, para que el PDF no dependa del
-    reloj."""
+    Se arma con nombres de campo (`kw_only`). De dónde sale cada uno, con `t` un
+    `reservas.service.TiqueteDeViaje`:
+
+    - `codigo_reserva` = `t.codigo`; `vuelo_codigo` = `t.vuelo_codigo`.
+    - `origen_codigo` = `t.origen` y `destino_codigo` = `t.destino` (códigos de ciudad).
+    - `origen_nombre` y `destino_nombre` = `vuelos.service.obtener_ciudad(db, código).nombre`;
+      `t` no trae el nombre de la ciudad.
+    - `nombres`, `apellidos`, `tipo_documento`, `numero_documento`, `salida`, `llegada`,
+      `duracion_minutos`, `clase`, `silla`, `origen_zona_horaria` y `destino_zona_horaria`
+      se llaman igual en `t`.
+    - `checkin_en` = `Checkin.realizado_en`: la hora del check-in, que es también la fecha del
+      documento, para que el PDF no dependa del reloj.
+
+    Las fechas van en UTC y con zona; el pasabordo las muestra en la hora local de cada ciudad."""
 
     codigo_reserva: str
     nombres: str
@@ -116,8 +125,8 @@ def generar_pasabordo(datos: DatosPasabordo) -> bytes:
     Colombia, fechas dd/mm/aaaa y horas de 24 h (IU-05, IU-08).
 
     Lanza ValueError si los datos no cuadran: una fecha sin zona horaria, una llegada que no es
-    posterior a la salida o un dato del QR vacío. Los mismos datos dan siempre los mismos
-    bytes."""
+    posterior a la salida, una duración distinta de `llegada - salida` o un dato del QR vacío.
+    Los mismos datos dan siempre los mismos bytes."""
     _validar(datos)
     contenido = contenido_qr(
         datos.codigo_reserva, datos.tipo_documento, datos.numero_documento, datos.vuelo_codigo
@@ -148,6 +157,8 @@ def _validar(datos: DatosPasabordo) -> None:
             raise ValueError(f"`{campo}` debe traer zona horaria (UTC).")
     if datos.llegada <= datos.salida:
         raise ValueError("La llegada debe ser posterior a la salida.")
+    if datos.llegada - datos.salida != timedelta(minutes=datos.duracion_minutos):
+        raise ValueError("La duración debe ser la diferencia entre la salida y la llegada.")
     if datos.clase not in _NOMBRE_CLASE:
         raise ValueError("La clase debe ser economica o primera.")
 
@@ -157,13 +168,13 @@ def _codigo_qr(contenido: str) -> segno.QRCode:
     return segno.make_qr(contenido, error=_CORRECCION_QR)
 
 
-def _imagen_qr_pdf(contenido: str) -> Image.Image:
-    """El QR en escala de grises de 8 bits: fpdf2 la guarda como DeviceGray y cualquier lector
-    de PDF (y los tests) la extrae tal cual."""
+def _imagen_qr_pdf(contenido: str) -> io.BytesIO:
+    """El QR como PNG en memoria, para `pdf.image`: 10 píxeles por módulo, así se imprime nítido
+    y se puede extraer del PDF y leer."""
     png = io.BytesIO()
     _codigo_qr(contenido).save(png, kind="png", scale=_ESCALA_PNG, border=_BORDE_QR)
     png.seek(0)
-    return Image.open(png).convert("L")
+    return png
 
 
 class _Pdf(FPDF):
@@ -327,11 +338,26 @@ def _duracion(minutos: int) -> str:
     return f"{horas} h {resto} min"
 
 
+# Letras que NFKD no descompone en una letra base más una marca: se reemplazan a mano.
+_SIN_DESCOMPOSICION = str.maketrans(
+    {
+        "Ł": "L",
+        "ł": "l",
+        "Đ": "D",
+        "đ": "d",
+        "Ħ": "H",
+        "ħ": "h",
+        "ı": "i",
+        "ẞ": "SS",
+    }
+)
+
+
 def _texto_imprimible(texto: str) -> str:
     """El texto dentro de Windows-1252: lo que no cabe se reduce a su letra base («ễ» → «e»)
     o, si no la tiene, se reemplaza por «?»."""
     caracteres = []
-    for caracter in unicodedata.normalize("NFC", texto):
+    for caracter in unicodedata.normalize("NFC", texto).translate(_SIN_DESCOMPOSICION):
         if _codificable(caracter):
             caracteres.append(caracter)
             continue

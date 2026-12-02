@@ -14,6 +14,7 @@ from urllib.parse import unquote
 
 import pytest
 import zxingcpp
+from PIL import Image
 from pypdf import PdfReader
 
 from app.modules.checkin.pasabordo import (
@@ -69,6 +70,34 @@ def qr_del_pdf(contenido: bytes) -> str:
     return leidos[0].text
 
 
+def qr_del_svg(uri: str) -> str:
+    """Dibuja el SVG de `imagen_qr` (el trazo `M x y h n m dx dy …` de segno) en una imagen, con
+    8 píxeles por unidad, y la decodifica como QR con zxing-cpp."""
+    svg = unquote(uri.removeprefix("data:image/svg+xml,"))
+    ancho = re.search(r"width='(\d+)'", svg)
+    camino = re.search(r" d='([^']+)'", svg)
+    assert ancho is not None
+    assert camino is not None
+    lado = int(ancho.group(1)) // 4  # el SVG está a escala 4
+    trazo = camino.group(1)
+    imagen = Image.new("L", (lado * 8, lado * 8), 255)
+    x = y = 0.0
+    for orden, valores in re.findall(r"([Mmhv])([-\d. ]+)", trazo):
+        numeros = [float(valor) for valor in valores.split()]
+        if orden == "M":
+            x, y = numeros
+        elif orden == "m":
+            x, y = x + numeros[0], y + numeros[1]
+        elif orden == "h":
+            fila = int(y)
+            for columna in range(int(x), int(x + numeros[0])):
+                imagen.paste(0, (columna * 8, fila * 8, columna * 8 + 8, fila * 8 + 8))
+            x += numeros[0]
+    leidos = zxingcpp.read_barcodes(imagen)
+    assert len(leidos) == 1
+    return leidos[0].text
+
+
 def test_el_qr_del_pdf_al_leerlo_devuelve_la_reserva_el_documento_y_el_vuelo() -> None:
     """HU-37 · RF-52: el QR del pasabordo, al leerlo, devuelve exactamente el código de reserva,
     el documento y el código del vuelo. Se decodifica la imagen que va en el PDF."""
@@ -121,6 +150,9 @@ def test_imagen_qr_es_una_uri_de_datos_svg_lista_para_img_src() -> None:
     assert svg.startswith("<svg")
     assert svg.rstrip().endswith("</svg>")
     assert imagen_qr(QR_ESPERADO) == uri
+    # El SVG es el QR del contenido: dibujado y decodificado devuelve el mismo texto.
+    assert qr_del_svg(uri) == QR_ESPERADO
+    assert qr_del_svg(imagen_qr("T3K9WE|CC|42118907|STA-00214")) == "T3K9WE|CC|42118907|STA-00214"
     assert imagen_qr("T3K9WE|CC|42118907|STA-00214") != uri
 
 
@@ -233,6 +265,15 @@ def test_un_nombre_fuera_de_la_fuente_no_rompe_el_pasabordo() -> None:
     assert "Viajero: Nguyen Van José ? Muñoz" in texto
 
 
+def test_letras_que_no_se_descomponen_se_reducen_a_su_letra_base() -> None:
+    """RNF-17: Ł, Đ, Ħ, ı y ẞ no tienen marca que quitar; se reemplazan a mano en vez de
+    salir como «?». La ß sí existe en Windows-1252 y se conserva."""
+    datos = replace(DATOS, nombres="Łukasz Đorđe", apellidos="Ħamrun Iıl Weiẞ Groß")
+    texto = texto_del_pdf(generar_pasabordo(datos))
+
+    assert "Viajero: Lukasz Dorde Hamrun Iil WeiSS Groß" in texto
+
+
 def test_primera_clase_y_silla_como_fila_y_letra() -> None:
     """RF-52 · SUP-26: la clase en español y la silla como fila y letra («2A»)."""
     texto = texto_del_pdf(generar_pasabordo(replace(DATOS, clase="primera", silla="2A")))
@@ -260,9 +301,16 @@ def test_los_mismos_datos_dan_el_mismo_pdf() -> None:
         ({"salida": datetime(2026, 10, 17, 11, 0)}, "zona horaria"),
         ({"checkin_en": datetime(2026, 10, 16, 14, 5)}, "zona horaria"),
         ({"llegada": datetime(2026, 10, 17, 11, 0, tzinfo=UTC)}, "posterior a la salida"),
+        ({"duracion_minutos": 60}, "duración"),
         ({"numero_documento": ""}, "QR"),
     ],
-    ids=["salida-sin-zona", "checkin-sin-zona", "llegada-igual-a-salida", "documento-vacio"],
+    ids=[
+        "salida-sin-zona",
+        "checkin-sin-zona",
+        "llegada-igual-a-salida",
+        "duracion-distinta",
+        "documento-vacio",
+    ],
 )
 def test_datos_que_no_cuadran_lanzan_value_error(cambios: dict[str, object], mensaje: str) -> None:
     """RF-52: un error de quien llama no se convierte en un pasabordo con horas equivocadas."""
