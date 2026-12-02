@@ -9,6 +9,7 @@ import { Notice } from "@/components/ui/notice";
 import { cop, fechaHora, ZONA_COLOMBIA } from "@/lib/format";
 import { datosDelPase } from "../buscar/pase";
 import { usePagarReserva, type Viaje } from "./api";
+import { VerDetalle } from "./detalle-viaje";
 import { insigniaDeViaje } from "./estados";
 import { textoRestante, useAhora } from "./tiempo";
 
@@ -221,6 +222,9 @@ export function TarjetaReserva({
         </Notice>
       )}
       {mensaje && <Notice tone="danger">{mensaje}</Notice>}
+      <div className="px-1">
+        <VerDetalle viaje={reserva} />
+      </div>
     </div>
   );
 }

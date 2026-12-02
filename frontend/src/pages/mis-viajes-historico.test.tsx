@@ -1,7 +1,18 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MisViajesPage } from "@/pages/mis-viajes";
-import { compra, ok, reserva, VENCIDA } from "@/pages/mis-viajes/datos-prueba";
+import {
+  acciones,
+  ciudad,
+  compra,
+  enMinutos,
+  ok,
+  reserva,
+  SIN_ACCIONES,
+  VENCIDA,
+  viajero,
+  VUELO_131,
+} from "@/pages/mis-viajes/datos-prueba";
 import { responderApi } from "@/test/api";
 import { renderRutas } from "@/test/render";
 
@@ -23,6 +34,13 @@ const consultas = () =>
     .filter((u) => u.pathname === "/api/v1/mis-viajes");
 const ultima = () => consultas().at(-1)!.searchParams;
 const saldo = { status: 200, body: { saldo: 1_000_000 } };
+const tarjeta = async (nombre: string) =>
+  within(await screen.findByRole("group", { name: nombre }));
+const llamadas = (metodo: string, ruta: string) =>
+  vi
+    .mocked(fetch)
+    .mock.calls.map(([r]) => r as Request)
+    .filter((r) => r.method === metodo && new URL(r.url).pathname === ruta);
 
 describe("S19 · Mis viajes: histórico y filtros (HU-36)", () => {
   it("HU-36: filtra las compras por estado: activas, canceladas, realizadas, reembolsadas y reubicadas", async () => {
@@ -101,5 +119,251 @@ describe("S19 · Mis viajes: histórico y filtros (HU-36)", () => {
 
     expect(await screen.findByLabelText("Estado de la compra")).toHaveValue("");
     expect(ultima().has("estado")).toBe(false);
+  });
+});
+
+describe("S19 · Mis viajes: estado, detalle y acciones de cada compra (HU-36)", () => {
+  it("HU-36: una compra cancelada muestra la fecha de cancelación y el valor reembolsado", async () => {
+    responderApi({
+      [MIS_VIAJES]: ok([
+        compra({
+          id: 918,
+          codigo: "Q8W2RT",
+          estado: "cancelada",
+          cancelada_en: "2026-09-21T15:15:00Z",
+          total: 185_000,
+          total_reembolsado: 185_000,
+          viajeros: [
+            viajero(9181, "Camilo", "Ríos", [
+              [
+                0,
+                "9A",
+                185_000,
+                "cancelado",
+                { cancelado_en: "2026-09-21T15:15:00Z", valor_reembolsado: 185_000 },
+              ],
+            ]),
+          ],
+        }),
+      ]),
+      [MONEDERO]: saldo,
+    });
+    abrir("/mis-viajes?tipo=compra");
+
+    const c = await tarjeta("Compra Q8W2RT");
+    expect(await c.findByText("Cancelada")).toBeVisible();
+    expect(
+      c.getByText("Cancelada el 21/09/2026 10:15. Reembolsamos $ 185.000 a tu monedero."),
+    ).toBeVisible();
+    expect(c.getByText("Cancelado")).toBeVisible();
+    expect(c.queryByRole("button", { name: /^Cancelar tiquetes/ })).toBeNull();
+  });
+
+  it("HU-36: el detalle de una compra muestra vuelos, viajeros, clase, sillas, valores pagados y código de reserva", async () => {
+    responderApi({
+      [MIS_VIAJES]: ok([compra()]),
+      [MONEDERO]: saldo,
+      "GET /api/v1/compras/71": { status: 200, body: compra() },
+    });
+    abrir("/mis-viajes?tipo=compra");
+    const c = await tarjeta("Compra R5T2LM");
+    expect(llamadas("GET", "/api/v1/compras/71")).toHaveLength(0);
+
+    const boton = await c.findByRole("button", { name: /^Ver detalle/ });
+    expect(boton).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(boton);
+
+    const tabla = within(await c.findByRole("table", { name: /Tiquetes de la compra R5T2LM/ }));
+    const fila = within(tabla.getByRole("row", { name: /Camilo Ríos/ }));
+    expect(fila.getByText("STA-00131 · PEI → BOG · 15/04/2027 06:00")).toBeVisible();
+    expect(fila.getByText("Económica")).toBeVisible();
+    expect(fila.getByText("12A")).toBeVisible();
+    expect(fila.getByText("$ 262.500")).toBeVisible();
+    expect(fila.getByText("Comprado")).toBeVisible();
+    expect(c.getByText(/Código de reserva:/)).toHaveTextContent("Código de reserva: R5T2LM");
+    expect(c.getByText("Total pagado $ 525.000")).toBeVisible();
+    await waitFor(() => expect(llamadas("GET", "/api/v1/compras/71")).toHaveLength(1));
+
+    const ocultar = c.getByRole("button", { name: /^Ocultar detalle/ });
+    expect(ocultar).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(ocultar);
+    expect(c.queryByRole("table")).toBeNull();
+    expect(c.getByRole("button", { name: /^Ver detalle/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+
+  it("HU-36: el detalle de una reserva sale de GET /reservas/{id}", async () => {
+    responderApi({
+      [MIS_VIAJES]: ok([reserva()]),
+      [MONEDERO]: saldo,
+      "GET /api/v1/reservas/41": { status: 200, body: reserva() },
+    });
+    abrir("/mis-viajes?tipo=reserva");
+    const r = await tarjeta("Reserva H4N8WQ");
+
+    await userEvent.click(await r.findByRole("button", { name: /^Ver detalle/ }));
+
+    const tabla = within(await r.findByRole("table", { name: /Tiquetes de la reserva H4N8WQ/ }));
+    expect(tabla.getAllByText("Reservado")).toHaveLength(3);
+    expect(r.getByText("Por pagar $ 787.500")).toBeVisible();
+    await waitFor(() => expect(llamadas("GET", "/api/v1/reservas/41")).toHaveLength(1));
+  });
+
+  it("HU-36: una compra reubicada muestra el vuelo cancelado y el nuevo", async () => {
+    const cancelado = {
+      ...VUELO_131,
+      id: 211,
+      codigo: "STA-00211",
+      estado: "cancelado" as const,
+      destino: ciudad("MDE", "Medellín"),
+    };
+    const nuevo = {
+      ...cancelado,
+      id: 212,
+      codigo: "STA-00212",
+      estado: "programado" as const,
+      salida: "2027-04-17T11:00:00Z",
+      llegada: "2027-04-17T11:45:00Z",
+    };
+    responderApi({
+      [MIS_VIAJES]: ok([
+        compra({
+          id: 920,
+          codigo: "U2B6KM",
+          estado: "reubicada",
+          total: 320_000,
+          tramos: [
+            { vuelo: cancelado, orden: 0, reemplaza_tramo: null },
+            { vuelo: nuevo, orden: 0, reemplaza_tramo: 0 },
+          ],
+          viajeros: [
+            viajero(9201, "Camilo", "Ríos", [
+              [0, "9A", 320_000, "reubicado"],
+              [1, "10C", 320_000, "comprado", { tiquete_original_id: 92010 }],
+            ]),
+          ],
+        }),
+      ]),
+      [MONEDERO]: saldo,
+    });
+    abrir("/mis-viajes?tipo=compra");
+
+    const c = await tarjeta("Compra U2B6KM");
+    expect(await c.findByText("Reubicada")).toBeVisible();
+    expect(c.getByText("Vuelo cancelado")).toBeVisible();
+    expect(c.getByText("Vuelo nuevo")).toBeVisible();
+    expect(c.queryByText("Ida y regreso")).toBeNull();
+    expect(c.queryByText("Regreso")).toBeNull();
+    const [cabecera] = c.getAllByRole("article");
+    expect(within(cabecera).getByText("$ 320.000")).toBeVisible();
+    expect(c.getByText("Reubicado")).toBeVisible();
+    expect(c.getAllByRole("article")).toHaveLength(2);
+  });
+
+  it("HU-33: un tiquete pendiente de decisión muestra el plazo restante y lleva a S21", async () => {
+    responderApi({
+      [MIS_VIAJES]: ok([
+        compra({
+          id: 911,
+          codigo: "F7M4YR",
+          acciones: acciones({ decidir: true, decidir_hasta: enMinutos(41 * 60) }),
+        }),
+      ]),
+      [MONEDERO]: saldo,
+    });
+    abrir("/mis-viajes?tipo=compra");
+
+    const c = await tarjeta("Compra F7M4YR");
+    expect(await c.findByText("Pendiente de decisión")).toBeVisible();
+    expect(
+      c.getByText(/Te quedan 1 d 17 h para decidir entre reembolso o reubicación/),
+    ).toBeVisible();
+    // Un solo botón primario: Decidir.
+    expect(c.queryByRole("link", { name: /Hacer check-in/ })).toBeNull();
+
+    await userEvent.click(c.getByRole("link", { name: /^Decidir/ }));
+
+    expect(await screen.findByText("S21 Decisión")).toBeVisible();
+  });
+
+  it("HU-38: el check-in sale de acciones.checkin y lleva a S25", async () => {
+    responderApi({
+      [MIS_VIAJES]: (url: URL) =>
+        ok([
+          compra({
+            acciones: url.searchParams.get("estado") ? SIN_ACCIONES : acciones({ checkin: true }),
+          }),
+        ]),
+      [MONEDERO]: saldo,
+    });
+    const { router } = abrir("/mis-viajes?tipo=compra");
+
+    const c = await tarjeta("Compra R5T2LM");
+    const enlace = await c.findByRole("link", { name: /^Hacer check-in/ });
+    expect(enlace).toHaveAttribute("href", "/mis-viajes/compras/71/check-in");
+    await userEvent.click(enlace);
+
+    expect(await screen.findByText("S25 Check-in")).toBeVisible();
+    expect(router.state.location.pathname).toBe("/mis-viajes/compras/71/check-in");
+  });
+
+  it("HU-38: antes de que abra el check-in dice cuándo abre y no ofrece el enlace", async () => {
+    responderApi({
+      [MIS_VIAJES]: ok([
+        compra({ acciones: acciones({ checkin_abre_en: "2027-04-14T11:00:00Z" }) }),
+      ]),
+      [MONEDERO]: saldo,
+    });
+    abrir("/mis-viajes?tipo=compra");
+
+    const c = await tarjeta("Compra R5T2LM");
+    expect(
+      await c.findByText("El check-in abre el 14/04/2027 a las 06:00 (hora de Colombia)."),
+    ).toBeVisible();
+    expect(c.queryByRole("link", { name: /Hacer check-in/ })).toBeNull();
+  });
+
+  it("HU-39: cambiar silla sale de acciones.cambiar_silla y lleva a S26 con el regreso a Mis viajes", async () => {
+    responderApi({
+      [MIS_VIAJES]: ok([
+        compra({
+          acciones: acciones({ cambiar_silla: true }),
+          viajeros: [
+            viajero(7101, "Camilo", "Ríos", [[0, "12A", 262_500, "comprado"]]),
+            viajero(7102, "Lucía", "Ríos", [[0, "12B", 262_500, "comprado", { checkin: true }]]),
+          ],
+        }),
+      ]),
+      [MONEDERO]: saldo,
+    });
+    abrir("/mis-viajes?tipo=compra");
+
+    const c = await tarjeta("Compra R5T2LM");
+    const enlace = await c.findByRole("link", { name: /^Cambiar silla 12A/ });
+    expect(enlace).toHaveAttribute(
+      "href",
+      "/check-in/sillas/71010?volver=%2Fmis-viajes%3Ftipo%3Dcompra",
+    );
+    expect(c.queryByRole("link", { name: /Cambiar silla 12B/ })).toBeNull();
+    expect(c.getByText("Check-in hecho")).toBeVisible();
+
+    await userEvent.click(enlace);
+
+    expect(await screen.findByText("S26 Sillas")).toBeVisible();
+  });
+
+  it("las acciones salen del servidor: sin acciones no hay botones aunque haya tiquetes comprados", async () => {
+    responderApi({
+      [MIS_VIAJES]: ok([compra({ estado: "realizada", acciones: SIN_ACCIONES })]),
+      [MONEDERO]: saldo,
+    });
+    abrir("/mis-viajes?tipo=compra");
+
+    const c = await tarjeta("Compra R5T2LM");
+    expect(await c.findByText("Realizada")).toBeVisible();
+    expect(c.queryByRole("link", { name: /Decidir|Hacer check-in|Cambiar silla/ })).toBeNull();
+    expect(c.queryByRole("button", { name: /Cancelar tiquetes/ })).toBeNull();
   });
 });

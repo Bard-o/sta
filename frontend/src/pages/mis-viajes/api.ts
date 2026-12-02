@@ -118,3 +118,22 @@ export function useCancelarCompra(compraId: number) {
     },
   });
 }
+
+/** El detalle de una reserva o de una compra (HU-36), recién leído del servidor. Pinta de una vez
+ *  con lo que ya trajo el listado (`placeholderData`) y se completa cuando llega la respuesta. */
+export function useDetalleViaje(viaje: Viaje) {
+  return useQuery({
+    queryKey: detalleKey(viaje.tipo, viaje.id),
+    placeholderData: viaje,
+    queryFn: () =>
+      viaje.tipo === "compra"
+        ? unwrap(
+            api.GET("/api/v1/compras/{compra_id}", { params: { path: { compra_id: viaje.id } } }),
+          )
+        : unwrap(
+            api.GET("/api/v1/reservas/{reserva_id}", {
+              params: { path: { reserva_id: viaje.id } },
+            }),
+          ),
+  });
+}
