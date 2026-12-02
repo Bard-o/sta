@@ -11,6 +11,10 @@
 - `_sin_planificador_real` (automática): apaga el hilo del planificador en todos los tests.
 - `archivos_dir` (autouse): los archivos de app.core.archivos van a un tmp_path del test,
   nunca al volumen real.
+- `cambiar_reglas`: cambia reglas de negocio (RNF-23) solo en este test, sin variables de entorno;
+  `cambiar_reglas(limite_venta_internacional_horas=4)` o `with cambiar_reglas(...):`.
+- `_reglas_del_srs` (automática, de sesión): los tests parten de los valores del SRS aunque el
+  .env cambie alguna regla.
 """
 
 import importlib
@@ -33,7 +37,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from alembic import command
 from app import modules
-from app.core.config import get_settings
+from app.core.config import REGLAS_DE_NEGOCIO, Settings, cargar_configuracion, get_settings
 from app.core.db import Base, get_db
 from app.core.security import Rol
 from app.main import app
@@ -95,6 +99,85 @@ def archivos_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     ruta = tmp_path / "archivos"  # no se crea: guardar() crea la raíz cuando hace falta
     monkeypatch.setattr(get_settings(), "archivos_dir", ruta)
     return ruta
+
+
+# RNF-23: valores del SRS (Apéndice C), los defectos de Settings.
+REGLAS_DEL_SRS: dict[str, int] = {
+    campo: Settings.model_fields[campo].default for campo in REGLAS_DE_NEGOCIO
+}
+
+
+def aplicar_reglas(monkeypatch: pytest.MonkeyPatch, **cambios: int) -> Settings:
+    """Cambia reglas de negocio (RNF-23) en la configuración compartida, con `monkeypatch`.
+
+    Los nombres son los campos de Settings de REGLAS_DE_NEGOCIO. Valida igual que el arranque:
+    un nombre desconocido lanza TypeError; cero, negativo o apertura ≤ cierre del check-in,
+    ConfiguracionInvalida. Lo deshace el `monkeypatch` que se pase. Para un test usa el fixture
+    `cambiar_reglas`; esta función sirve para fixtures propios de otro alcance.
+    """
+    desconocidas = sorted(set(cambios) - set(REGLAS_DE_NEGOCIO))
+    if desconocidas:
+        raise TypeError(
+            f"No son reglas de negocio de Settings: {desconocidas}. "
+            f"Usa una de {sorted(REGLAS_DE_NEGOCIO)}."
+        )
+    settings = get_settings()
+    validada = cargar_configuracion(**{**settings.model_dump(), **cambios})
+    for campo in cambios:
+        monkeypatch.setattr(settings, campo, getattr(validada, campo))
+    return settings
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _reglas_del_srs() -> Iterator[None]:
+    """Los tests parten de los valores del SRS aunque el .env cambie alguna regla (RNF-23)."""
+    with pytest.MonkeyPatch.context() as mp:
+        aplicar_reglas(mp, **REGLAS_DEL_SRS)
+        yield
+
+
+class ReglasCambiadas:
+    """Lo que devuelve `cambiar_reglas(...)`: con `with`, el cambio se deshace al salir."""
+
+    def __init__(self, parche: pytest.MonkeyPatch, settings: Settings) -> None:
+        self._parche = parche
+        self._settings = settings
+
+    def __enter__(self) -> Settings:
+        return self._settings
+
+    def __exit__(self, *_: object) -> None:
+        self._parche.undo()
+
+
+@pytest.fixture
+def cambiar_reglas() -> Iterator[Callable[..., ReglasCambiadas]]:
+    """Cambia reglas de negocio solo durante el test, sin variables de entorno (RNF-23).
+
+        def test_x(cambiar_reglas):
+            cambiar_reglas(limite_venta_internacional_horas=4)      # hasta el final del test
+            with cambiar_reglas(plazo_decision_fuerza_mayor_horas=1):  # solo en el bloque
+                ...
+
+    Los nombres son los campos de Settings (ver REGLAS_DE_NEGOCIO en app/core/config.py). Las
+    constantes con nombre de los módulos (`reservas.service.VIGENCIA_RESERVA`…) y
+    `vuelos.service.limite_de_venta` ven el cambio de inmediato. Al terminar el test todo
+    vuelve a los valores del SRS.
+    """
+    parches: list[pytest.MonkeyPatch] = []
+
+    def _cambiar(**cambios: int) -> ReglasCambiadas:
+        parche = pytest.MonkeyPatch()
+        parches.append(parche)
+        try:
+            return ReglasCambiadas(parche, aplicar_reglas(parche, **cambios))
+        except BaseException:
+            parche.undo()
+            raise
+
+    yield _cambiar
+    for parche in reversed(parches):
+        parche.undo()
 
 
 class _ConexionSmtpFalsa:

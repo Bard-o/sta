@@ -24,6 +24,7 @@ from sqlalchemy import and_, distinct, exists, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.config import constantes_desde_configuracion, get_settings
 from app.core.errors import Conflicto, DatosInvalidos, NoAutenticado, NoEncontrado
 from app.core.mail import Adjunto, encolar_correo
 from app.core.planificador import registrar_tarea
@@ -57,14 +58,17 @@ from app.modules.reservas.schemas import (
 )
 from app.modules.reservas.sillas import SillasInsuficientes, asignar_sillas
 
-# RF-32: máximo de tiquetes activos de un cliente en un mismo vuelo, sumando clases.
-MAXIMO_TIQUETES_POR_VUELO = 5
-
-# RF-36: la reserva dura 24 horas o hasta el límite de venta del vuelo, lo que ocurra primero.
-VIGENCIA_RESERVA = timedelta(hours=24)
-
-# SUP-15: la compra bloquea las sillas 15 minutos o hasta el límite de venta del vuelo.
-BLOQUEO_COMPRA = timedelta(minutes=15)
+# RNF-23: las reglas salen de core/config.py y se leen en cada acceso, no al importar.
+# - MAXIMO_TIQUETES_POR_VUELO (RF-32): tiquetes activos de un cliente en un vuelo (5).
+# - VIGENCIA_RESERVA (RF-36): la reserva dura 24 horas o hasta el límite de venta del vuelo.
+# - BLOQUEO_COMPRA (SUP-15): la compra bloquea las sillas 15 minutos o hasta ese límite.
+# Dentro de este módulo se usa get_settings(): el nombre suelto no pasa por __getattr__.
+__getattr__ = constantes_desde_configuracion(
+    __name__,
+    MAXIMO_TIQUETES_POR_VUELO="maximo_tiquetes_por_vuelo",
+    VIGENCIA_RESERVA="vigencia_reserva",
+    BLOQUEO_COMPRA="bloqueo_compra",
+)
 
 # RF-37, RNF-18: nombre de la tarea programada que vence las reservas.
 NOMBRE_TAREA_VENCER = "reservas.vencer_reservas"
@@ -590,13 +594,13 @@ def _crear_viaje(
         for detalle in detalles
     )
     if tipo == "reserva":
-        vence_en: datetime | None = min(momento + VIGENCIA_RESERVA, limite_de_venta)
+        vence_en: datetime | None = min(momento + get_settings().vigencia_reserva, limite_de_venta)
         bloqueo_hasta = None
         estado = "vigente"
         estado_tiquete: EstadoTiquete = "reservado"
     else:
         vence_en = None
-        bloqueo_hasta = min(momento + BLOQUEO_COMPRA, limite_de_venta)
+        bloqueo_hasta = min(momento + get_settings().bloqueo_compra, limite_de_venta)
         estado = "pendiente"
         estado_tiquete = "bloqueado"
 
@@ -1111,7 +1115,7 @@ def confirmar_compra(
     if compra.estado == "activa":
         raise EstadoInvalido()
     if compra.estado != "pendiente" or _bloqueo_vencido(compra, momento):
-        raise BloqueoVencido()
+        raise BloqueoVencido(_mensaje_bloqueo_vencido())
     _exigir_vuelos_programados(db, vuelo_ids, momento)
 
     total = _total_pendiente(db, compra)
@@ -1700,8 +1704,11 @@ def validar_limite_de_tiquetes(db: Session, usuario_id: int, vuelo_id: int, cant
     if cantidad <= 0:
         return
     activos = tiquetes_activos_en_vuelo(db, usuario_id, vuelo_id)
-    if activos + cantidad > MAXIMO_TIQUETES_POR_VUELO:
-        raise LimiteDeTiquetes()
+    maximo = get_settings().maximo_tiquetes_por_vuelo
+    if activos + cantidad > maximo:
+        raise LimiteDeTiquetes(
+            f"Un cliente puede tener máximo {maximo} tiquetes activos en el mismo vuelo."
+        )
 
 
 def validar_cupo(db: Session, vuelo_id: int, clase: Clase, cantidad: int) -> None:
@@ -1928,14 +1935,28 @@ def _vuelo_no_disponible(indice: int) -> VueloNoDisponible:
 
 
 def _fuera_de_plazo(indice: int, vuelo: object) -> FueraDePlazo:
-    horas = 1 if vuelo.tipo == "nacional" else 3
-    otras = 3 if horas == 1 else 1
+    reglas = get_settings()
+    horas = {
+        "nacional": reglas.limite_venta_nacional_horas,
+        "internacional": reglas.limite_venta_internacional_horas,
+    }
+    otro = "internacional" if vuelo.tipo == "nacional" else "nacional"
     return FueraDePlazo(
-        f"La venta de {vuelo.codigo} ya cerró: cierra {horas} "
-        f"{'hora' if horas == 1 else 'horas'} antes de la salida ({otras} "
-        f"{'hora' if otras == 1 else 'horas'} si es "
-        f"{'internacional' if horas == 1 else 'nacional'}).",
+        f"La venta de {vuelo.codigo} ya cerró: cierra {_en_horas(horas[vuelo.tipo])} antes "
+        f"de la salida ({_en_horas(horas[otro])} si es {otro}).",
         campos={f"tramos.{indice}.vuelo_id": "Ya no se puede reservar ni comprar."},
+    )
+
+
+def _en_horas(horas: int) -> str:
+    return f"{horas} hora" if horas == 1 else f"{horas} horas"
+
+
+def _mensaje_bloqueo_vencido() -> str:
+    minutos = get_settings().bloqueo_compra_minutos
+    return (
+        f"Las sillas se liberaron porque pasaron {minutos} "
+        f"{'minuto' if minutos == 1 else 'minutos'} sin confirmar. Vuelve a empezar la compra."
     )
 
 

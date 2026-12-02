@@ -16,16 +16,21 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import constantes_desde_configuracion, get_settings
 from app.core.errors import DemasiadosIntentos
 from app.modules.checkin.models import CambioDeSilla, Checkin, ConsultaCheckinFallida
 
-# RF-49, SUP-23. Mientras #175 no ponga estas reglas en core/config.py, viven aquí.
-HORAS_APERTURA = 24
-HORAS_CIERRE = 1
-
-# RNF-13: máximo de consultas fallidas por IP en una ventana deslizante.
-MAX_CONSULTAS_FALLIDAS = 10
-VENTANA_CONSULTAS = timedelta(minutes=10)
+# RF-49, SUP-23 y RNF-13: reglas de core/config.py (RNF-23), leídas en cada acceso.
+# - HORAS_APERTURA / HORAS_CIERRE: el check-in abre 24 h y cierra 1 h antes de la salida.
+# - MAX_CONSULTAS_FALLIDAS / VENTANA_CONSULTAS: 10 consultas fallidas por IP en 10 minutos.
+# Dentro de este módulo se usa get_settings(): el nombre suelto no pasa por __getattr__.
+__getattr__ = constantes_desde_configuracion(
+    __name__,
+    HORAS_APERTURA="apertura_checkin_horas",
+    HORAS_CIERRE="cierre_checkin_horas",
+    MAX_CONSULTAS_FALLIDAS="consultas_checkin_fallidas_max",
+    VENTANA_CONSULTAS="ventana_consultas_checkin",
+)
 
 
 @dataclass(frozen=True)
@@ -45,14 +50,17 @@ class Ventana:
 
 
 def ventana_de_checkin(salida: datetime) -> Ventana:
-    """Ventana de check-in de un vuelo: abre 24 h antes y cierra 1 h antes (RF-49, SUP-23).
+    """Ventana de check-in de un vuelo: por defecto abre 24 h antes y cierra 1 h antes.
+
+    RF-49, SUP-23; los valores salen de la configuración (RNF-23).
 
     `salida` debe ser una fecha y hora con zona horaria, como las que devuelve `vuelos`.
     """
     _exigir_zona_horaria(salida, "La salida del vuelo")
+    reglas = get_settings()
     return Ventana(
-        apertura=salida - timedelta(hours=HORAS_APERTURA),
-        cierre=salida - timedelta(hours=HORAS_CIERRE),
+        apertura=salida - timedelta(hours=reglas.apertura_checkin_horas),
+        cierre=salida - timedelta(hours=reglas.cierre_checkin_horas),
     )
 
 
@@ -86,7 +94,7 @@ def verificar_limite_de_consultas(db: Session, ip: str, *, ahora: datetime | Non
     """
     momento = _ahora_utc(ahora)
     clave = _clave_de_ip(ip)
-    if _consultas_en_ventana(db, clave, momento) >= MAX_CONSULTAS_FALLIDAS:
+    if _consultas_en_ventana(db, clave, momento) >= get_settings().consultas_checkin_fallidas_max:
         _lanzar_demasiados_intentos(db, clave, momento)
 
 
@@ -99,10 +107,9 @@ def registrar_consulta_fallida(db: Session, ip: str, *, ahora: datetime | None =
     """
     momento = _ahora_utc(ahora)
     clave = _clave_de_ip(ip)
+    ventana = get_settings().ventana_consultas_checkin
     db.execute(
-        delete(ConsultaCheckinFallida).where(
-            ConsultaCheckinFallida.creado_en <= momento - VENTANA_CONSULTAS
-        )
+        delete(ConsultaCheckinFallida).where(ConsultaCheckinFallida.creado_en <= momento - ventana)
     )
     db.add(ConsultaCheckinFallida(ip=clave, creado_en=momento))
     db.flush()
@@ -110,13 +117,14 @@ def registrar_consulta_fallida(db: Session, ip: str, *, ahora: datetime | None =
 
 def _consultas_en_ventana(db: Session, ip: str, ahora: datetime) -> int:
     """Consultas fallidas de la IP dentro de la ventana deslizante."""
+    ventana = get_settings().ventana_consultas_checkin
     return (
         db.scalar(
             select(func.count())
             .select_from(ConsultaCheckinFallida)
             .where(
                 ConsultaCheckinFallida.ip == ip,
-                ConsultaCheckinFallida.creado_en > ahora - VENTANA_CONSULTAS,
+                ConsultaCheckinFallida.creado_en > ahora - ventana,
             )
         )
         or 0
@@ -125,16 +133,17 @@ def _consultas_en_ventana(db: Session, ip: str, ahora: datetime) -> int:
 
 def _lanzar_demasiados_intentos(db: Session, ip: str, ahora: datetime) -> None:
     """429 con los segundos que faltan para que la IP vuelva a poder consultar."""
+    ventana = get_settings().ventana_consultas_checkin
     primera = db.scalar(
         select(func.min(ConsultaCheckinFallida.creado_en)).where(
             ConsultaCheckinFallida.ip == ip,
-            ConsultaCheckinFallida.creado_en > ahora - VENTANA_CONSULTAS,
+            ConsultaCheckinFallida.creado_en > ahora - ventana,
         )
     )
     if primera is None:
-        segundos = int(VENTANA_CONSULTAS.total_seconds())
+        segundos = int(ventana.total_seconds())
     else:
-        segundos = max(1, math.ceil((primera + VENTANA_CONSULTAS - ahora).total_seconds()))
+        segundos = max(1, math.ceil((primera + ventana - ahora).total_seconds()))
     minutos = max(1, math.ceil(segundos / 60))
     unidad = "minuto" if minutos == 1 else "minutos"
     raise DemasiadosIntentos(

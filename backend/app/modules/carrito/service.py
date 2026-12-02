@@ -17,6 +17,7 @@ from typing import Literal
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.core.config import constantes_desde_configuracion, get_settings
 from app.core.errors import DatosInvalidos, NoEncontrado
 from app.modules.carrito import schemas
 from app.modules.carrito.models import SeleccionCarrito, TramoSeleccion
@@ -25,11 +26,13 @@ from app.modules.vuelos import service as vuelos_service
 
 Clase = Literal["economica", "primera"]
 
-# RF-32: la misma regla que aplica al reservar y comprar.
-MAXIMO_TIQUETES_POR_VUELO = reservas_service.MAXIMO_TIQUETES_POR_VUELO
-
-# SUP-07, RF-36: una reserva dura 24 horas o hasta el límite de venta del vuelo.
-VIGENCIA_RESERVA = reservas_service.VIGENCIA_RESERVA
+# RF-32 y RF-36: las mismas reglas de reservas, leídas de core/config.py en cada acceso (RNF-23).
+# Dentro de este módulo se usa get_settings(): el nombre suelto no pasa por __getattr__.
+__getattr__ = constantes_desde_configuracion(
+    __name__,
+    MAXIMO_TIQUETES_POR_VUELO="maximo_tiquetes_por_vuelo",
+    VIGENCIA_RESERVA="vigencia_reserva",
+)
 
 _NOMBRE_CLASE: dict[Clase, str] = {"economica": "económica", "primera": "primera"}
 
@@ -230,15 +233,21 @@ def _vuelo_no_disponible(indice: int) -> reservas_service.VueloNoDisponible:
 
 
 def _fuera_de_plazo(indice: int, vuelo: object) -> reservas_service.FueraDePlazo:
-    horas = 1 if vuelo.tipo == "nacional" else 3
-    otras = 3 if horas == 1 else 1
+    reglas = get_settings()
+    horas = {
+        "nacional": reglas.limite_venta_nacional_horas,
+        "internacional": reglas.limite_venta_internacional_horas,
+    }
+    otro = "internacional" if vuelo.tipo == "nacional" else "nacional"
     return reservas_service.FueraDePlazo(
-        f"La venta de {vuelo.codigo} ya cerró: cierra {horas} "
-        f"{'hora' if horas == 1 else 'horas'} antes de la salida ({otras} "
-        f"{'hora' if otras == 1 else 'horas'} si es "
-        f"{'internacional' if horas == 1 else 'nacional'}).",
+        f"La venta de {vuelo.codigo} ya cerró: cierra {_en_horas(horas[vuelo.tipo])} antes "
+        f"de la salida ({_en_horas(horas[otro])} si es {otro}).",
         campos={f"tramos.{indice}.vuelo_id": "Ya no se puede reservar ni comprar."},
     )
+
+
+def _en_horas(horas: int) -> str:
+    return f"{horas} hora" if horas == 1 else f"{horas} horas"
 
 
 # ---------- Armado de una selección ----------
@@ -283,12 +292,13 @@ def _armar_seleccion(
                         indice,
                     )
                 )
-            if tiquetes_activos + guardada.seleccion.viajeros > MAXIMO_TIQUETES_POR_VUELO:
+            maximo = get_settings().maximo_tiquetes_por_vuelo
+            if tiquetes_activos + guardada.seleccion.viajeros > maximo:
                 avisos.append(
                     _aviso(
                         "limite_tiquetes",
                         f"Ya tienes {tiquetes_activos} tiquetes activos en {vuelo.codigo} y "
-                        f"el máximo por vuelo es {MAXIMO_TIQUETES_POR_VUELO}.",
+                        f"el máximo por vuelo es {maximo}.",
                         indice,
                     )
                 )
@@ -320,7 +330,8 @@ def _armar_seleccion(
         )
 
     confirmable = all(aviso.codigo == "precio_cambio" for aviso in avisos)
-    vence_en = min(momento + VIGENCIA_RESERVA, *limites) if confirmable and limites else None
+    vigencia = get_settings().vigencia_reserva
+    vence_en = min(momento + vigencia, *limites) if confirmable and limites else None
     return schemas.SeleccionCarrito(
         id=guardada.seleccion.id,
         tramos=tramos,
