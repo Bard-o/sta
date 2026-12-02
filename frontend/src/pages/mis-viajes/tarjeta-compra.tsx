@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { FlightPass } from "@/components/ui/flight-pass";
 import { cop, fechaHora, ZONA_COLOMBIA } from "@/lib/format";
 import { datosDelPase } from "../buscar/pase";
@@ -7,7 +8,7 @@ const NOMBRE_CLASE = { economica: "económica", primera: "primera" } as const;
 
 /** Una compra de S19: sus vuelos, viajeros con silla y clase, y lo que se pagó. Una compra que
  *  viene de pagar una reserva conserva el código de la reserva (HU-27). */
-export function TarjetaCompra({ compra }: { compra: Viaje }) {
+export function TarjetaCompra({ compra, onCancelar }: { compra: Viaje; onCancelar: () => void }) {
   const completo = compra.tramos.length === 2;
   return (
     <div className="flex flex-col gap-3" role="group" aria-label={`Compra ${compra.codigo}`}>
@@ -36,7 +37,18 @@ export function TarjetaCompra({ compra }: { compra: Viaje }) {
             }
             note={
               tramo === 0 && compra.pagada_en ? (
-                <span>Pagada el {fechaHora(compra.pagada_en, ZONA_COLOMBIA)}.</span>
+                <span>
+                  Pagada el {fechaHora(compra.pagada_en, ZONA_COLOMBIA)}.
+                  {compra.total_reembolsado > 0 &&
+                    ` Reembolsamos ${cop(compra.total_reembolsado)} a tu monedero.`}
+                </span>
+              ) : undefined
+            }
+            action={
+              tramo === 0 && compra.acciones.cancelar ? (
+                <Button variant="ghost" size="sm" onClick={onCancelar}>
+                  Cancelar tiquetes <span className="sr-only">de la compra {compra.codigo}</span>
+                </Button>
               ) : undefined
             }
           />
@@ -52,6 +64,19 @@ export function TarjetaCompra({ compra }: { compra: Viaje }) {
           </li>
         ))}
       </ul>
+      {(compra.estado === "activa" || compra.estado === "reubicada") &&
+        !compra.acciones.cancelar &&
+        !compra.acciones.decidir && (
+          <div className="flex flex-wrap items-center gap-2 px-1">
+            <Button variant="ghost" size="sm" disabled>
+              Cancelar tiquetes <span className="sr-only">de la compra {compra.codigo}</span>
+            </Button>
+            <span className="caption sta-muted">
+              No hay tiquetes que puedas cancelar: se cancela hasta 1 hora antes de la salida (3
+              horas si es internacional) y no después del check-in.
+            </span>
+          </div>
+        )}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap, type Schemas } from "@/api/client";
-import { MONEDERO_KEY } from "../compra-pago/api";
+import { compraKey, MONEDERO_KEY } from "../compra-pago/api";
 import { rangoDelMes } from "./filtros";
 
 export type Viaje = Schemas["Viaje"];
@@ -79,6 +79,42 @@ export function useCancelarReserva() {
       ),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: MIS_VIAJES_KEY });
+    },
+  });
+}
+
+/** Qué tiquetes de la compra se pueden cancelar hoy y por cuánto (HU-34). Solo se pide con el
+ *  diálogo abierto: cada apertura vuelve a leerla, porque el plazo y el check-in cambian. */
+export function useVistaCancelacion(compraId: number) {
+  return useQuery({
+    queryKey: cancelacionKey(compraId),
+    queryFn: () =>
+      unwrap(
+        api.GET("/api/v1/compras/{compra_id}/cancelacion", {
+          params: { path: { compra_id: compraId } },
+        }),
+      ),
+  });
+}
+
+/** Cancela tiquetes de una compra y reembolsa su valor al monedero (HU-34, RF-43). Se envían solo
+ *  los elegidos: el servidor agrega los regresos (SUP-14). Pase lo que pase se vuelve a leer la
+ *  lista, el saldo y la vista previa: un `fuera_de_plazo` o un `tiquete_con_checkin` deja la fila
+ *  deshabilitada con su motivo. */
+export function useCancelarCompra(compraId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (tiqueteIds: number[]) =>
+      unwrap(
+        api.POST("/api/v1/compras/{compra_id}/cancelar", {
+          params: { path: { compra_id: compraId } },
+          body: { tiquete_ids: tiqueteIds },
+        }),
+      ),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: MIS_VIAJES_KEY });
+      void queryClient.invalidateQueries({ queryKey: MONEDERO_KEY });
+      void queryClient.invalidateQueries({ queryKey: compraKey(compraId) });
     },
   });
 }

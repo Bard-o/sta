@@ -169,8 +169,7 @@ export function TarjetaReserva({
                     )}
                     {puedeCancelar && (
                       <Button variant="ghost" size="sm" onClick={onCancelar}>
-                        Cancelar reserva
-                        <span className="sr-only"> {reserva.codigo}</span>
+                        Cancelar reserva <span className="sr-only">{reserva.codigo}</span>
                       </Button>
                     )}
                   </div>

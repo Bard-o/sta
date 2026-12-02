@@ -14,6 +14,7 @@ import {
   type TipoViaje,
   type Viaje,
 } from "./mis-viajes/api";
+import { CancelarCompraDialogo } from "./mis-viajes/cancelar-compra-dialogo";
 import { CancelarReservaDialogo } from "./mis-viajes/cancelar-reserva-dialogo";
 import {
   ESTADOS_COMPRA,
@@ -150,7 +151,7 @@ export function MisViajesPage() {
             onCancelar={() => setCancelando(viaje)}
           />
         ) : (
-          <TarjetaCompra key={viaje.id} compra={viaje} />
+          <TarjetaCompra key={viaje.id} compra={viaje} onCancelar={() => setCancelando(viaje)} />
         ),
       )}
 
@@ -165,6 +166,9 @@ export function MisViajesPage() {
 
       {cancelando?.tipo === "reserva" && (
         <CancelarReservaDialogo reserva={cancelando} onClose={() => setCancelando(null)} />
+      )}
+      {cancelando?.tipo === "compra" && (
+        <CancelarCompraDialogo compra={cancelando} onClose={() => setCancelando(null)} />
       )}
     </div>
   );
