@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.modules.reservas import service
 from app.modules.reservas.models import Viajero
 from app.modules.reservas.tests.apoyo import AHORA, SALIDA, cliente_verificado, tiquetes_de
-from app.modules.reservas.tests.fabricas import crear_compra
+from app.modules.reservas.tests.fabricas import crear_compra, crear_transaccion
 from app.modules.vuelos.tests.fabricas import crear_vuelo
 
 
@@ -167,3 +167,59 @@ def test_cambiar_silla_rechaza_tiquetes_no_pagados_o_vuelos_no_programados(
 
     with pytest.raises(service.TiqueteNoEncontrado):
         service.cambiar_silla(db, tiquete_cancelado.id, 100, ahora=AHORA)
+
+
+def test_tiquete_de_viaje_trae_el_cliente_que_compro(
+    db: Session, crear_usuario: Callable[..., Any]
+) -> None:
+    """HU-38 · HU-39 · HU-40: cada consulta del check-in y el cambio de silla devuelven el
+    cliente de la compra, aunque el mismo viajero viaje en compras de clientes distintos."""
+    cliente_a = cliente_verificado(db, crear_usuario, nombre_usuario="checkin_dueno_a")
+    cliente_b = cliente_verificado(db, crear_usuario, nombre_usuario="checkin_dueno_b")
+    vuelo_a = crear_vuelo(db, salida=SALIDA)
+    vuelo_b = crear_vuelo(db, salida=SALIDA + timedelta(days=1))
+    # El mismo documento de viajero en dos compras de clientes distintos (vuelos distintos).
+    compra_a = crear_compra(db, cliente_a.id, vuelo_a, codigo="QR23ST", numero_documento="5550001")
+    compra_b = crear_compra(db, cliente_b.id, vuelo_b, codigo="UV45WX", numero_documento="5550001")
+    tiquete_a = tiquetes_de(db, compra_a)[0]
+    tiquete_b = tiquetes_de(db, compra_b)[0]
+
+    assert [t.cliente_id for t in service.tiquetes_por_codigo(db, "qr23st")] == [cliente_a.id]
+    assert [t.cliente_id for t in service.tiquetes_por_codigo(db, "UV45WX")] == [cliente_b.id]
+
+    por_documento = service.tiquetes_por_documento(db, "CC", "5550001")
+    assert {t.id: t.cliente_id for t in por_documento} == {
+        tiquete_a.id: cliente_a.id,
+        tiquete_b.id: cliente_b.id,
+    }
+
+    assert [t.cliente_id for t in service.tiquetes_de_compra(db, compra_a.id)] == [cliente_a.id]
+    assert [t.cliente_id for t in service.tiquetes_de_compra(db, compra_b.id)] == [cliente_b.id]
+
+    assert service.obtener_tiquete(db, tiquete_a.id).cliente_id == cliente_a.id
+    assert service.obtener_tiquete(db, tiquete_b.id).cliente_id == cliente_b.id
+
+    cambiado = service.cambiar_silla(db, tiquete_b.id, 100, ahora=AHORA)
+    assert cambiado.numero_silla == 100
+    assert cambiado.cliente_id == cliente_b.id
+
+
+def test_codigo_de_reserva_pagada_trae_el_cliente_de_la_compra(
+    db: Session, crear_usuario: Callable[..., Any]
+) -> None:
+    """HU-27 · HU-37: el código de una reserva pagada devuelve los tiquetes de su compra, con el
+    cliente y la transacción de esa compra."""
+    cliente = cliente_verificado(db, crear_usuario, nombre_usuario="checkin_dueno_reserva")
+    vuelo = crear_vuelo(db, salida=SALIDA)
+    reserva = crear_transaccion(db, cliente.id, tipo="reserva", estado="pagada", codigo="YZ67AB")
+    compra = crear_compra(db, cliente.id, vuelo)
+    # La compra de una reserva repite su código (HU-27); el índice único la excluye por
+    # `reserva_id`, así que ambos campos se asignan en el mismo flush.
+    compra.codigo = reserva.codigo
+    compra.reserva_id = reserva.id
+    db.flush()
+
+    tiquetes = service.tiquetes_por_codigo(db, "yz67ab")
+
+    assert [t.transaccion_id for t in tiquetes] == [compra.id]
+    assert [t.cliente_id for t in tiquetes] == [cliente.id]

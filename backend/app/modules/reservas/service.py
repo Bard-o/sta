@@ -284,6 +284,9 @@ class TiqueteDeViaje:
     Es el contrato de salida del service: `checkin` no importa los modelos ni los schemas de
     reservas. Las fechas van en UTC; el check-in las pasa a la hora local con
     `origen_zona_horaria` y `destino_zona_horaria`.
+
+    `cliente_id` es el cliente que compró (el de la compra). `checkin` lo compara con el usuario
+    de la sesión para saber si el tiquete es suyo sin tomar locks (HU-38, HU-39, HU-40).
     """
 
     id: int
@@ -309,6 +312,7 @@ class TiqueteDeViaje:
     apellidos: str
     email: str
     telefono: str
+    cliente_id: int
 
 
 # ---------- Consultas públicas (HU-09, HU-15, HU-16, HU-18, HU-22) ----------
@@ -1809,7 +1813,8 @@ def obtener_tiquete(db: Session, tiquete_id: int) -> TiqueteDeViaje:
     """Un tiquete pagado de un vuelo programado (HU-37, RF-49).
 
     Lanza `TiqueteNoEncontrado` si no existe, si no está pagado o si su vuelo ya no está
-    programado. El endpoint decide si además pertenece al cliente que lo pide.
+    programado. El endpoint decide si además pertenece al cliente que lo pide, comparando
+    `cliente_id`.
     """
     tiquetes = _tiquetes_pagados(db, Tiquete.id == tiquete_id)
     if not tiquetes:
@@ -1946,6 +1951,7 @@ def _a_tiquete_de_viaje(
         apellidos=viajero.apellidos,
         email=viajero.email,
         telefono=viajero.telefono,
+        cliente_id=transaccion.cliente_id,
     )
 
 
