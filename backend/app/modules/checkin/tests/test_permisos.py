@@ -108,3 +108,36 @@ def test_hu37_la_consulta_valida_responde_501(client: TestClient):
 
     assert respuesta.status_code == 501
     assert respuesta.json()["error"]["codigo"] == "no_implementado"
+
+
+@pytest.mark.parametrize("rol", [Rol.ADMIN, Rol.ROOT])
+def test_hu37_el_403_de_la_consulta_sale_antes_que_el_422_del_cuerpo(
+    client_como: Callable[[Rol], TestClient], rol: Rol
+):
+    """Apéndice B: administrador y root reciben 403 en la consulta del check-in rápido aunque el
+    cuerpo esté vacío."""
+    respuesta = client_como(rol).post("/api/v1/checkin/consultas", json={})
+
+    assert respuesta.status_code == 403
+    assert respuesta.json()["error"]["codigo"] == "sin_permiso"
+
+
+def test_hu37_el_codigo_de_reserva_puede_ser_null_en_la_consulta_por_documento():
+    """HU-37, RNF-11: `TiqueteCheckin.codigo_reserva` admite `null` (consulta por documento)."""
+    from app.modules.checkin.schemas import TiqueteCheckin
+
+    tiquete = TiqueteCheckin(
+        id=1,
+        codigo_reserva=None,
+        nombres="Laura",
+        apellidos="Gómez",
+        tipo_documento="CC",
+        documento_enmascarado="****5921",
+        clase="economica",
+        silla="18C",
+        numero_silla=88,
+        checkin=False,
+        cambio_de_silla_usado=False,
+    )
+
+    assert tiquete.model_dump()["codigo_reserva"] is None

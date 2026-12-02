@@ -70,7 +70,11 @@ class SillaCabina(BaseModel):
 
 class TiqueteCheckin(BaseModel):
     id: int
-    codigo_reserva: str
+    codigo_reserva: str | None = Field(
+        description="Solo en la consulta por código, donde el viajero ya lo escribió. La consulta "
+        "por documento lo devuelve `null`: el documento no debe revelar el código de otra compra "
+        "(RNF-11)."
+    )
     nombres: str
     apellidos: str
     tipo_documento: TipoDocumento
