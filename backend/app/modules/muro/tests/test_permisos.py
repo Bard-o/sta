@@ -105,3 +105,24 @@ def test_hu41_un_texto_con_html_es_valido_y_se_guarda_tal_cual(
     )
 
     assert respuesta.status_code == 501
+
+
+def test_hu41_el_403_sale_antes_que_el_422_del_cuerpo(client_como: Callable[[Rol], TestClient]):
+    """RNF-10, Apéndice B: un administrador que escribe en el muro con un cuerpo vacío recibe 403,
+    no 422: la regla de rol va en una dependencia."""
+    respuesta = client_como(Rol.ADMIN).post("/api/v1/muro/mensajes", json={})
+
+    assert respuesta.status_code == 403
+    assert respuesta.json()["error"]["codigo"] == "sin_permiso"
+
+
+def test_hu43_el_root_con_un_cuerpo_invalido_recibe_403(
+    client_como: Callable[[Rol], TestClient],
+):
+    """RNF-10: el root no responde mensajes: 403 aunque el cuerpo no sea válido."""
+    respuesta = client_como(Rol.ROOT).post(
+        "/api/v1/muros/mensajes/1/respuestas", json={"texto": "   "}
+    )
+
+    assert respuesta.status_code == 403
+    assert respuesta.json()["error"]["codigo"] == "sin_permiso"
