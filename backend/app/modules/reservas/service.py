@@ -2,11 +2,11 @@
 
 Aquí viven las reglas de los viajeros (RF-31 a RF-35), la creación de una reserva (HU-24,
 RF-36, RF-41 y RF-42), la compra con el monedero (HU-25), el trayecto completo (HU-26), el pago
-de una reserva completa o por viajero (HU-27, RF-38), Mis viajes (HU-27, RF-45), el vencimiento
-automático (RF-37), la anulación al cancelar un vuelo (HU-16), el reembolso común de la fuerza
-mayor y de la cancelación de una compra (HU-32 a HU-34, RF-20, RF-24, RF-43 y RF-48), las
-funciones del check-in (HU-37 a HU-40, RF-49 a RF-54) y las consultas que usan vuelos, usuarios
-y carrito.
+de una reserva completa o por viajero (HU-27, RF-38), la cancelación de una reserva (HU-35,
+RF-44), Mis viajes (HU-27, RF-45), el vencimiento automático (RF-37), la anulación al cancelar
+un vuelo (HU-16), el reembolso común de la fuerza mayor y de la cancelación de una compra
+(HU-32 a HU-34, RF-20, RF-24, RF-43 y RF-48), las funciones del check-in (HU-37 a HU-40, RF-49
+a RF-54) y las consultas que usan vuelos, usuarios y carrito.
 
 Ninguna función hace commit: van en la transacción de quien llama.
 """
@@ -701,6 +701,10 @@ def _viaje_de(db: Session, transaccion: Transaccion, detalles_por_vuelo: dict[in
                 numero_silla=tiquete.numero_silla,
                 precio=tramo.precio,
                 estado=tiquete.estado,
+                decidir_hasta=tiquete.decidir_hasta,
+                cancelado_en=tiquete.cancelado_en,
+                valor_reembolsado=tiquete.valor_reembolsado,
+                tiquete_original_id=tiquete.tiquete_original_id,
             )
         )
     for lista in tiquetes_por_viajero.values():
@@ -739,6 +743,7 @@ def _viaje_de(db: Session, transaccion: Transaccion, detalles_por_vuelo: dict[in
         creada_en=transaccion.creado_en,
         vence_en=vence_en,
         pagada_en=transaccion.pagada_en,
+        cancelada_en=transaccion.cancelada_en,
         total=total,
         total_pendiente=total_pendiente,
         tramos=[TramoViaje(vuelo=_vuelo_viaje(detalles[orden])) for orden in ordenes],
@@ -967,6 +972,40 @@ def _mover_a_la_compra(
         tiquete.tramo_id = copia.id
         tiquete.estado = "comprado"
     db.flush()
+
+
+# ---------- Cancelación de una reserva (HU-35, RF-44) ----------
+
+
+def cancelar_reserva(
+    db: Session, usuario_id: int, reserva_id: int, *, ahora: datetime | None = None
+) -> Transaccion:
+    """Cancela una reserva vigente y libera las sillas que siguen reservadas (HU-35, RF-44, SUP-08).
+
+    Tiene el mismo efecto que dejarla vencer: los tiquetes `reservado` pasan a `cancelado` (con
+    `cancelado_en`) y la reserva a `cancelada` con `cancelada_en`. No mueve el monedero. En una
+    reserva pagada en parte (HU-27) solo se cancelan los viajeros sin pagar; su compra no cambia.
+    Toma los locks como `pagar_reserva` (vuelos y luego la fila de la reserva), así que cancelar y
+    pagar a la vez se serializan y la segunda recibe `reserva_no_vigente`. No exige el correo
+    verificado. No hace commit.
+    """
+    momento = ahora or datetime.now(UTC)
+    # Mismo orden de locks que `pagar_reserva` (`_CLAVE_LOCK_VUELOS`).
+    _bloquear_vuelos(db, _vuelos_de_transaccion(db, reserva_id))
+    reserva = _reserva_del_cliente(db, usuario_id, reserva_id)
+    # Estado efectivo: una reserva con el plazo pasado ya venció aunque el planificador no corra.
+    if reserva.estado != "vigente" or reserva.vence_en is None or reserva.vence_en <= momento:
+        raise ReservaNoVigente()
+    tramos = select(Tramo.id).where(Tramo.transaccion_id == reserva.id)
+    db.execute(
+        update(Tiquete)
+        .where(Tiquete.tramo_id.in_(tramos), Tiquete.estado == "reservado")
+        .values(estado="cancelado", cancelado_en=momento)
+    )
+    reserva.estado = "cancelada"
+    reserva.cancelada_en = momento
+    db.flush()
+    return reserva
 
 
 # ---------- Mis viajes (HU-27, RF-45) ----------

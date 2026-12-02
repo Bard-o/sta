@@ -2,10 +2,11 @@
 y docs/api/iteracion-3.md (HU-33 a HU-36).
 
 Reservar (#118), comprar (#124), el trayecto completo (#130), pagar una reserva y Mis viajes
-(#131) ya están implementados: los endpoints validan la sesión y el rol, y delegan en el service.
+(#131) y cancelar una reserva (#181) ya están implementados: los endpoints validan la sesión y el
+rol, y delegan en el service.
 
 Los endpoints que responden NoImplementado (501) son stubs de la iteración 3: ya validan la sesión,
-el rol y el cuerpo, y su implementación llega con #181, #182, #183 y #195.
+el rol y el cuerpo, y su implementación llega con #182, #183 y #195.
 """
 
 from datetime import date
@@ -86,7 +87,9 @@ def obtener_reserva(reserva_id: int, usuario: Cliente, db: DbSession) -> Viaje:
 )
 def cancelar_reserva(reserva_id: int, usuario: Cliente, db: DbSession) -> Viaje:
     """Cancela una reserva vigente y libera las sillas que siguen reservadas (HU-35)."""
-    raise NoImplementado()
+    reserva = service.cancelar_reserva(db, usuario.id, reserva_id)
+    db.commit()
+    return service.viaje_de(db, reserva)
 
 
 # ---------- Compras ----------
