@@ -53,6 +53,31 @@ def test_matriz_de_permisos(
             assert respuesta.json()["error"]["codigo"] == codigo, f"{metodo} {ruta} como {rol}"
 
 
+def test_rnf10_las_cancelaciones_ya_no_son_stubs(
+    client: TestClient, client_como: Callable[[Rol], TestClient]
+) -> None:
+    """RNF-10 · HU-34 · HU-35: el administrador recibe 403 antes que el 422 del cuerpo y el
+
+    cliente recibe 404 `no_encontrado` con un id inexistente, no 501.
+    """
+    administrador = client_como(Rol.ADMIN)
+    respuesta = administrador.post("/api/v1/compras/1/cancelar", json={})
+    assert respuesta.status_code == 403
+    assert respuesta.json()["error"]["codigo"] == "sin_permiso"
+    administrador.post("/api/v1/auth/logout")
+
+    cliente = client_como(Rol.CLIENTE)
+    peticiones = [
+        ("POST", "/api/v1/reservas/999999/cancelar", None),
+        ("GET", "/api/v1/compras/999999/cancelacion", None),
+        ("POST", "/api/v1/compras/999999/cancelar", {"tiquete_ids": [1]}),
+    ]
+    for metodo, ruta, cuerpo in peticiones:
+        respuesta = cliente.request(metodo, ruta, json=cuerpo)
+        assert respuesta.status_code == 404, f"{metodo} {ruta}"
+        assert respuesta.json()["error"]["codigo"] == "no_encontrado", f"{metodo} {ruta}"
+
+
 def _login(client: TestClient, usuario: object) -> None:
     respuesta = client.post(
         "/api/v1/auth/login",

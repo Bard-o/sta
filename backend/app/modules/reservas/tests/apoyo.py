@@ -14,6 +14,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.security import Rol
+from app.modules.monedero import service as monedero_service
+from app.modules.monedero.tests.fabricas import crear_movimiento
+from app.modules.reservas import service
 from app.modules.reservas.models import Tiquete, Tramo, Transaccion
 from app.modules.reservas.schemas import ViajeEntrada
 from app.modules.vuelos.models import Vuelo
@@ -100,3 +103,23 @@ def tiquetes_de(db: Session, transaccion: Transaccion) -> list[Tiquete]:
             .order_by(Tiquete.numero_silla)
         )
     )
+
+
+def comprar(
+    db: Session,
+    cliente_id: int,
+    vuelos: list[Vuelo],
+    viajeros: list[dict[str, Any]] | None = None,
+    *,
+    ahora: datetime = AHORA,
+    saldo: int = 50_000_000,
+) -> Transaccion:
+    """Compra pagada por el flujo real (HU-25): recarga `saldo`, inicia y confirma con `ahora`.
+
+    Deja `estado="activa"` y `pagada_en`, como en producción (las fábricas no ponen `pagada_en`).
+    El cliente debe tener el correo verificado.
+    """
+    actual = monedero_service.saldo_de(db, cliente_id)
+    crear_movimiento(db, cliente_id, valor=saldo, saldo_resultante=actual + saldo)
+    compra = service.crear_compra(db, cliente_id, entrada(vuelos, viajeros), ahora=ahora)
+    return service.confirmar_compra(db, cliente_id, compra.id, ahora=ahora)

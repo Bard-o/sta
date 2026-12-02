@@ -2,11 +2,11 @@
 
 Aquí viven las reglas de los viajeros (RF-31 a RF-35), la creación de una reserva (HU-24,
 RF-36, RF-41 y RF-42), la compra con el monedero (HU-25), el trayecto completo (HU-26), el pago
-de una reserva completa o por viajero (HU-27, RF-38), Mis viajes (HU-27, RF-45), el vencimiento
-automático (RF-37), la anulación al cancelar un vuelo (HU-16), el reembolso común de la fuerza
-mayor y de la cancelación de una compra (HU-32 a HU-34, RF-20, RF-24, RF-43 y RF-48), las
-funciones del check-in (HU-37 a HU-40, RF-49 a RF-54) y las consultas que usan vuelos, usuarios
-y carrito.
+de una reserva completa o por viajero (HU-27, RF-38), la cancelación de una reserva (HU-35,
+RF-44) y de una compra (HU-34, RF-43), Mis viajes (HU-27, RF-45), el vencimiento automático
+(RF-37), la anulación al cancelar un vuelo (HU-16), el reembolso común de la fuerza mayor y de
+la cancelación de una compra (HU-32 a HU-34, RF-20, RF-24, RF-43 y RF-48), las funciones del
+check-in (HU-37 a HU-40, RF-49 a RF-54) y las consultas que usan vuelos, usuarios y carrito.
 
 Ninguna función hace commit: van en la transacción de quien llama.
 """
@@ -45,10 +45,12 @@ from app.modules.reservas.models import (
     Viajero,
 )
 from app.modules.reservas.schemas import (
+    CancelacionCompraVistaPrevia,
     CiudadViaje,
     EstadoViaje,
     PaginaViajes,
     TipoViaje,
+    TiqueteCancelable,
     TiqueteViaje,
     TramoViaje,
     Viaje,
@@ -99,6 +101,13 @@ _ESTADOS_REEMBOLSABLES: tuple[EstadoTiquete, ...] = ("comprado", "pendiente_deci
 # HU-27: textos de `campos.viajero_ids` al pagar una reserva, tal como los fija el contrato.
 _VIAJEROS_NO_PAGABLES = "Elige viajeros de esta reserva que sigan sin pagar."
 _MENOR_SOLO_EN_COMPRA = "Paga también a un adulto: un menor no puede quedar solo en la compra."
+
+# HU-34: textos del contrato al cancelar una compra.
+_SOLO_COMPRA_PAGADA = "Solo se cancela una compra pagada."
+_TIQUETES_NO_CANCELABLES = "Elige tiquetes vigentes de esta compra."
+_MENOR_SIN_ADULTO_AL_CANCELAR = "Cancela también a los menores o deja a un adulto en el vuelo."
+# HU-34: estados que salen en la vista previa (los vigentes de la compra).
+_ESTADOS_VIGENTES_DE_COMPRA: tuple[EstadoTiquete, ...] = ("comprado", "pendiente_decision")
 
 # RF-31: mismo patrón que usa el registro de usuarios para el correo.
 _PATRON_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -200,6 +209,13 @@ class SillaDeOtraClase(DatosInvalidos):
 
     codigo = "silla_de_otra_clase"
     mensaje = "Elige una silla de la misma clase de tu tiquete."
+
+
+class TiqueteConCheckin(Conflicto):
+    """HU-34, RF-43: un tiquete con check-in no se cancela."""
+
+    codigo = "tiquete_con_checkin"
+    mensaje = "Un viajero ya hizo el check-in: su tiquete no se puede cancelar."
 
 
 class TiqueteNoEncontrado(NoEncontrado):
@@ -660,6 +676,7 @@ def _viaje_de(db: Session, transaccion: Transaccion, detalles_por_vuelo: dict[in
         )
     )
     tramos_por_id = {tramo.id: tramo for tramo in tramos}
+    ids_propios_t = set(tramos_por_id)
     condiciones = []
     if tramos_por_id:
         condiciones.append(Tiquete.tramo_id.in_(list(tramos_por_id)))
@@ -705,12 +722,19 @@ def _viaje_de(db: Session, transaccion: Transaccion, detalles_por_vuelo: dict[in
                 numero_silla=tiquete.numero_silla,
                 precio=tramo.precio,
                 estado=tiquete.estado,
+                decidir_hasta=tiquete.decidir_hasta,
+                cancelado_en=tiquete.cancelado_en,
+                valor_reembolsado=tiquete.valor_reembolsado,
+                tiquete_original_id=tiquete.tiquete_original_id,
             )
         )
     for lista in tiquetes_por_viajero.values():
         lista.sort(key=lambda tiquete: tiquete.tramo)
 
     total = sum(tramos_por_id[tiquete.tramo_id].precio for tiquete in tiquetes)
+    total_reembolsado = sum(
+        tiquete.valor_reembolsado or 0 for tiquete in tiquetes if tiquete.tramo_id in ids_propios_t
+    )
     total_pendiente = sum(
         tramos_por_id[tiquete.tramo_id].precio
         for tiquete in tiquetes
@@ -721,7 +745,7 @@ def _viaje_de(db: Session, transaccion: Transaccion, detalles_por_vuelo: dict[in
     # esté pagada. El contrato llama `vence_en` a las dos fechas.
     if transaccion.tipo == "reserva":
         vence_en = transaccion.vence_en
-    elif transaccion.estado == "activa":
+    elif transaccion.pagada_en is not None:
         vence_en = None
     else:
         vence_en = transaccion.bloqueo_hasta
@@ -743,8 +767,10 @@ def _viaje_de(db: Session, transaccion: Transaccion, detalles_por_vuelo: dict[in
         creada_en=transaccion.creado_en,
         vence_en=vence_en,
         pagada_en=transaccion.pagada_en,
+        cancelada_en=transaccion.cancelada_en,
         total=total,
         total_pendiente=total_pendiente,
+        total_reembolsado=total_reembolsado,
         tramos=[TramoViaje(vuelo=_vuelo_viaje(detalles[orden])) for orden in ordenes],
         viajeros=[
             ViajeroViaje(
@@ -871,6 +897,8 @@ def pagar_reserva(
     compra.pagada_en = momento
     db.flush()
     _mover_a_la_compra(db, compra, tramos, tiquetes)
+    # La compra pudo quedar `cancelada` si se cancelaron los tiquetes ya pagados (HU-34).
+    _recalcular_estado_de_compra(db, compra, momento)
     if len(elegidos) == len(pendientes):
         reserva.estado = "pagada"
     db.flush()
@@ -970,6 +998,306 @@ def _mover_a_la_compra(
             copias[(original.orden, original.clase)] = copia
         tiquete.tramo_id = copia.id
         tiquete.estado = "comprado"
+    db.flush()
+
+
+# ---------- Cancelación de una reserva (HU-35, RF-44) ----------
+
+
+def cancelar_reserva(
+    db: Session, usuario_id: int, reserva_id: int, *, ahora: datetime | None = None
+) -> Transaccion:
+    """Cancela una reserva vigente y libera las sillas que siguen reservadas (HU-35, RF-44, SUP-08).
+
+    Tiene el mismo efecto que dejarla vencer: los tiquetes `reservado` pasan a `cancelado` (con
+    `cancelado_en`) y la reserva a `cancelada` con `cancelada_en`. No mueve el monedero. En una
+    reserva pagada en parte (HU-27) solo se cancelan los viajeros sin pagar; su compra no cambia.
+    Toma los locks como `pagar_reserva` (vuelos y luego la fila de la reserva), así que cancelar y
+    pagar a la vez se serializan y la segunda recibe `reserva_no_vigente`. No exige el correo
+    verificado. No hace commit.
+    """
+    momento = ahora or datetime.now(UTC)
+    # Mismo orden de locks que `pagar_reserva` (`_CLAVE_LOCK_VUELOS`).
+    _bloquear_vuelos(db, _vuelos_de_transaccion(db, reserva_id))
+    reserva = _reserva_del_cliente(db, usuario_id, reserva_id)
+    # Estado efectivo: una reserva con el plazo pasado ya venció aunque el planificador no corra.
+    if reserva.estado != "vigente" or reserva.vence_en is None or reserva.vence_en <= momento:
+        raise ReservaNoVigente()
+    tramos = select(Tramo.id).where(Tramo.transaccion_id == reserva.id)
+    db.execute(
+        update(Tiquete)
+        .where(Tiquete.tramo_id.in_(tramos), Tiquete.estado == "reservado")
+        .values(estado="cancelado", cancelado_en=momento)
+    )
+    reserva.estado = "cancelada"
+    reserva.cancelada_en = momento
+    db.flush()
+    return reserva
+
+
+# ---------- Cancelación de una compra (HU-34, RF-43) ----------
+
+
+@dataclass(frozen=True)
+class CompraCancelada:
+    """Resultado de cancelar tiquetes de una compra (HU-34)."""
+
+    compra: Transaccion
+    tiquetes_cancelados: list[int]  # incluye los regresos arrastrados, por id
+    reembolsado: int  # COP acreditados en esta operación
+
+
+@dataclass(frozen=True)
+class _TiqueteEnCancelacion:
+    """Un tiquete vigente de una compra con lo que decide si se cancela (HU-34).
+
+    Es la única fuente de la vista previa y de la validación del POST, así lo que se muestra es
+    lo que se acredita.
+    """
+
+    tiquete_id: int
+    viajero_id: int
+    nombres: str
+    apellidos: str
+    menor: bool
+    tramo: int  # índice en `Viaje.tramos`
+    es_ida: bool  # `Viaje.tramos[tramo].orden == 0`
+    es_regreso: bool  # `Viaje.tramos[tramo].orden == 1`
+    vuelo_id: int
+    vuelo_codigo: str
+    zona_origen: str
+    clase: Clase
+    silla: str
+    valor: int  # precio congelado (RF-24, RF-43)
+    estado: EstadoTiquete
+    checkin: bool
+    cancelar_hasta: datetime
+    motivo_no_cancelable: Literal["fuera_de_plazo", "checkin", "pendiente_decision"] | None
+    arrastra: tuple[int, ...]
+
+
+def cancelar_compra(
+    db: Session,
+    usuario_id: int,
+    compra_id: int,
+    tiquete_ids: Sequence[int],
+    *,
+    ahora: datetime | None = None,
+) -> CompraCancelada:
+    """Cancela tiquetes de una compra pagada y reembolsa lo pagado al monedero (HU-34, RF-43,
+    RF-48, SUP-14, SUP-16, RNF-17).
+
+    Agrega el regreso de cada ida (SUP-14) y valida en el orden del contrato: compra del
+    cliente (404), pagada (409), tiquetes vigentes de esta compra (422), check-in (409), plazo
+    de `vuelos.service.limite_de_venta` (409) y menores (422). Todo o nada. Toma los locks como
+    `confirmar_compra`: vuelos, la fila de la compra y, en el reembolso común, los tiquetes y el
+    monedero. Dos cancelaciones simultáneas se serializan y la segunda encuentra los tiquetes ya
+    cancelados (422): nunca se reembolsa dos veces. No hace commit.
+    """
+    momento = ahora or datetime.now(UTC)
+    # Orden global de locks (`_CLAVE_LOCK_VUELOS`): los vuelos antes que la fila de la compra.
+    _bloquear_vuelos(db, _vuelos_de_transaccion(db, compra_id))
+    compra = _compra_del_cliente(db, usuario_id, compra_id, para_actualizar=True)
+    if compra.pagada_en is None:
+        raise EstadoInvalido(_SOLO_COMPRA_PAGADA)
+
+    _, tiquetes = _analizar_cancelacion(db, compra, momento, pedidos=tiquete_ids)
+    por_id = {t.tiquete_id: t for t in tiquetes}
+    pedidos = list(dict.fromkeys(tiquete_ids))
+    if any(i not in por_id or por_id[i].estado != "comprado" for i in pedidos):
+        raise DatosInvalidos(campos={"tiquete_ids": _TIQUETES_NO_CANCELABLES})
+    seleccion = sorted({*pedidos, *(i for p in pedidos for i in por_id[p].arrastra)})
+
+    if any(por_id[i].checkin for i in seleccion):
+        raise TiqueteConCheckin()
+    cerrados = [por_id[i] for i in seleccion if momento >= por_id[i].cancelar_hasta]
+    if cerrados:
+        raise _cancelacion_cerrada(min(cerrados, key=lambda t: (t.cancelar_hasta, t.tiquete_id)))
+
+    # RF-35, por vuelo y dentro de esta compra: no puede quedar un menor sin un adulto.
+    for vuelo_id in {por_id[i].vuelo_id for i in seleccion}:
+        quedan = [
+            t
+            for t in tiquetes
+            if t.vuelo_id == vuelo_id and t.estado == "comprado" and t.tiquete_id not in seleccion
+        ]
+        if any(t.menor for t in quedan) and not any(not t.menor for t in quedan):
+            raise MenorSinAdulto(campos={"tiquete_ids": _MENOR_SIN_ADULTO_AL_CANCELAR})
+
+    # Reentra en los locks ya tomados y acredita un solo movimiento por compra.
+    if _reembolsar_tiquetes(db, seleccion, estado="cancelado", ahora=momento) != len(seleccion):
+        raise AssertionError("Con los locks tomados, todos los tiquetes deben reembolsarse.")
+    reembolsado = sum(por_id[i].valor for i in seleccion)
+    _recalcular_estado_de_compra(db, compra, momento)
+    db.flush()
+    return CompraCancelada(compra, seleccion, reembolsado)
+
+
+def previsualizar_cancelacion_compra(
+    db: Session, usuario_id: int, compra_id: int, *, ahora: datetime | None = None
+) -> CancelacionCompraVistaPrevia:
+    """Vista previa del diálogo S20 (HU-34): tiquetes vigentes, límite, valor y arrastre.
+
+    Solo lee, sin locks. 404 si la compra no es del cliente; `estado_invalido` si no está pagada.
+    Usa las mismas reglas que `cancelar_compra`, así que lo que muestra es lo que se acredita.
+    """
+    momento = ahora or datetime.now(UTC)
+    compra = _compra_del_cliente(db, usuario_id, compra_id, para_actualizar=False)
+    if compra.pagada_en is None:
+        raise EstadoInvalido(_SOLO_COMPRA_PAGADA)
+    viaje, tiquetes = _analizar_cancelacion(db, compra, momento)
+    cancelables = [t.cancelar_hasta for t in tiquetes if t.motivo_no_cancelable is None]
+    return CancelacionCompraVistaPrevia(
+        compra_id=compra.id,
+        codigo=compra.codigo or "",
+        tramos=viaje.tramos,
+        cancelar_hasta=min(cancelables) if cancelables else None,
+        tiquetes=[
+            TiqueteCancelable(
+                tiquete_id=t.tiquete_id,
+                viajero_id=t.viajero_id,
+                nombres=t.nombres,
+                apellidos=t.apellidos,
+                menor=t.menor,
+                tramo=t.tramo,
+                clase=t.clase,
+                silla=t.silla,
+                valor=t.valor,
+                cancelar_hasta=t.cancelar_hasta,
+                cancelable=t.motivo_no_cancelable is None,
+                motivo_no_cancelable=t.motivo_no_cancelable,
+                arrastra=list(t.arrastra),
+            )
+            for t in tiquetes
+        ],
+    )
+
+
+def _analizar_cancelacion(
+    db: Session,
+    compra: Transaccion,
+    momento: datetime,
+    *,
+    pedidos: Sequence[int] | None = None,
+) -> tuple[Viaje, list[_TiqueteEnCancelacion]]:
+    """Los tiquetes vigentes de la compra con su plazo, su check-in, su arrastre y su motivo.
+
+    El motivo por el que no se cancela es el primero que aplica: `pendiente_decision`,
+    `checkin`, `fuera_de_plazo`. Devuelve también el `Viaje`, para reutilizar sus tramos.
+
+    Con `pedidos` (al cancelar), bloquea con FOR UPDATE, en orden de id, esos tiquetes y los
+    regresos que arrastran antes de consultar el check-in: un check-in que confirma a la vez
+    se serializa con la cancelación y esta lo ve (orden de locks: vuelos, compra, tiquetes).
+    """
+    from app.modules.checkin import service as checkin_service
+    from app.modules.vuelos import service as vuelos_service
+
+    viaje = _viaje_de(db, compra, {})
+    vigentes = [
+        (viajero, tiquete)
+        for viajero in viaje.viajeros
+        for tiquete in viajero.tiquetes
+        if tiquete.estado in _ESTADOS_VIGENTES_DE_COMPRA
+    ]
+    regresos: dict[int, list[int]] = {}
+    for viajero, tiquete in vigentes:
+        if viaje.tramos[tiquete.tramo].orden == 1 and tiquete.estado == "comprado":
+            regresos.setdefault(viajero.id, []).append(tiquete.id)
+    if pedidos is not None:
+        a_bloquear = {t.id for _, t in vigentes if t.id in set(pedidos)}
+        a_bloquear |= {
+            i
+            for viajero, tiquete in vigentes
+            if tiquete.id in a_bloquear and viaje.tramos[tiquete.tramo].orden == 0
+            for i in regresos.get(viajero.id, [])
+        }
+        if a_bloquear:
+            db.scalars(
+                select(Tiquete.id)
+                .where(Tiquete.id.in_(a_bloquear))
+                .order_by(Tiquete.id)
+                .with_for_update()
+            ).all()
+    con_checkin = checkin_service.tiquetes_con_checkin(db, [t.id for _, t in vigentes])
+
+    resultado: list[_TiqueteEnCancelacion] = []
+    for viajero, tiquete in sorted(vigentes, key=lambda par: par[1].id):
+        vuelo = viaje.tramos[tiquete.tramo].vuelo
+        orden = viaje.tramos[tiquete.tramo].orden
+        local = vuelo.salida.astimezone(ZoneInfo(vuelo.origen.zona_horaria)).date()
+        cancelar_hasta = vuelos_service.limite_de_venta(vuelo.tipo, vuelo.salida)
+        if tiquete.estado == "pendiente_decision":
+            motivo = "pendiente_decision"
+        elif tiquete.id in con_checkin:
+            motivo = "checkin"
+        elif momento >= cancelar_hasta:
+            motivo = "fuera_de_plazo"
+        else:
+            motivo = None
+        resultado.append(
+            _TiqueteEnCancelacion(
+                tiquete_id=tiquete.id,
+                viajero_id=viajero.id,
+                nombres=viajero.nombres,
+                apellidos=viajero.apellidos,
+                menor=_edad_en(viajero.fecha_nacimiento, local) < 18,
+                tramo=tiquete.tramo,
+                es_ida=orden == 0,
+                es_regreso=orden == 1,
+                vuelo_id=vuelo.id,
+                vuelo_codigo=vuelo.codigo,
+                zona_origen=vuelo.origen.zona_horaria,
+                clase=tiquete.clase,
+                silla=tiquete.silla,
+                valor=tiquete.precio,
+                estado=tiquete.estado,
+                checkin=tiquete.id in con_checkin,
+                cancelar_hasta=cancelar_hasta,
+                motivo_no_cancelable=motivo,
+                arrastra=tuple(sorted(regresos.get(viajero.id, []))) if orden == 0 else (),
+            )
+        )
+    return viaje, resultado
+
+
+def _cancelacion_cerrada(tiquete: _TiqueteEnCancelacion) -> FueraDePlazo:
+    """409 `fuera_de_plazo`: las horas salen de la configuración, como en la venta (RNF-23)."""
+    reglas = get_settings()
+    local = tiquete.cancelar_hasta.astimezone(ZoneInfo(tiquete.zona_origen))
+    return FueraDePlazo(
+        f"La cancelación de {tiquete.vuelo_codigo} cerró el {local:%d/%m/%Y} a las {local:%H:%M}: "
+        f"se cancela hasta {_en_horas(reglas.limite_venta_nacional_horas)} antes de la salida "
+        f"({_en_horas(reglas.limite_venta_internacional_horas)} si es internacional)."
+    )
+
+
+def _recalcular_estado_de_compra(db: Session, compra: Transaccion, momento: datetime) -> None:
+    """Estado guardado de una compra pagada según sus tiquetes (contrato de la iteración 3).
+
+    Con tiquetes vigentes (`comprado` o `pendiente_decision`): `reubicada` si alguno se reubicó,
+    si no `activa`, y sin `cancelada_en` (HU-27: pagar de nuevo reactiva la compra). Sin vigentes:
+    `reembolsada` si todos terminaron `reembolsado`, si no `cancelada`; en ambos casos guarda
+    `cancelada_en` la primera vez. `realizada` no se guarda:
+    se calcula al leer. Una compra sin pagar no se toca. No hace commit.
+    """
+    if compra.pagada_en is None:
+        return
+    estados = list(
+        db.scalars(
+            select(Tiquete.estado)
+            .join(Tramo, Tiquete.tramo_id == Tramo.id)
+            .where(Tramo.transaccion_id == compra.id)
+        )
+    )
+    if any(estado in _ESTADOS_VIGENTES_DE_COMPRA for estado in estados):
+        compra.estado = "reubicada" if "reubicado" in estados else "activa"
+        compra.cancelada_en = None  # volvió a tener tiquetes vigentes (HU-27 tras cancelar)
+    else:
+        compra.estado = (
+            "reembolsada" if estados and set(estados) == {"reembolsado"} else "cancelada"
+        )
+        if compra.cancelada_en is None:
+            compra.cancelada_en = momento
     db.flush()
 
 
