@@ -1080,13 +1080,12 @@ La vista previa de HU-32 usa `ocupacion_de_vuelos` (`tiquetes_vendidos`, `reserv
 El módulo ya tiene sus modelos (`checkin/models.py`) y su `service.py`; estas son las firmas **tal como existen**. Ninguna hace commit.
 
 ```python
-# RF-49, SUP-23, RNF-13: se leen de core/config.py en cada acceso (#175).
-HORAS_APERTURA = 24
-HORAS_CIERRE = 1
-
-# RNF-13: máximo de consultas fallidas por IP en una ventana deslizante.
-MAX_CONSULTAS_FALLIDAS = 10
-VENTANA_CONSULTAS = timedelta(minutes=10)
+# RF-49, SUP-23, RNF-13: constantes de solo lectura que se leen de core/config.py en cada acceso
+# (#175). Los valores son los del SRS por defecto; no son asignaciones del módulo.
+HORAS_APERTURA        # int, Settings.apertura_checkin_horas (24)
+HORAS_CIERRE          # int, Settings.cierre_checkin_horas (1)
+MAX_CONSULTAS_FALLIDAS  # int, Settings.consultas_checkin_fallidas_max (10)
+VENTANA_CONSULTAS     # timedelta, Settings.ventana_consultas_checkin (10 minutos)
 
 
 @dataclass(frozen=True)
@@ -1213,7 +1212,7 @@ def ip_del_cliente(request: Request) -> str:
     """La IP de quien llama, para el límite de consultas del check-in (RNF-13)."""
 ```
 
-El proxy de Vite agrega `X-Forwarded-For` (`xfwd: true` en `vite.config.ts`). El backend solo le cree cuando la conexión viene de `FORWARDED_ALLOW_IPS` (por defecto `127.0.0.1`; en docker compose, `172.28.0.128/25`, los contenedores de su red). #184 usa `verificar_limite_de_consultas(db, ip_del_cliente(request))`.
+El proxy de Vite agrega `X-Forwarded-For` (`xfwd: true` en `vite.config.ts`). El backend solo le cree cuando la conexión viene de `FORWARDED_ALLOW_IPS` (por defecto `127.0.0.1`; en docker compose, `STA_IP_RANGE`, por defecto `172.28.0.128/25`: los contenedores de su red, que se parametriza con `STA_SUBNET`, `STA_IP_RANGE` y `STA_GATEWAY` si la subred choca con otra). uvicorn con `--proxy-headers` hace el trabajo principal; `ip_del_cliente` aplica la misma regla sin depender de él y devuelve `desconocida` si lo que queda como IP de la conexión no es una IP válida. #184 usa `verificar_limite_de_consultas(db, ip_del_cliente(request))`.
 
 ### `usuarios.service` · dueño: Backend A (#186) · lo llama `muro`
 

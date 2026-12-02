@@ -837,7 +837,7 @@ Ya existe desde #138 (modelo, consultas y reglas de los viajeros); #118 completa
 Reglas de los viajeros, que usan #118, #124 y #130 al reservar y comprar, y el carrito (#126) para el límite y el cupo. Cada una lanza un error del formato único y ninguna hace commit:
 
 ```python
-MAXIMO_TIQUETES_POR_VUELO = 5  # RF-32; saldrá de la configuración (RNF-23)
+MAXIMO_TIQUETES_POR_VUELO  # RF-32: constante de solo lectura, Settings.maximo_tiquetes_por_vuelo (5; RNF-23, #175)
 
 
 @dataclass(frozen=True)
@@ -1052,7 +1052,7 @@ Ambas cada minuto, idempotentes y sin commit, como dice `AGENTS.md`.
 
 Necesitan un issue del líder porque tocan `core/`, Docker o recursos compartidos:
 
-1. **Parametrización (RNF-23).** **Resuelto en #175:** los campos de `Settings` están en `docs/api/iteracion-3.md` (`core`). La vigencia de la reserva (24 h), los límites de venta y cancelación (1 h y 3 h), el máximo de tiquetes por vuelo (5) y el bloqueo de la compra (15 min) deben leerse de `core/config.py`. Mientras tanto, cada módulo los declara como constantes con nombre (`VIGENCIA_RESERVA`, `LIMITE_VENTA`, `MAXIMO_TIQUETES_POR_VUELO`, `BLOQUEO_COMPRA`; esta última ya existe en `reservas.service`) para que el cambio sea de una línea, y los schemas no los repiten.
+1. **Parametrización (RNF-23).** **Resuelto en #175:** los campos de `Settings` están en `docs/api/iteracion-3.md` (`core`). La vigencia de la reserva (24 h), los límites de venta y cancelación (1 h y 3 h), el máximo de tiquetes por vuelo (5) y el bloqueo de la compra (15 min) se leen de `core/config.py` (`Settings`) en cada uso. Las constantes con nombre (`VIGENCIA_RESERVA`, `MAXIMO_TIQUETES_POR_VUELO`, `BLOQUEO_COMPRA`) siguen existiendo en `reservas.service` como constantes de solo lectura, y `vuelos.service.limite_de_venta` lee los límites de venta; los schemas no repiten los valores.
 2. **Adjuntos en la cola de correos y librería de PDF.** Resuelto en #116: `encolar_correo(..., adjuntos=[Adjunto(...)])` guarda cada archivo con `core/archivos.py` (clave `correos/<uuid>`) y la tabla `cola_correos_adjuntos` guarda solo la referencia; los reintentos reenvían el mismo archivo y se borra tras el envío. La librería de PDF es `fpdf2` (Python puro, sin cambios en el Dockerfile).
 3. **Fixture con datos confirmados** para la prueba de 50 compras simultáneas. #129.
 4. **Prueba de carga de la búsqueda** con un servicio de Compose de perfil `carga`. #135.
