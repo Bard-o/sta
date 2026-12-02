@@ -6,7 +6,8 @@ módulos las leen con `get_settings()` en cada uso, nunca al importar.
 """
 
 import ipaddress
-from collections.abc import Callable
+import sys
+import types
 from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -166,28 +167,46 @@ def get_settings() -> Settings:
     return cargar_configuracion()
 
 
-def constantes_desde_configuracion(modulo: str, **constantes: str) -> Callable[[str], Any]:
-    """`__getattr__` de módulo (PEP 562) para las constantes con nombre de una regla (RNF-23).
+def constantes_desde_configuracion(modulo: str, **constantes: str) -> None:
+    """Hace de solo lectura las constantes con nombre de una regla (RNF-23) en un módulo.
 
     Cada constante se lee de `get_settings()` en cada acceso, no al importar, así que un cambio
     del .env (tras reiniciar) o de `cambiar_reglas` en un test se ve de inmediato. Uso, después
     de los imports de un service:
 
-        __getattr__ = constantes_desde_configuracion(
-            __name__, VIGENCIA_RESERVA="vigencia_reserva"
-        )
+        constantes_desde_configuracion(__name__, VIGENCIA_RESERVA="vigencia_reserva")
 
-    Dentro del mismo módulo el nombre suelto no funciona (Python no consulta `__getattr__` para
-    sus propios globales): ahí se usa `get_settings().vigencia_reserva`.
+    Asignar o borrar una de esas constantes (por ejemplo con `monkeypatch.setattr`) lanza
+    AttributeError: un valor puesto a mano taparía la configuración el resto de la sesión y no
+    cambiaría el comportamiento, porque el módulo usa `get_settings()`. En los tests, cambia la
+    regla con `cambiar_reglas`. Dentro del mismo módulo el nombre suelto no existe: ahí se usa
+    `get_settings().vigencia_reserva`.
     """
     for nombre, atributo in constantes.items():
         if atributo not in Settings.model_fields and not hasattr(Settings, atributo):
             raise ValueError(f"{modulo}.{nombre}: Settings no tiene {atributo!r}.")
+    objetivo = sys.modules[modulo]
 
-    def _leer(nombre: str) -> Any:
-        atributo = constantes.get(nombre)
-        if atributo is None:
-            raise AttributeError(f"module {modulo!r} has no attribute {nombre!r}")
-        return getattr(get_settings(), atributo)
+    def _propiedad(atributo: str) -> property:
+        return property(lambda _modulo: getattr(get_settings(), atributo))
 
-    return _leer
+    def _solo_lectura(nombre: str) -> AttributeError:
+        return AttributeError(
+            f"{modulo}.{nombre} se lee de la configuración (RNF-23) y no se asigna: "
+            f"en un test usa el fixture `cambiar_reglas` con `{constantes[nombre]}`."
+        )
+
+    class _ModuloConReglas(types.ModuleType):
+        def __setattr__(self, nombre: str, valor: object) -> None:
+            if nombre in constantes:
+                raise _solo_lectura(nombre)
+            super().__setattr__(nombre, valor)
+
+        def __delattr__(self, nombre: str) -> None:
+            if nombre in constantes:
+                raise _solo_lectura(nombre)
+            super().__delattr__(nombre)
+
+    for nombre, atributo in constantes.items():
+        setattr(_ModuloConReglas, nombre, _propiedad(atributo))
+    objetivo.__class__ = _ModuloConReglas

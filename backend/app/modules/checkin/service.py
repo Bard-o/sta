@@ -23,8 +23,9 @@ from app.modules.checkin.models import CambioDeSilla, Checkin, ConsultaCheckinFa
 # RF-49, SUP-23 y RNF-13: reglas de core/config.py (RNF-23), leídas en cada acceso.
 # - HORAS_APERTURA / HORAS_CIERRE: el check-in abre 24 h y cierra 1 h antes de la salida.
 # - MAX_CONSULTAS_FALLIDAS / VENTANA_CONSULTAS: 10 consultas fallidas por IP en 10 minutos.
-# Dentro de este módulo se usa get_settings(): el nombre suelto no pasa por __getattr__.
-__getattr__ = constantes_desde_configuracion(
+# Son de solo lectura (asignarlas lanza AttributeError; en tests, `cambiar_reglas`). Dentro de este
+# módulo se usa get_settings(): el nombre suelto no existe.
+constantes_desde_configuracion(
     __name__,
     HORAS_APERTURA="apertura_checkin_horas",
     HORAS_CIERRE="cierre_checkin_horas",

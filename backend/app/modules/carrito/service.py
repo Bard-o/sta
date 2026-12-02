@@ -27,8 +27,9 @@ from app.modules.vuelos import service as vuelos_service
 Clase = Literal["economica", "primera"]
 
 # RF-32 y RF-36: las mismas reglas de reservas, leídas de core/config.py en cada acceso (RNF-23).
-# Dentro de este módulo se usa get_settings(): el nombre suelto no pasa por __getattr__.
-__getattr__ = constantes_desde_configuracion(
+# Son de solo lectura (asignarlas lanza AttributeError; en tests, `cambiar_reglas`). Dentro de este
+# módulo se usa get_settings(): el nombre suelto no existe.
+constantes_desde_configuracion(
     __name__,
     MAXIMO_TIQUETES_POR_VUELO="maximo_tiquetes_por_vuelo",
     VIGENCIA_RESERVA="vigencia_reserva",

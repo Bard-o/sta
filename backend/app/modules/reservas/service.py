@@ -62,8 +62,9 @@ from app.modules.reservas.sillas import SillasInsuficientes, asignar_sillas
 # - MAXIMO_TIQUETES_POR_VUELO (RF-32): tiquetes activos de un cliente en un vuelo (5).
 # - VIGENCIA_RESERVA (RF-36): la reserva dura 24 horas o hasta el límite de venta del vuelo.
 # - BLOQUEO_COMPRA (SUP-15): la compra bloquea las sillas 15 minutos o hasta ese límite.
-# Dentro de este módulo se usa get_settings(): el nombre suelto no pasa por __getattr__.
-__getattr__ = constantes_desde_configuracion(
+# Son de solo lectura (asignarlas lanza AttributeError; en tests, `cambiar_reglas`). Dentro de este
+# módulo se usa get_settings(): el nombre suelto no existe.
+constantes_desde_configuracion(
     __name__,
     MAXIMO_TIQUETES_POR_VUELO="maximo_tiquetes_por_vuelo",
     VIGENCIA_RESERVA="vigencia_reserva",

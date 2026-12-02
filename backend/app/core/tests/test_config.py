@@ -1,5 +1,7 @@
 """Reglas de negocio en la configuración (issue #175: RNF-23)."""
 
+import sys
+import types
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
@@ -187,6 +189,53 @@ def test_rnf23_las_constantes_de_los_modulos_se_leen_en_cada_acceso(
     assert ventana.apertura == SALIDA - timedelta(hours=30)
     assert ventana.cierre == SALIDA - timedelta(hours=2)
     assert vuelos_service.limite_de_venta("nacional", SALIDA) == SALIDA - timedelta(hours=1)
+
+
+def test_rnf23_asignar_una_constante_de_regla_lanza_y_apunta_a_cambiar_reglas(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """RNF-23: parchear la constante no cambiaría el comportamiento; se rechaza con una pista."""
+    with pytest.raises(AttributeError, match="cambiar_reglas"):
+        monkeypatch.setattr(reservas_service, "VIGENCIA_RESERVA", timedelta(hours=1))
+    with pytest.raises(AttributeError, match="cambiar_reglas"):
+        monkeypatch.setattr(checkin_service, "MAX_CONSULTAS_FALLIDAS", 1)
+    with pytest.raises(AttributeError, match="vigencia_reserva"):
+        carrito_service.VIGENCIA_RESERVA = timedelta(hours=1)
+    with pytest.raises(AttributeError, match="cambiar_reglas"):
+        del reservas_service.BLOQUEO_COMPRA
+
+
+def test_rnf23_tras_rechazar_la_asignacion_la_constante_sigue_la_configuracion(
+    cambiar_reglas: Callable[..., ReglasCambiadas], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RNF-23: el intento fallido no deja un valor viejo congelado en el módulo."""
+    with pytest.raises(AttributeError):
+        monkeypatch.setattr(reservas_service, "MAXIMO_TIQUETES_POR_VUELO", 9)
+    with cambiar_reglas(maximo_tiquetes_por_vuelo=6):
+        assert reservas_service.MAXIMO_TIQUETES_POR_VUELO == 6
+    assert reservas_service.MAXIMO_TIQUETES_POR_VUELO == 5
+    assert "MAXIMO_TIQUETES_POR_VUELO" not in vars(reservas_service)
+
+
+def test_rnf23_el_resto_del_modulo_sigue_siendo_asignable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """RNF-23: solo las constantes de regla son de solo lectura; lo demás se parchea igual."""
+    monkeypatch.setattr(reservas_service, "NOMBRE_TAREA_VENCER", "otro.nombre")
+    assert reservas_service.NOMBRE_TAREA_VENCER == "otro.nombre"
+
+
+def test_rnf23_constantes_desde_configuracion_en_un_modulo_nuevo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """RNF-23: el ayudante sirve para cualquier módulo (p. ej. el de #180)."""
+    modulo = types.ModuleType("modulo_de_prueba_rnf23")
+    monkeypatch.setitem(sys.modules, modulo.__name__, modulo)
+    nombre = "PLAZO"
+    constantes_desde_configuracion(modulo.__name__, **{nombre: "plazo_decision_fuerza_mayor"})
+    assert getattr(modulo, nombre) == timedelta(hours=48)
+    with pytest.raises(AttributeError, match="plazo_decision_fuerza_mayor"):
+        setattr(modulo, nombre, timedelta(hours=1))
 
 
 def test_un_nombre_que_no_es_regla_sigue_sin_existir() -> None:

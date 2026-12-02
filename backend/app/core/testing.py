@@ -12,7 +12,10 @@
 - `archivos_dir` (autouse): los archivos de app.core.archivos van a un tmp_path del test,
   nunca al volumen real.
 - `cambiar_reglas`: cambia reglas de negocio (RNF-23) solo en este test, sin variables de entorno;
-  `cambiar_reglas(limite_venta_internacional_horas=4)` o `with cambiar_reglas(...):`.
+  `cambiar_reglas(limite_venta_internacional_horas=4)` o `with cambiar_reglas(...):`. Las
+  constantes con nombre de los módulos (`reservas.service.VIGENCIA_RESERVA`…) son de solo
+  lectura: `monkeypatch.setattr` sobre ellas lanza AttributeError; para cambiarlas se usa este
+  fixture.
 - `_reglas_del_srs` (automática, de sesión): los tests parten de los valores del SRS aunque el
   .env cambie alguna regla.
 """
