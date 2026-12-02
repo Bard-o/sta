@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Meter } from "@/components/ui/meter";
 import { Notice } from "@/components/ui/notice";
 import { Pager } from "@/components/ui/pager";
 import {
@@ -108,13 +109,26 @@ export function VuelosProgramadosPage() {
           <TableBody>
             {vuelos.map((v) => (
               <TableRow key={v.id}>
-                <TableCell>{fechaHora(v.salida, v.origen.zona_horaria)}</TableCell>
+                <TableCell>
+                  <span className="sta-flap">{fechaHora(v.salida, v.origen.zona_horaria)}</span>
+                </TableCell>
                 <TableCell>{v.codigo}</TableCell>
                 <TableCell>
                   {v.origen.nombre} → {v.destino.nombre}
                 </TableCell>
                 <TableCell align="right">
-                  {ocupadas(v)} / {v.capacidad.total}
+                  <div className="flex flex-col items-end gap-1">
+                    <span>
+                      {ocupadas(v)} / {v.capacidad.total}
+                    </span>
+                    <Meter
+                      wide
+                      value={ocupadas(v)}
+                      max={v.capacidad.total}
+                      label={`Ocupación de ${v.codigo}`}
+                      className="w-24"
+                    />
+                  </div>
                 </TableCell>
                 <TableCell>
                   <div className="flex flex-col items-start gap-1">

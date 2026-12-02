@@ -17,6 +17,7 @@
   --color-signage: var(--signage);
   --color-signage-hover: var(--signage-hover);
   --color-signage-line: var(--signage-line);
+  --color-signage-raised: var(--signage-raised);
   --color-on-signage: var(--on-signage);
   --color-on-signage-muted: var(--on-signage-muted);
   --color-glass: var(--glass);
@@ -35,12 +36,16 @@
   --color-on-accent: var(--on-accent);
   --color-accent-text: var(--accent-text);
   --color-accent-soft: var(--accent-soft);
+  --color-accent-wash: var(--accent-wash);
+  --color-accent-line: var(--accent-line);
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
   --color-info: var(--info);
   --color-info-soft: var(--info-soft);
+  --color-neutral-soft: var(--neutral-soft);
+  --color-line-soft: var(--line-soft);
   --color-focus: var(--focus);
   --color-invert: var(--invert);
   --color-on-invert: var(--on-invert);

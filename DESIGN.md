@@ -61,15 +61,16 @@ Dentro de `Shell` (la ventana) los paneles ya son tiles: no se apila vidrio sobr
 
 #### Color
 
-- Tres temas. **Claro** es el de por defecto y el que se diseña primero: superficies sólidas, paneles blancos (`surface`) sobre un gris muy claro (`page`), sin vidrio, sin blur y con sombra solo en lo que flota. **Noche** (vidrio oscuro) y **Día** (vidrio escarchado claro) siguen disponibles. Cambie de tema con `data-theme="claro|noche|dia"` en `<html>`.
+- Tres temas. **Claro** es el de por defecto y el que se diseña primero: superficies sólidas, paneles blancos (`surface`) sobre un gris más oscuro (`page`, `#e4e7eb`) para que se despeguen sin depender del borde, sin vidrio ni blur, con una sombra suave (`shadow-glass`) en paneles y tarjetas y la sombra marcada (`shadow-float`) solo en lo que flota (menús, diálogos y el botón del chatbot). **Noche** (vidrio oscuro) y **Día** (vidrio escarchado claro) siguen disponibles. Cambie de tema con `data-theme="claro|noche|dia"` en `<html>`.
 - En Claro los tokens de vidrio (`glass`, `glass-strong`, `glass-inset`, `glass-hover`, `glass-edge`) valen colores sólidos: los componentes no cambian, solo `components.css` quita el blur y las luces del fondo. `surface`, `surface-inset`, `line` y `page` nombran esas mismas superficies para el código nuevo.
-- La barra superior de Claro es `signage` (oscura, como el letrero de un terminal) con la placa amarilla; su texto es `on-signage` y `on-signage-muted`, y el foco sobre ella es amarillo. En Claro el item activo del nav es una píldora `on-signage` sobre `signage`.
+- La barra superior de Claro es `signage` (oscura, como el letrero de un terminal) con la placa amarilla; su texto es `on-signage` y `on-signage-muted`, y el foco sobre ella es amarillo. En Claro el item activo del nav es una píldora clara (`on-signage`) con texto oscuro, el avatar va en `signage-raised` (un gris algo más claro que la barra) y el texto de la barra es `on-signage`, que ya no es blanco puro.
 - Radios más sobrios en Claro: 8 / 12 / 16 px, ventana y diálogos 20 px, y botones de 6 px (`radius-control`) en lugar de píldora. Chips, segmentados y búsqueda conservan `radius-pill`.
-- Contraste medido en Claro: `ink` 17,9:1, `ink-muted` 7,0:1 y los estados (`success`, `danger`, `info`, `accent-text`) ≥5,4:1 sobre `surface` y `surface-inset`; `control-line` 3,7:1 como mínimo sobre `surface-inset` y `page`.
+- Contraste medido en Claro: `ink` 14,5:1 como mínimo y `ink-muted` 6,1:1 sobre `page`, `surface` y `surface-inset`; cada estado (`success`, `danger`, `info`, `accent-text`) ≥5,6:1 sobre el fondo teñido de su insignia (`*-soft`) y `ink-muted` 6,6:1 sobre `neutral-soft`; `control-line` 3,2:1 como mínimo sobre `page` y `surface`.
 - Texto: `ink` principal, `ink-muted` secundario; `ink-faint` solo para íconos decorativos y deshabilitados. Sobre vidrio, en ambos temas, `ink` y `ink-muted` superan 4,5:1 incluso con la luz del backdrop más brillante debajo (medido sobre `glass + glass-inset`).
 - **Amarillo** `accent` solo para: el botón primario (uno por vista; en listados, el de cada fila), la silla elegida, el vuelo elegido y la placa «AVIANCO». Texto sobre amarillo: `on-accent`. Amarillo como texto: `accent-text` (en Día se oscurece a ocre para leerse).
 - La opción activa (nav, segmentado, página actual) es una píldora `invert` / `on-invert`, no amarilla.
 - Estados con palabra o ícono, nunca solo color: `success` (recarga, reembolso, en tu carrito), `info` (reserva pendiente), `danger` (agotado, error, cancelar). Sus fondos teñidos son `*-soft`.
+- **Estados siempre en insignia (`Badge`) con fondo teñido y palabra**, nunca texto suelto: «En tu carrito» (`success`), «Reserva · vence …» y «2 reservas activas» (`info`), «Agotado» (`danger`), «Promoción −20 %» (`accent-text` sobre `accent-soft`) y «Sin ventas» (`neutral`, sobre `neutral-soft`). En Claro la insignia neutra también lleva fondo teñido y no borde.
 - En Día, el relleno amarillo apenas se distingue del vidrio blanco (1,3:1): por eso la silla elegida lleva anillo interior `on-accent` y el vuelo elegido lleva además el badge «En tu carrito».
 
 #### Tipografía
@@ -82,7 +83,9 @@ Dentro de `Shell` (la ventana) los paneles ya son tiles: no se apila vidrio sobr
 
 - Escala de 4 px: `space-1` 4 … `space-12` 48. Paneles con `space-5`, separación entre paneles `space-6`.
 - Radios: `radius-sm` sillas y celdas, `radius-md` inputs, tiles y pasabordos, `radius-lg` paneles, `radius-xl` ventana y diálogos, `radius-pill` botones, chips, segmentados y búsqueda.
-- Sombras: `shadow-glass` paneles y ventana, `shadow-float` lo que flota, `shadow-accent` solo el botón primario.
+- Sombras: `shadow-glass` paneles, tarjetas y ventana (en Claro suave, también en los paneles dentro de la ventana), `shadow-float` lo que flota (menús, diálogos, botón del chatbot), `shadow-accent` solo el botón primario. Una sombra marcada nunca va en un panel.
+- Tablas (Claro): cabecera en `surface-inset`, filas divididas con `line-soft`, hora de salida en un chip oscuro (`sta-flap`, tipo tablero de aeropuerto), ocupación en `Meter` (pista `line-soft`, relleno `ink`) y fila destacada (`highlighted`) en `accent-wash`.
+- Pasabordo (Claro): el talón se separa con una línea discontinua `control-line`; en promoción el talón va en `accent-soft` con borde discontinuo `accent-line`. El `Segmented` tiene pista `neutral-soft` y la opción elegida va en `invert` con `on-invert`.
 
 #### Estados e interacción
 
@@ -123,7 +126,7 @@ La marca es **AVIANCO**: el nombre en Barlow Condensed SemiBold, en mayúsculas,
 
 | Token | Claro | Noche | Día | Uso |
 |---|---|---|---|---|
-| `backdrop` | `#f3f4f6` | `#14171a` | `#e7e3dc` | Fondo sólido de la página, debajo de todo el vidrio. Nunca lleva texto directo: el texto siempre va sobre un panel de vidrio. |
+| `backdrop` | `#e4e7eb` | `#14171a` | `#e7e3dc` | Fondo sólido de la página, debajo de todo el vidrio. Nunca lleva texto directo: el texto siempre va sobre un panel de vidrio. |
 | `backdrop-glow-warm` | `rgba(0,0,0,0)` | `rgba(214,146,56,0.62)` | `rgba(240,178,84,0.50)` | Luz cálida del fondo (atardecer sobre la pista). Solo en el gradiente de .sta-backdrop; le da al vidrio algo que difuminar. |
 | `backdrop-glow-cool` | `rgba(0,0,0,0)` | `rgba(72,126,132,0.55)` | `rgba(120,170,176,0.42)` | Luz fría del fondo (ventanal del terminal). Solo en el gradiente de .sta-backdrop. |
 | `glass` | `#ffffff` | `rgba(34,37,42,0.70)` | `rgba(255,255,255,0.56)` | Vidrio base: paneles, tarjetas de vuelo, barra lateral de filtros. Siempre con backdrop-filter blur-md. |
@@ -141,28 +144,33 @@ La marca es **AVIANCO**: el nombre en Barlow Condensed SemiBold, en mayúsculas,
 | `accent` | `#f5c518` | `#f5c518` | `#f5c518` | Amarillo de señalética: SOLO la acción principal de la vista o lo que el usuario eligió (su silla, su vuelo). Relleno, no texto en Claro ni en Día. |
 | `on-accent` | `#15171a` | `#15171a` | `#15171a` | Texto e íconos sobre un relleno accent (el label del botón primario, la silla elegida). |
 | `accent-text` | `#6b4f00` | `#f5c518` | `#7a5a00` | Amarillo como texto o borde (precio de promoción, enlace activo del nav) sobre glass o accent-soft. |
-| `accent-soft` | `#fcf1c4` | `rgba(245,197,24,0.10)` | `rgba(245,197,24,0.28)` | Fondo teñido de chips de promoción y del item activo del nav, detrás de accent-text. |
+| `accent-soft` | `#fdf3cf` | `rgba(245,197,24,0.10)` | `rgba(245,197,24,0.28)` | Fondo teñido de la insignia de promoción y del item activo del nav, detrás de accent-text. |
+| `accent-wash` | `#fffbea` | `rgba(245,197,24,0.10)` | `rgba(245,197,24,0.28)` | Fila destacada de una tabla: amarillo muy suave, sin texto propio. |
+| `accent-line` | `#e6d48a` | `rgba(245,197,24,0.40)` | `rgba(180,130,0,0.45)` | Borde discontinuo del talón de un vuelo en promoción. |
 | `success` | `#17683a` | `#72e39e` | `#17683a` | Estado positivo con palabra o flecha: recarga, reembolso, 'Activa', variación ↑. Sobre glass o success-soft. |
-| `success-soft` | `#e3f1e8` | `rgba(114,227,158,0.10)` | `rgba(23,104,58,0.10)` | Fondo de chips de éxito, detrás de success. |
+| `success-soft` | `#e8f3ec` | `rgba(114,227,158,0.10)` | `rgba(23,104,58,0.10)` | Fondo de chips de éxito, detrás de success. |
 | `danger` | `#a1221b` | `#ffb4a9` | `#a1221b` | Error de validación, 'Agotado', cancelar vuelo, variación ↓. Siempre con palabra o ícono. Sobre glass o danger-soft. |
-| `danger-soft` | `#f8e4e2` | `rgba(255,165,152,0.10)` | `rgba(161,34,27,0.09)` | Fondo de chips de error y de la caja de aviso de un diálogo destructivo. |
+| `danger-soft` | `#fbeceb` | `rgba(255,165,152,0.10)` | `rgba(161,34,27,0.09)` | Fondo de chips de error y de la caja de aviso de un diálogo destructivo. |
 | `info` | `#1f5fa8` | `#a0d3ff` | `#1f5fa8` | Estado informativo: 'Reserva' (pendiente de pago), 'Check-in abierto'. Sobre glass o info-soft. |
-| `info-soft` | `#e1ecf8` | `rgba(160,211,255,0.10)` | `rgba(31,95,168,0.10)` | Fondo de chips informativos, detrás de info. |
+| `info-soft` | `#e8f0fa` | `rgba(160,211,255,0.10)` | `rgba(31,95,168,0.10)` | Fondo de chips informativos, detrás de info. |
+| `neutral-soft` | `#eef0f2` | `rgba(255,255,255,0.06)` | `rgba(255,255,255,0.55)` | Insignia gris, pista del control segmentado y opción resaltada de una lista. |
+| `line-soft` | `#eceef1` | `rgba(255,255,255,0.12)` | `rgba(255,255,255,0.75)` | Divisores de filas de tabla y pista de la barra de ocupación. Más suave que line. |
 | `focus` | `#15171a` | `#f5c518` | `#15171a` | Anillo de foco de teclado: 2px sólidos con 2px de separación (amarillo en Noche, tinta en Claro y Día; sobre la barra signage del tema claro se usa accent). ≥3:1. |
 | `invert` | `#15171a` | `#f3f4f5` | `#15171a` | Relleno invertido (claro en Noche, oscuro en Día): opción activa de un segmentado, burbuja del usuario en el chatbot. |
 | `on-invert` | `#ffffff` | `#15171a` | `#f3f4f5` | Texto e íconos sobre invert. |
 | `seat-current` | `{invert}` | `{invert}` | `{invert}` | Relleno de 'Tu silla actual' en el mapa de sillas (alias de invert). |
 | `on-seat-current` | `{on-invert}` | `{on-invert}` | `{on-invert}` | Texto sobre seat-current (alias de on-invert). |
 | `seat-taken` | `#e3e5e9` | `rgba(255,255,255,0.10)` | `rgba(21,23,26,0.10)` | Relleno de silla ocupada (con rayado en ink-faint). No seleccionable. |
-| `page` | `#f3f4f6` | `#14171a` | `#e7e3dc` | Fondo gris de la página en el tema claro; en Noche y Día es el mismo fondo sólido de backdrop. |
+| `page` | `#e4e7eb` | `#14171a` | `#e7e3dc` | Fondo gris de la página en el tema claro, un tono más oscuro que surface para que los paneles blancos se despeguen; en Noche y Día es el mismo fondo sólido de backdrop. |
 | `surface` | `#ffffff` | `#22252a` | `#ffffff` | Panel sólido: ventana, tarjetas y diálogos. En Noche y Día es el vidrio denso hecho sólido. |
 | `surface-inset` | `#f7f8fa` | `#2a2e34` | `#f4f2ed` | Tile dentro de un panel, talón del pasabordo y cabecera de tabla. |
 | `line` | `#dadde2` | `#3a3f46` | `#d2ccc0` | Borde de 1 px de paneles y separadores. Decorativo: los bordes de controles usan control-line. |
 | `signage` | `#1f2328` | `#16181b` | `#1f2328` | Barra superior tipo letrero de terminal. Solo la usa TopNav en el tema claro. |
 | `signage-hover` | `#2e343b` | `#2a2e34` | `#2e343b` | Hover de los items y del usuario sobre signage. |
 | `signage-line` | `#444b53` | `#3a3f46` | `#444b53` | Borde de los chips del usuario sobre signage. |
-| `on-signage` | `#ffffff` | `#f3f4f5` | `#ffffff` | Texto e íconos sobre signage; la opción activa del nav se rellena con él. |
-| `on-signage-muted` | `#c4c9d0` | `#b3b8bf` | `#c4c9d0` | Texto secundario sobre signage: items inactivos del nav, rol del usuario. |
+| `signage-raised` | `#3a3f46` | `#2a2e34` | `#3a3f46` | Avatar sobre la barra superior: un gris más claro que signage. |
+| `on-signage` | `#f3f4f5` | `#f3f4f5` | `#ffffff` | Texto e íconos sobre signage; la opción activa del nav se rellena con él. |
+| `on-signage-muted` | `#d4d7dc` | `#b3b8bf` | `#c4c9d0` | Texto secundario sobre signage: items inactivos del nav, rol del usuario. |
 
 ### Tipografía
 
@@ -218,7 +226,7 @@ Familias: `--font-display` = Barlow Condensed, Arial Narrow, sans-serif · `--fo
 
 | Token | Claro | Noche | Día | Uso |
 |---|---|---|---|---|
-| `--shadow-glass` | `none` | `0 18px 48px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.10)` | `0 18px 44px rgba(60,48,30,0.16), inset 0 1px 0 rgba(255,255,255,0.90)` | Paneles y la ventana principal. |
+| `--shadow-glass` | `0 1px 2px rgba(16,24,40,0.06), 0 4px 12px rgba(16,24,40,0.06)` | `0 18px 48px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.10)` | `0 18px 44px rgba(60,48,30,0.16), inset 0 1px 0 rgba(255,255,255,0.90)` | Paneles, tarjetas y la ventana principal. En Claro es una sombra suave; la marcada es shadow-float. |
 | `--shadow-float` | `0 8px 24px rgba(21,23,26,0.18)` | `0 24px 64px rgba(0,0,0,0.60), inset 0 1px 0 rgba(255,255,255,0.12)` | `0 24px 60px rgba(60,48,30,0.24), inset 0 1px 0 rgba(255,255,255,0.95)` | Diálogos, menús y el FAB del chatbot. |
 | `--shadow-accent` | `none` | `0 6px 20px rgba(245,197,24,0.28)` | `0 6px 18px rgba(180,130,0,0.28)` | Halo del botón primario. |
 
@@ -381,6 +389,7 @@ Ejemplos armados con estos componentes a partir de los wireframes de las histori
 - [ ] ¿Usa solo tokens y clases `sta-*`?
 - [ ] ¿Hay como mucho un botón `primary` por vista (o uno por fila en un listado)?
 - [ ] ¿Se ve bien en Claro (el de por defecto) y en Noche?
+- [ ] ¿Los paneles se distinguen del fondo en Claro a simple vista, y cada estado es una `Badge` con palabra y no texto suelto?
 - [ ] ¿Funciona a 360 px sin scroll horizontal?
 - [ ] ¿Los errores aparecen junto al campo, en español, diciendo cómo corregirlos?
 - [ ] ¿Dinero, fechas y horas siguen los formatos de IU-05 e IU-06?
