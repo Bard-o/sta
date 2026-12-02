@@ -19,9 +19,6 @@ from app.core.errors import Conflicto
 TipoVuelo = Literal["nacional", "internacional"]
 Clase = Literal["economica", "primera"]
 
-# RF-41: k viajeros de una misma transacción y clase, 1 ≤ k ≤ 5 (máximo 5 tiquetes, HU-24).
-MAXIMO_POR_CLASE = 5
-
 # Apéndice A (SUP-25): primera silla, última silla y sillas por fila de cada clase. Las filas
 # de una clase son consecutivas y, dentro de una fila, los números siguen el orden de las letras.
 _DISTRIBUCION: dict[tuple[TipoVuelo, Clase], tuple[int, int, int]] = {
@@ -74,10 +71,13 @@ def asignar_sillas(
     producción se pasa `random.SystemRandom()` y en los tests un generador con semilla fija.
 
     Lanza `SillasInsuficientes` si la clase tiene menos sillas libres que viajeros, y
-    `ValueError` si `cantidad` no está entre 1 y 5 o el tipo o la clase no existen.
+    `ValueError` si `cantidad` es menor que 1 o el tipo o la clase no existen. No hay tope
+    superior propio: el máximo de tiquetes por cliente y vuelo es una regla configurable
+    (RNF-23) que valida `reservas.service.validar_limite_de_tiquetes` antes de llegar aquí, y un
+    grupo mayor que la clase termina en `SillasInsuficientes`.
     """
-    if not 1 <= cantidad <= MAXIMO_POR_CLASE:
-        raise ValueError(f"La cantidad debe estar entre 1 y {MAXIMO_POR_CLASE}: {cantidad}.")
+    if cantidad < 1:
+        raise ValueError(f"La cantidad debe ser al menos 1: {cantidad}.")
     tramos = _tramos(_filas(tipo, clase), set(ocupadas))
     libres = [silla for tramo in tramos for silla in tramo.sillas]
     if len(libres) < cantidad:

@@ -905,7 +905,6 @@ Lo que el modelo de #138 deja resuelto para #118, #124 y #131, sin cambiar el co
 ```python
 TipoVuelo = Literal["nacional", "internacional"]
 Clase = Literal["economica", "primera"]
-MAXIMO_POR_CLASE = 5  # RF-41: k viajeros de una misma transacción y clase, 1 ≤ k ≤ 5
 
 
 class SillasInsuficientes(Conflicto):
@@ -922,7 +921,8 @@ def asignar_sillas(
 ) -> list[int]:
     """Números internos de `cantidad` sillas libres de la clase, con el algoritmo de RF-41 y la
     distribución del Apéndice A, ordenados de menor a mayor. Lanza SillasInsuficientes si no
-    alcanzan y ValueError si `cantidad` no está entre 1 y 5. Función pura."""
+    alcanzan y ValueError si `cantidad` es menor que 1. Sin tope superior propio: el máximo por
+    vuelo es la regla configurable `maximo_tiquetes_por_vuelo` (RNF-23). Función pura."""
 ```
 
 `ocupadas` son los números de silla de los tiquetes activos del vuelo; en producción `rng` es `random.SystemRandom()`.
