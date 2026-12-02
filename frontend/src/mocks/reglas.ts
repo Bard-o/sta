@@ -82,20 +82,8 @@ export function tarjetaVencida(mmaa: string, ahora = new Date()): boolean {
   return 2000 + anio < a || (2000 + anio === a && mes < m);
 }
 
-/** Primer número interno de la clase (Apéndice A). */
-export function primeraSilla(tipo: VueloAdmin["tipo"], clase: Clase): number {
-  if (clase === "primera") return 1;
-  return tipo === "nacional" ? 26 : 51;
-}
-
-/** Fila y letra de una silla (Apéndice A, SUP-26), como vuelos.service.nombre_de_silla. */
-export function nombreDeSilla(tipo: VueloAdmin["tipo"], clase: Clase, numero: number): string {
-  if (tipo === "internacional" && clase === "economica") {
-    const m = numero - 50;
-    return `${10 + Math.ceil(m / 10)}${"ABCDEFGHJK"[(m - 1) % 10]}`;
-  }
-  return `${Math.ceil(numero / 5)}${"ABCDE"[(numero - 1) % 5]}`;
-}
+// La numeración de sillas (Apéndice A) vive en src/lib/sillas.ts; la API simulada usa la misma.
+export { nombreDeSilla, primeraSilla } from "@/lib/sillas";
 
 const LETRAS_CODIGO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 

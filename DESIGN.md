@@ -331,12 +331,14 @@ Ocupación de un vuelo: barra de 84 px + «143/250».
 
 ### SeatMap
 
-El mapa de la cabina vista desde arriba (IU-04), con la distribución nacional del Apéndice A: filas 1–5 primera y 6–30 económica, letras AB | CDE.
+El mapa de la cabina vista desde arriba (IU-04), con la distribución del Apéndice A: nacional (150 sillas, filas 1–5 primera y 6–30 económica, letras AB | CDE) o internacional (250 sillas, primera 2-1-2 en las filas 1–10 con AB | C | DE y económica 3-4-3 en las filas 11–30 con ABC | DEFG | HJK, sin la I).
 
-- Props: `current` («12C»), `selected`, `onSelect(code)`, `taken` (lista de códigos), `ticketClass` (`economica` atenúa y bloquea primera; `primera`, al revés), `fromRow`/`toRow`, `maxHeight` (desplazamiento), `footer`.
+- Props: `tipo` (`nacional`, por defecto, o `internacional`; no está en la referencia, que solo dibuja la nacional), `current` («12C»), `selected`, `onSelect(code)`, `taken` (lista de códigos), `ticketClass` (`economica` atenúa y bloquea primera; `primera`, al revés), `fromRow`/`toRow`, `maxHeight` (desplazamiento), `footer`.
 - Estados: libre (borde `control-line`), ocupada (rayada, no seleccionable), tu silla actual (`seat-current`), la que eliges (`accent` con anillo interior `on-accent`).
 - `SeatMap.Legend` muestra las cuatro convenciones; póngala al lado del mapa.
-- Pendiente: la cabina internacional (2-1-2 y 3-4-3, letras sin I) no está construida aún.
+- Cada silla es un botón con nombre accesible («Silla 12C, libre»). Las ocupadas y las de la otra clase quedan deshabilitadas; la otra clase se atenúa. Con `maxHeight` la zona de filas se desplaza dentro del mapa y recibe el foco para hacerlo con el teclado; a 360 px la cabina internacional también se desplaza dentro de su contenedor, sin scroll horizontal de la página.
+- Con dos disposiciones distintas (internacional) cada clase lleva sus letras; con una sola (nacional), un encabezado arriba.
+- Las conversiones entre número interno y fila + letra están en `src/lib/sillas.ts`.
 
 ### Dialog
 
