@@ -151,10 +151,11 @@ function bloqueoPorIntentos(codigo: string | undefined): Response | undefined {
     espera = Math.ceil((recientes[0] + VENTANA_CONSULTAS_MIN * 60_000 - ahora) / 1000);
   }
   if (espera === 0) return undefined;
+  const minutos = Math.max(1, Math.ceil(espera / 60));
   return error(
     429,
     "demasiados_intentos",
-    `Hiciste demasiados intentos. Espera ${Math.ceil(espera / 60)} minutos y vuelve a intentarlo.`,
+    `Hiciste demasiadas consultas de check-in. Intenta de nuevo en ${minutos} ${minutos === 1 ? "minuto" : "minutos"}.`,
     undefined,
     { "Retry-After": String(espera) },
   );
