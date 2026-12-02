@@ -2,161 +2,18 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { tomarRegreso } from "@/auth/verificacion";
 import { MisViajesPage } from "@/pages/mis-viajes";
-import type { Viaje } from "@/pages/mis-viajes/api";
+import {
+  compra,
+  error,
+  ok,
+  reserva,
+  VENCIDA,
+  VUELO_101,
+  VUELO_132,
+  viajero,
+} from "@/pages/mis-viajes/datos-prueba";
 import { responderApi } from "@/test/api";
 import { renderRutas } from "@/test/render";
-
-type Vuelo = Viaje["tramos"][number]["vuelo"];
-
-const BOGOTA = "America/Bogota";
-const ciudad = (codigo: string, nombre: string, zona_horaria = BOGOTA) => ({
-  codigo,
-  nombre,
-  zona_horaria,
-});
-
-/** Pereira → Bogotá, 15/04/2027 06:00 hora local (11:00Z). */
-const VUELO_131: Vuelo = {
-  id: 131,
-  codigo: "STA-00131",
-  tipo: "nacional",
-  origen: ciudad("PEI", "Pereira"),
-  destino: ciudad("BOG", "Bogotá"),
-  salida: "2027-04-15T11:00:00Z",
-  llegada: "2027-04-15T11:55:00Z",
-  duracion_minutos: 55,
-  estado: "programado",
-};
-const VUELO_142: Vuelo = {
-  ...VUELO_131,
-  id: 142,
-  codigo: "STA-00142",
-  destino: ciudad("MDE", "Medellín"),
-  salida: "2027-04-02T12:40:00Z",
-  llegada: "2027-04-02T13:25:00Z",
-  duracion_minutos: 45,
-};
-const VUELO_101: Vuelo = {
-  ...VUELO_131,
-  id: 101,
-  codigo: "STA-00101",
-  tipo: "internacional",
-  destino: ciudad("JFK", "Nueva York", "America/New_York"),
-  salida: "2027-04-15T13:00:00Z",
-  llegada: "2027-04-15T18:30:00Z",
-  duracion_minutos: 330,
-};
-const VUELO_132: Vuelo = {
-  ...VUELO_131,
-  id: 132,
-  codigo: "STA-00132",
-  tipo: "internacional",
-  origen: ciudad("JFK", "Nueva York", "America/New_York"),
-  destino: ciudad("CTG", "Cartagena"),
-  salida: "2027-04-22T14:00:00Z",
-  llegada: "2027-04-22T18:20:00Z",
-  duracion_minutos: 320,
-};
-
-type Estado = "reservado" | "comprado" | "vencido" | "cancelado";
-const viajero = (
-  id: number,
-  nombres: string,
-  apellidos: string,
-  tiquetes: [number, string, number, Estado][],
-) => ({
-  id,
-  tipo_documento: "CC" as const,
-  numero_documento: `10${id}`,
-  nombres,
-  apellidos,
-  fecha_nacimiento: "1995-03-14",
-  genero: "femenino" as const,
-  telefono: "310 555 0192",
-  email: `${nombres.toLowerCase()}@correo.co`,
-  contacto_nombre: "Jorge Gómez",
-  contacto_telefono: "311 555 0101",
-  tiquetes: tiquetes.map(([tramo, silla, precio, estado], i) => ({
-    id: id * 10 + i,
-    tramo,
-    clase: "economica" as const,
-    silla,
-    numero_silla: 1,
-    precio,
-    estado,
-    decidir_hasta: null,
-    cancelado_en: null,
-    valor_reembolsado: null,
-    tiquete_original_id: null,
-    checkin: false,
-  })),
-});
-
-const enMinutos = (m: number) => new Date(Date.now() + m * 60_000 + 30_000).toISOString();
-
-/** H4N8WQ: tres viajeros reservados a $ 262.500 (precio congelado; hoy el vuelo tiene otro). */
-const reserva = (cambios: Partial<Viaje> = {}): Viaje =>
-  ({
-    id: 41,
-    tipo: "reserva",
-    codigo: "H4N8WQ",
-    estado: "vigente",
-    reserva_id: null,
-    compra_id: null,
-    creada_en: "2027-04-01T10:00:00Z",
-    vence_en: enMinutos(5 * 60 + 12),
-    pagada_en: null,
-    total: 787_500,
-    total_pendiente: 787_500,
-    tramos: [{ vuelo: VUELO_131, orden: 0, reemplaza_tramo: null }],
-    viajeros: [
-      viajero(4101, "Laura", "Gómez", [[0, "18C", 262_500, "reservado"]]),
-      viajero(4102, "Marta", "Ríos", [[0, "18D", 262_500, "reservado"]]),
-      viajero(4103, "Tomás", "Gómez", [[0, "18E", 262_500, "reservado"]]),
-    ],
-    ...cambios,
-  }) as Viaje;
-
-const VENCIDA = reserva({
-  id: 42,
-  codigo: "B3M9TA",
-  estado: "vencida",
-  vence_en: "2027-04-01T14:02:00Z",
-  total: 185_000,
-  total_pendiente: 0,
-  tramos: [{ vuelo: VUELO_142, orden: 0, reemplaza_tramo: null }],
-  viajeros: [viajero(4201, "Camilo", "Ríos", [[0, "9A", 185_000, "vencido"]])],
-});
-
-const compra = (cambios: Partial<Viaje> = {}): Viaje =>
-  ({
-    ...reserva(),
-    id: 71,
-    tipo: "compra",
-    codigo: "R5T2LM",
-    estado: "activa",
-    vence_en: null,
-    pagada_en: "2027-04-01T15:30:00Z",
-    total: 525_000,
-    total_pendiente: 0,
-    viajeros: [
-      viajero(7101, "Camilo", "Ríos", [[0, "12A", 262_500, "comprado"]]),
-      viajero(7102, "Lucía", "Ríos", [[0, "12B", 262_500, "comprado"]]),
-    ],
-    ...cambios,
-  }) as Viaje;
-
-const pagina = (items: Viaje[]) => ({ items, total: items.length, pagina: 1, por_pagina: 20 });
-const ok = (items: Viaje[]) => ({ status: 200, body: pagina(items) });
-const error = (
-  status: number,
-  codigo: string,
-  mensaje: string,
-  campos?: Record<string, string>,
-) => ({
-  status,
-  body: { error: { codigo, mensaje, campos } },
-});
 
 const MIS_VIAJES = "GET /api/v1/mis-viajes";
 const MONEDERO = "GET /api/v1/monedero";
@@ -389,7 +246,7 @@ describe("S19 · Mis viajes (HU-27)", () => {
     expect(r.getByRole("button", { name: /Pagar 3 viajeros/ })).toBeEnabled();
   });
 
-  it("HU-35: el menor_sin_adulto del servidor se muestra con el texto del contrato", async () => {
+  it("HU-27: el menor_sin_adulto del servidor se muestra con el texto del contrato", async () => {
     responderApi({
       [MIS_VIAJES]: ok([reserva()]),
       [MONEDERO]: { status: 200, body: { saldo: 1_000_000 } },

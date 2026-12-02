@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -7,8 +7,17 @@ import { Notice } from "@/components/ui/notice";
 import { Pager } from "@/components/ui/pager";
 import { Segmented } from "@/components/ui/segmented";
 import { useSaldo } from "./compra-pago/api";
-import { POR_PAGINA, useMisViajes, type EstadoReserva, type TipoViaje } from "./mis-viajes/api";
 import {
+  POR_PAGINA,
+  useMisViajes,
+  type EstadoReserva,
+  type TipoViaje,
+  type Viaje,
+} from "./mis-viajes/api";
+import { CancelarCompraDialogo } from "./mis-viajes/cancelar-compra-dialogo";
+import { CancelarReservaDialogo } from "./mis-viajes/cancelar-reserva-dialogo";
+import {
+  ESTADOS_COMPRA,
   ESTADOS_RESERVA,
   leerEstado,
   leerMes,
@@ -24,18 +33,23 @@ const TIPOS: { value: TipoViaje; label: string }[] = [
   { value: "compra", label: "Compras" },
 ];
 
-/** S19 Mis viajes (HU-27): las reservas y las compras del cliente, de la más reciente a la más
- *  antigua, con filtro por estado y por mes. Una reserva vigente se paga aquí, completa o por
- *  viajero. Cancelar (HU-34, HU-35) y el histórico (HU-36) llegan en la iteración 3. */
+/** S19 Mis viajes (HU-27, HU-34, HU-35, HU-36): las reservas y las compras del cliente, de la más
+ *  reciente a la más antigua, con filtro por estado y por mes. Una reserva vigente se paga o se
+ *  cancela aquí (HU-27, HU-35); de una compra se cancelan tiquetes (HU-34), se decide, se hace el
+ *  check-in o se cambia la silla, y cada viaje tiene su detalle (HU-36). Qué botones salen lo dice
+ *  el servidor en `viaje.acciones`. */
 export function MisViajesPage() {
   const [params, setParams] = useSearchParams();
   const tipo = leerTipo(params);
-  const estado = leerEstado(params);
+  const estado = leerEstado(params, tipo);
   const mes = leerMes(params);
   const pagina = leerPagina(params);
   const reservaAPagar = Number(params.get("pagar")) || null;
+  // El diálogo vive aquí y no en la tarjeta: si al recargar la lista la tarjeta sale del
+  // filtro, el resultado o el error de la cancelación no se pierde.
+  const [cancelando, setCancelando] = useState<Viaje | null>(null);
 
-  const viajes = useMisViajes({ tipo, estado: tipo === "reserva" ? estado : "", mes, pagina });
+  const viajes = useMisViajes({ tipo, estado, mes, pagina });
   const saldo = useSaldo();
   const meses = useMemo(() => opcionesDeMes(mes), [mes]);
 
@@ -64,7 +78,7 @@ export function MisViajesPage() {
         <p className="sta-sub">
           {tipo === "reserva"
             ? "Las reservas congelan el precio y las sillas hasta que vencen. Paga a todos los viajeros o solo a algunos."
-            : "Tus compras pagadas, con sus sillas y el código de reserva."}
+            : "Tus compras con su estado, sus sillas y el código de reserva. Desde aquí cancelas tiquetes, haces el check-in o cambias de silla."}
         </p>
       </div>
 
@@ -77,12 +91,20 @@ export function MisViajesPage() {
             escribir({ tipo: valor === "reserva" ? "" : valor, estado: "", pagina: "", pagar: "" })
           }
         />
-        {tipo === "reserva" && (
+        {tipo === "reserva" ? (
           <Segmented<EstadoReserva | "">
             label="Estado de la reserva"
             options={ESTADOS_RESERVA}
-            value={estado}
+            value={estado as EstadoReserva | ""}
             onChange={(valor) => escribir({ estado: valor, pagina: "", pagar: "" })}
+          />
+        ) : (
+          // Seis opciones no caben en un Segmented (máximo cinco): un selector.
+          <Field
+            label="Estado de la compra"
+            options={ESTADOS_COMPRA}
+            value={estado}
+            onChange={(e) => escribir({ estado: e.target.value, pagina: "", pagar: "" })}
           />
         )}
         <Field
@@ -121,16 +143,19 @@ export function MisViajesPage() {
         </Glass>
       )}
 
+      {/* La tarjeta sale del tipo del propio viaje: al cambiar de pestaña el listado anterior se
+          conserva un instante (`placeholderData`) y no debe pintarse con la tarjeta equivocada. */}
       {items.map((viaje) =>
-        tipo === "reserva" ? (
+        viaje.tipo === "reserva" ? (
           <TarjetaReserva
             key={viaje.id}
             reserva={viaje}
             saldo={saldo.data?.saldo}
             destacada={viaje.id === reservaAPagar}
+            onCancelar={() => setCancelando(viaje)}
           />
         ) : (
-          <TarjetaCompra key={viaje.id} compra={viaje} />
+          <TarjetaCompra key={viaje.id} compra={viaje} onCancelar={() => setCancelando(viaje)} />
         ),
       )}
 
@@ -141,6 +166,13 @@ export function MisViajesPage() {
           porPagina={POR_PAGINA}
           onChange={(p) => escribir({ pagina: p === 1 ? "" : String(p) })}
         />
+      )}
+
+      {cancelando?.tipo === "reserva" && (
+        <CancelarReservaDialogo reserva={cancelando} onClose={() => setCancelando(null)} />
+      )}
+      {cancelando?.tipo === "compra" && (
+        <CancelarCompraDialogo compra={cancelando} onClose={() => setCancelando(null)} />
       )}
     </div>
   );
