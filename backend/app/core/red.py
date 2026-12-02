@@ -5,7 +5,9 @@ Ese encabezado lo puede escribir cualquiera, así que solo se le cree cuando la 
 desde una dirección de FORWARDED_ALLOW_IPS (`Settings.forwarded_allow_ips`), la misma lista que
 usa uvicorn con --proxy-headers. Se recorre de derecha a izquierda y gana la primera dirección
 que no es de un proxy: lo que el cliente haya escrito queda a la izquierda y se ignora. Es la
-regla de uvicorn, así que da lo mismo si uvicorn ya reescribió la IP de la conexión o no.
+regla de uvicorn, así que da lo mismo si uvicorn ya reescribió la IP de la conexión o no: con
+--proxy-headers uvicorn hace el trabajo principal y esta función es la red de seguridad que
+funciona también sin él (TestClient, otro servidor) y que normaliza lo que uvicorn deja pasar.
 """
 
 import ipaddress
@@ -27,13 +29,18 @@ def ip_del_cliente(request: Request) -> str:
 
     Si la conexión no viene de un proxy confiable, es la IP de la conexión y X-Forwarded-For
     se ignora. Si viene del proxy, es la última dirección del encabezado que no es de un proxy.
-    Un encabezado mal formado no se cree: se devuelve la IP de la conexión.
+    Un encabezado mal formado no se cree: se devuelve la IP de la conexión. Si esa tampoco es
+    una IP válida (uvicorn con --proxy-headers copia el texto de X-Forwarded-For en
+    `request.client.host` sin comprobarlo), se devuelve IP_DESCONOCIDA: el resultado siempre es
+    una IP o ese valor, y cabe en String(45).
     """
-    directa = request.client.host if request.client and request.client.host else IP_DESCONOCIDA
+    directa = request.client.host if request.client and request.client.host else None
+    ip_directa = _como_ip(directa) if directa is not None else None
+    if ip_directa is None:
+        return IP_DESCONOCIDA
     confiables = _proxies(get_settings().forwarded_allow_ips)
-    ip_directa = _como_ip(directa)
-    if ip_directa is None or not _es_proxy(ip_directa, confiables):
-        return str(ip_directa) if ip_directa is not None else directa
+    if not _es_proxy(ip_directa, confiables):
+        return str(ip_directa)
 
     saltos = [
         salto.strip()

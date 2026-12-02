@@ -90,6 +90,21 @@ def test_rnf13_sin_conexion_es_desconocida() -> None:
     assert ip_del_cliente(_peticion(None)) == IP_DESCONOCIDA
 
 
+@pytest.mark.parametrize("texto", ["garbage", "x" * 80, "999.1.1.1", "testclient"])
+def test_rnf13_si_la_ip_de_la_conexion_no_es_una_ip_es_desconocida(texto: str) -> None:
+    """RNF-13: uvicorn --proxy-headers puede dejar en `client.host` el texto del encabezado;
+    si no es una IP no se guarda (desbordaría String(45)) y se usa un valor fijo."""
+    assert ip_del_cliente(_peticion(texto)) == IP_DESCONOCIDA
+
+
+def test_rnf13_detras_de_uvicorn_un_x_forwarded_for_basura_desde_el_proxy_es_desconocida() -> None:
+    """RNF-13: uvicorn copia `garbage` como IP de la conexión; ip_del_cliente no lo repite."""
+    envuelta = ProxyHeadersMiddleware(_app(), trusted_hosts=RED_DEL_PROXY)
+    with TestClient(envuelta, client=(PROXY, 40000)) as cliente:
+        respuesta = cliente.get("/ip", headers={"X-Forwarded-For": "x" * 80})
+    assert respuesta.json() == {"ip": IP_DESCONOCIDA}
+
+
 def test_rnf13_la_ip_cabe_en_la_columna() -> None:
     """RNF-13: una IPv6 se normaliza y cabe en String(45)."""
     ip = ip_del_cliente(_peticion(PROXY, "2001:db8:0:0:0:0:0:1"))
