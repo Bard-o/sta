@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query, status
 
 from app.core.auth import UsuarioActual, require_role
 from app.core.db import DbSession
-from app.core.errors import NoImplementado, respuestas_error
+from app.core.errors import DatosInvalidos, NoImplementado, respuestas_error
 from app.core.security import Rol
 from app.modules.reservas import service as reservas_service
 from app.modules.vuelos import service
@@ -387,6 +387,8 @@ def cancelar_por_fuerza_mayor(
     vuelo_id: int, datos: FuerzaMayorEntrada, usuario: Admin, db: DbSession
 ) -> FuerzaMayorSalida:
     """Cancela un vuelo con tiquetes vendidos: pasan a pendiente de decisión (HU-32, RF-20)."""
+    if datos.motivo == "otro" and not (datos.detalle or "").strip():
+        raise DatosInvalidos(campos={"detalle": "Describe el motivo para los pasajeros."})
     raise NoImplementado()
 
 
