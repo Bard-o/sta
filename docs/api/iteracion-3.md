@@ -7,7 +7,7 @@ Las convenciones generales (prefijo, `snake_case`, UTC, COP, cookie de sesión, 
 ## Estado
 
 - Cada endpoint de este archivo existe en el backend como **stub**: valida la sesión, el rol y el cuerpo, y responde `501 no_implementado`. El issue de cada HU reemplaza el stub por la implementación sin cambiar la firma. El docstring de cada endpoint y las `description` de los campos salen en `schema.d.ts`: si cambian, hay que correr `npm run gen:api`.
-- Los modelos y las funciones que el check-in toma de `reservas` (#177) y el mapa de sillas `SeatMap` (#179) ya están en `main`. `checkin` y `muro` son módulos nuevos y todavía no tienen `service.py` ni `models.py`: sus dueños los crean en sus issues. Este contrato no toca ningún `service.py`, salvo los `Literal` de acciones y entidades de `auditoria.service`.
+- Los modelos y las funciones que el check-in toma de `reservas` (#177) y el mapa de sillas `SeatMap` (#179) ya están en `main`. Los modelos y el `service.py` del check-in (#178 y #200) también están en `main`; solo les faltan los endpoints. `muro` todavía no tiene `service.py` ni `models.py`: su dueño los crea en #186. Este contrato no toca ningún `service.py`, salvo los `Literal` de acciones y entidades de `auditoria.service`.
 - El frontend puede avanzar sin esperar al backend con la API simulada (MSW); ver [Mocks para el frontend](#mocks-para-el-frontend).
 
 | Endpoints o funciones | Issue que los implementa |
@@ -20,7 +20,7 @@ Las convenciones generales (prefijo, `snake_case`, UTC, COP, cookie de sesión, 
 | `POST /checkin/consultas`, `POST /checkin/confirmaciones`, `GET` y `POST /checkin/compras/{compra_id}`, `POST /checkin/tiquetes/{tiquete_id}/reenviar` | #184 |
 | `GET /checkin/tiquetes/{tiquete_id}/sillas`, `POST /checkin/tiquetes/{tiquete_id}/silla` | #185 |
 | `GET /muro`, `POST /muro/mensajes`, `GET /muros/mensajes`, `GET /muros/clientes/{cliente_id}`, `POST /muros/mensajes/{mensaje_id}/respuestas` | #186 |
-| `checkin.service` (ventana, límite por IP) | #178 |
+| `checkin.service` (ventana, límite por IP) y los modelos del check-in | #178 y #200 (ya en `main`) |
 | `checkin.pasabordo` (PDF y QR) | #176 |
 | `core` (configuración e IP del cliente) | #175 |
 
@@ -107,7 +107,7 @@ Además de los de [`README.md`](README.md), de la [iteración 1](iteracion-1.md#
 | 409 | `silla_ocupada` | La silla ya tiene dueño (otro viajero la tomó mientras se elegía). Mensaje: «La silla 9A acaba de ser ocupada por otro viajero. Elige otra.» |
 | 409 | `cambio_de_silla_usado` | El viajero ya usó su único cambio de silla del vuelo (RF-53). Mensaje: «Ya usaste el cambio de silla de este vuelo. Puedes confirmar la silla que tienes.» |
 | 422 | `silla_de_otra_clase` | La silla no es de la clase del tiquete o no existe en la cabina. `campos.numero_silla`: «Elige una silla de tu clase.» |
-| 429 | `demasiados_intentos` | 10 consultas fallidas en 10 minutos desde la misma IP (RNF-13). Trae el encabezado `Retry-After` (segundos). Mensaje: «Hiciste demasiados intentos. Espera 10 minutos y vuelve a intentarlo.» |
+| 429 | `demasiados_intentos` | 10 consultas fallidas en 10 minutos desde la misma IP (RNF-13). Trae el encabezado `Retry-After` (segundos). Mensaje: «Hiciste demasiadas consultas de check-in. Intenta de nuevo en 10 minutos.» |
 | 422 | `rango_invalido` | `GET /muros/mensajes` con `hasta` anterior a `desde`. `campos.hasta`: «La fecha final no puede ser anterior a la inicial.» |
 | 501 | `no_implementado` | El endpoint todavía es un stub. |
 
@@ -757,7 +757,7 @@ Sin cuerpo.
 - Reenvía el pasabordo del viajero al correo que dio al comprar (RF-54). Solo si ya hizo el check-in: si no, `409 sin_checkin`.
 - Un tiquete que no existe, que no es de una compra del cliente o que no está pagado responde `404`.
 - Se puede reenviar las veces que haga falta; cada envío se encola como cualquier correo.
-- **El PDF no se guarda: se regenera.** Se reenvía el mismo pasabordo, sin cambiar su contenido: `checkin.pasabordo.generar_pasabordo` lo reconstruye de forma determinista con los datos guardados (viajero, vuelo, clase y silla), que después del check-in ya no cambian (la silla no se cambia tras el check-in). Así no hace falta guardar el archivo ni generar uno distinto (#176 solo expone la función pura).
+- **Se reenvía el mismo archivo.** El PDF se genera una sola vez al hacer el check-in (`checkin.pasabordo.generar_pasabordo`) y se guarda con `app.core.archivos`; su clave queda en `Checkin.pasabordo_clave` (#200). El reenvío lo lee de ahí y lo adjunta con `core.mail.encolar_correo(..., adjuntos=...)`, sin volver a generarlo (RF-52).
 
 | HTTP | `codigo` | Cuándo |
 |---|---|---|
@@ -1075,48 +1075,79 @@ def alternativas_de(
 
 La vista previa de HU-32 usa `ocupacion_de_vuelos` (`tiquetes_vendidos`, `reservas_activas`), que ya existe.
 
-### `checkin.service` · dueño: Backend B (@pandi-5 en #178)
+### `checkin.service` · dueño: Backend B (@pandi-5) · #178 y #200 ya están en `main`
+
+El módulo ya tiene sus modelos (`checkin/models.py`) y su `service.py`; estas son las firmas **tal como existen**. Ninguna hace commit.
 
 ```python
-EstadoVentana = Literal["por_abrir", "abierta", "cerrada"]
-APERTURA_CHECKIN = timedelta(hours=24)  # RF-49; saldrá de la configuración (RNF-23)
-CIERRE_CHECKIN = timedelta(hours=1)
+# RF-49, SUP-23. Mientras #175 no ponga estas reglas en core/config.py, viven aquí.
+HORAS_APERTURA = 24
+HORAS_CIERRE = 1
+
+# RNF-13: máximo de consultas fallidas por IP en una ventana deslizante.
+MAX_CONSULTAS_FALLIDAS = 10
+VENTANA_CONSULTAS = timedelta(minutes=10)
 
 
 @dataclass(frozen=True)
 class Ventana:
-    abre_en: datetime
-    cierra_en: datetime
+    """Ventana de check-in de un vuelo (RF-49, SUP-23).
 
-    def estado(self, ahora: datetime) -> EstadoVentana:
-        """`por_abrir` antes de `abre_en`, `abierta` en [abre_en, cierra_en) y `cerrada` desde
-        `cierra_en`: el intervalo es semiabierto."""
+    Los bordes son [apertura, cierre): el check-in abre exactamente a la hora de apertura y
+    deja de estar disponible al llegar a la hora de cierre.
+    """
+
+    apertura: datetime
+    cierre: datetime
+
+    def abierta_en(self, ahora: datetime) -> bool:
+        """True si `ahora` está dentro de la ventana; los bordes son los del contrato."""
 
 
 def ventana_de_checkin(salida: datetime) -> Ventana:
-    """La ventana del vuelo: [salida − 24 h, salida − 1 h)."""
+    """Ventana de check-in de un vuelo: abre 24 h antes y cierra 1 h antes (RF-49, SUP-23).
+
+    `salida` debe ser una fecha y hora con zona horaria, como las que devuelve `vuelos`."""
 
 
 def tiquetes_con_checkin(db: Session, tiquete_ids: Sequence[int]) -> set[int]:
-    """Cuáles de esos tiquetes ya hicieron el check-in."""
+    """Ids de los tiquetes que ya tienen check-in (HU-37, HU-38, RF-49).
+
+    La llama `reservas` para rechazar la cancelación de un tiquete con check-in (HU-34) y para
+    las acciones del histórico. No filtra estados: quien llama pasa solo los tiquetes que le
+    interesan."""
 
 
 def cambio_de_silla_usado(db: Session, tiquete_id: int) -> bool:
-    """El viajero ya usó su único cambio de silla (RF-53)."""
+    """True si el tiquete ya gastó su único cambio de silla (HU-39, RF-53, SUP-27)."""
 
 
-def cambios_de_silla_usados(db: Session, tiquete_ids: Sequence[int]) -> set[int]:
-    """Lo mismo para varios tiquetes, en una consulta."""
+def verificar_limite_de_consultas(db: Session, ip: str, *, ahora: datetime | None = None) -> None:
+    """Rechaza la consulta si la IP alcanzó el máximo de fallidas en la ventana (RNF-13).
 
-
-def exigir_limite_de_consultas(db: Session, ip: str, *, ahora: datetime | None = None) -> None:
-    """RNF-13: lanza `DemasiadosIntentos` con `Retry-After` si la IP tiene 10 consultas
-    fallidas en 10 minutos. Rechaza cualquier consulta, incluso una válida."""
+    Lanza `DemasiadosIntentos` (429 `demasiados_intentos`) con `Retry-After`: los segundos que
+    faltan para que la fallida más antigua salga de la ventana. Se debe llamar antes de buscar,
+    para que la consulta número 11 se rechace sin ejecutar la búsqueda."""
 
 
 def registrar_consulta_fallida(db: Session, ip: str, *, ahora: datetime | None = None) -> None:
-    """Cuenta una consulta del check-in rápido que no encontró tiquetes."""
+    """Registra una consulta fallida y borra las que ya salieron de la ventana (RNF-13).
+
+    No hace commit. Quien llama debe confirmar el registro antes de responder el error; si la
+    petición se revierte, el intento no se cuenta. Se debe llamar solo después de una búsqueda
+    que no encontró tiquetes para check-in."""
 ```
+
+Notas:
+
+- **El `estado` de la ventana no está en el service.** `Ventana` solo sabe si está abierta (`abierta_en`). El `estado` de `VentanaCheckin` (`por_abrir`, `abierta` o `cerrada`, el schema de la API) lo calculan #184 y #185 a partir de `Ventana`: `por_abrir` si `ahora < apertura`, `abierta` si `abierta_en(ahora)` y `cerrada` desde `cierre`. `abre_en` y `cierra_en` de la API son `apertura` y `cierre`.
+- **Versión por lotes.** `cambio_de_silla_usado` recibe un solo tiquete. Si la consulta del check-in rápido necesita saberlo de varios a la vez, el dueño de `checkin` agrega la versión por lotes (p. ej. `cambios_de_silla_usados(db, tiquete_ids) -> set[int]`); este contrato no la da por existente.
+- **Límite de consultas (RNF-13).** El mensaje del `429` es el del service: «Hiciste demasiadas consultas de check-in. Intenta de nuevo en N minutos.», con `Retry-After` en segundos. Se llama a `verificar_limite_de_consultas` antes de buscar; solo las búsquedas sin tiquetes llaman a `registrar_consulta_fallida`.
+- **Lo que guardan los modelos de #200.**
+  - `Checkin` (`checkins`): un check-in por tiquete (único). `realizado_en` es la hora del check-in (UTC) y es el `checkin_en` del `Pasabordo`. `pasabordo_clave` es la clave del PDF guardado con `app.core.archivos`.
+  - `CambioDeSilla` (`cambios_de_silla`): un cambio por tiquete (único), con `silla_anterior`, `silla_nueva` (números internos) y `realizado_en`. Solo se crea cuando la silla **cambia**: confirmar la silla actual no crea fila ni gasta el cambio (SUP-27). El cambio usado es la existencia de esa fila.
+  - `ConsultaCheckinFallida` (`consultas_checkin_fallidas`): una fila por consulta fallida e IP; el service borra las que salen de la ventana.
+  - Hacer el check-in de un tiquete que ya lo tiene lo rechaza también la base (`uq_checkins_tiquete_id`), aunque lleguen dos peticiones a la vez.
 
 ### `checkin.pasabordo` · dueño: Líder (#176) · la llama `checkin.service`
 
@@ -1146,7 +1177,7 @@ def generar_pasabordo(datos: DatosPasabordo) -> bytes:
 
 ### `core` · dueño: Líder (#175)
 
-Campos sugeridos de `Settings` (RNF-23): `apertura_checkin_horas` (24), `cierre_checkin_horas` (1), `plazo_decision_fuerza_mayor_horas` (48), `consultas_checkin_fallidas_max` (10), `consultas_checkin_ventana_minutos` (10), además de los de la venta (iteración 2). Y la IP del cliente para el límite de consultas:
+Campos sugeridos de `Settings` (RNF-23): `apertura_checkin_horas` (24), `cierre_checkin_horas` (1), `plazo_decision_fuerza_mayor_horas` (48), `consultas_checkin_fallidas_max` (10), `consultas_checkin_ventana_minutos` (10), además de los de la venta (iteración 2). Hasta entonces `checkin.service` los declara como constantes con nombre (`HORAS_APERTURA`, `HORAS_CIERRE`, `MAX_CONSULTAS_FALLIDAS`, `VENTANA_CONSULTAS`) y #175 las reemplaza por la configuración. Y la IP del cliente para el límite de consultas:
 
 ```python
 def ip_del_cliente(request: Request) -> str:
