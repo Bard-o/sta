@@ -397,12 +397,54 @@ def test_clase_llena_lanza_error_aun_para_un_viajero() -> None:
         )
 
 
-@pytest.mark.parametrize("cantidad", [0, 6, -1])
-def test_cantidad_fuera_de_rango_es_error_de_programacion(cantidad: int) -> None:
-    """RF-41: k está entre 1 y 5 (máximo 5 tiquetes por cliente y vuelo, HU-24); quien llama
-    valida antes, así que otro valor es un error de programación."""
+@pytest.mark.parametrize("cantidad", [0, -1])
+def test_cantidad_menor_que_uno_es_error_de_programacion(cantidad: int) -> None:
+    """RF-41: k es al menos 1; quien llama valida antes, así que otro valor es un error de
+    programación. No hay tope superior propio: el máximo por vuelo es configurable (RNF-23)."""
     with pytest.raises(ValueError, match="cantidad"):
         asignar_sillas("nacional", "economica", set(), cantidad, generador(1))
+
+
+@pytest.mark.parametrize(
+    ("tipo", "clase", "cantidad"),
+    [
+        ("nacional", "economica", 6),
+        ("nacional", "economica", 7),
+        ("nacional", "primera", 7),
+        ("internacional", "primera", 9),
+        ("internacional", "economica", 12),
+    ],
+)
+def test_rnf23_un_grupo_mayor_que_el_ancho_de_la_fila_se_reparte_en_filas_contiguas(
+    tipo: TipoVuelo, clase: Clase, cantidad: int
+) -> None:
+    """RNF-23 · RF-41: con un máximo por vuelo mayor que 5 el grupo no cabe en una fila; se
+    reparte en el menor número de subbloques, sin repetir sillas y todas de la clase."""
+    clase_completa = sillas_de_clase(tipo, clase)
+    for semilla in range(20):
+        sillas = asignar_sillas(tipo, clase, set(), cantidad, generador(semilla))
+        assert sillas == sorted(sillas)
+        assert len(set(sillas)) == cantidad
+        assert set(sillas) <= set(clase_completa)
+
+
+def test_rnf23_un_grupo_de_siete_con_la_cabina_casi_llena_se_reparte_en_lo_que_quede() -> None:
+    """RNF-23 · RF-41: sin bloques contiguos suficientes se usan los subbloques libres."""
+    libres = {26, 27, 28, 29, 30, 36, 37, 38, 56}  # 5 + 3 + 1 sillas libres de la económica
+    ocupadas = set(sillas_de_clase("nacional", "economica")) - libres
+
+    sillas = asignar_sillas("nacional", "economica", ocupadas, 7, generador(3))
+
+    assert len(sillas) == 7
+    assert set(sillas) <= libres
+    assert 56 not in sillas  # dos subbloques bastan: no se dispersa a una tercera fila
+
+
+def test_un_grupo_mayor_que_las_sillas_libres_de_la_clase_lanza_sillas_insuficientes() -> None:
+    """RF-41: un grupo que no cabe en la clase termina en `clase_agotada`, no en un 500."""
+    ocupadas = set(sillas_de_clase("nacional", "primera")) - {1, 2, 3}
+    with pytest.raises(SillasInsuficientes):
+        asignar_sillas("nacional", "primera", ocupadas, 7, generador(1))
 
 
 def test_tipo_o_clase_desconocidos_son_error_de_programacion() -> None:

@@ -1079,13 +1079,12 @@ La vista previa de HU-32 usa `ocupacion_de_vuelos` (`tiquetes_vendidos`, `reserv
 El módulo ya tiene sus modelos (`checkin/models.py`) y su `service.py`; estas son las firmas **tal como existen**. Ninguna hace commit.
 
 ```python
-# RF-49, SUP-23. Mientras #175 no ponga estas reglas en core/config.py, viven aquí.
-HORAS_APERTURA = 24
-HORAS_CIERRE = 1
-
-# RNF-13: máximo de consultas fallidas por IP en una ventana deslizante.
-MAX_CONSULTAS_FALLIDAS = 10
-VENTANA_CONSULTAS = timedelta(minutes=10)
+# RF-49, SUP-23, RNF-13: constantes de solo lectura que se leen de core/config.py en cada acceso
+# (#175). Los valores son los del SRS por defecto; no son asignaciones del módulo.
+HORAS_APERTURA        # int, Settings.apertura_checkin_horas (24)
+HORAS_CIERRE          # int, Settings.cierre_checkin_horas (1)
+MAX_CONSULTAS_FALLIDAS  # int, Settings.consultas_checkin_fallidas_max (10)
+VENTANA_CONSULTAS     # timedelta, Settings.ventana_consultas_checkin (10 minutos)
 
 
 @dataclass(frozen=True)
@@ -1211,12 +1210,43 @@ def generar_pasabordo(datos: DatosPasabordo) -> bytes:
 
 ### `core` · dueño: Líder (#175)
 
-Campos sugeridos de `Settings` (RNF-23): `apertura_checkin_horas` (24), `cierre_checkin_horas` (1), `plazo_decision_fuerza_mayor_horas` (48), `consultas_checkin_fallidas_max` (10), `consultas_checkin_ventana_minutos` (10), además de los de la venta (iteración 2). Hasta entonces `checkin.service` los declara como constantes con nombre (`HORAS_APERTURA`, `HORAS_CIERRE`, `MAX_CONSULTAS_FALLIDAS`, `VENTANA_CONSULTAS`) y #175 las reemplaza por la configuración. Y la IP del cliente para el límite de consultas:
+Las reglas de negocio del Apéndice C del SRS viven en `Settings` (`app/core/config.py`), enteros mayores que 0 con el valor del SRS por defecto (RNF-23). Se cambian en el `.env` y se aplican con `docker compose up -d backend` (`restart` no relee el `.env`). Un valor inválido detiene el arranque con `ConfiguracionInvalida`, que nombra la variable.
+
+| Campo de `Settings` | Variable del `.env` | Defecto | Regla |
+|---|---|---|---|
+| `vigencia_reserva_horas` | `VIGENCIA_RESERVA_HORAS` | 24 | RF-36 |
+| `limite_venta_nacional_horas` | `LIMITE_VENTA_NACIONAL_HORAS` | 1 | SUP-07, RF-36, RF-43 |
+| `limite_venta_internacional_horas` | `LIMITE_VENTA_INTERNACIONAL_HORAS` | 3 | SUP-07, RF-36, RF-43 |
+| `maximo_tiquetes_por_vuelo` | `MAXIMO_TIQUETES_POR_VUELO` | 5 | RF-32 |
+| `bloqueo_compra_minutos` | `BLOQUEO_COMPRA_MINUTOS` | 15 | SUP-15, RF-30 |
+| `apertura_checkin_horas` | `APERTURA_CHECKIN_HORAS` | 24 | RF-49, SUP-23 |
+| `cierre_checkin_horas` | `CIERRE_CHECKIN_HORAS` | 1 | RF-49, SUP-23 |
+| `plazo_decision_fuerza_mayor_horas` | `PLAZO_DECISION_FUERZA_MAYOR_HORAS` | 48 | RF-20 |
+| `consultas_checkin_fallidas_max` | `CONSULTAS_CHECKIN_FALLIDAS_MAX` | 10 | RNF-13 |
+| `consultas_checkin_ventana_minutos` | `CONSULTAS_CHECKIN_VENTANA_MINUTOS` | 10 | RNF-13 |
+
+`apertura_checkin_horas` debe ser mayor que `cierre_checkin_horas`. Propiedades derivadas de solo lectura (`timedelta`): `vigencia_reserva`, `bloqueo_compra`, `ventana_consultas_checkin` y `plazo_decision_fuerza_mayor`. `REGLAS_DE_NEGOCIO` lista los diez nombres.
+
+Los módulos leen la regla con `get_settings()` en cada uso, nunca al importar. Las constantes con nombre siguen existiendo y se leen de `Settings` en cada acceso. Son de solo lectura (`constantes_desde_configuracion` las instala como propiedades del módulo): asignarlas o parchearlas con `monkeypatch.setattr` lanza `AttributeError`, y en los tests se cambian con `cambiar_reglas`. Un módulo nuevo las declara con `constantes_desde_configuracion(__name__, NOMBRE="campo_de_settings")` al final de sus imports: `reservas.service.MAXIMO_TIQUETES_POR_VUELO`, `VIGENCIA_RESERVA` y `BLOQUEO_COMPRA`; las dos primeras también en `carrito.service`; `checkin.service.HORAS_APERTURA`, `HORAS_CIERRE`, `MAX_CONSULTAS_FALLIDAS` y `VENTANA_CONSULTAS`. `vuelos.service.limite_de_venta` lee `limite_venta_*_horas` en cada llamada. #180 usa `get_settings().plazo_decision_fuerza_mayor` (y `plazo_decision_fuerza_mayor_horas` para `plazo_horas`).
+
+En los tests, el fixture `cambiar_reglas` cambia reglas con los nombres de `Settings` y las devuelve al valor del SRS al terminar el test; los tests siempre parten de los valores del SRS aunque el `.env` cambie alguna:
 
 ```python
+def test_algo(db, cambiar_reglas):
+    cambiar_reglas(limite_venta_internacional_horas=4)  # hasta el final del test
+    with cambiar_reglas(plazo_decision_fuerza_mayor_horas=1):  # o solo dentro del bloque
+        ...
+```
+
+Y la IP del cliente para el límite de consultas (RNF-13), que cabe en `String(45)`:
+
+```python
+# app/core/red.py
 def ip_del_cliente(request: Request) -> str:
     """La IP de quien llama, para el límite de consultas del check-in (RNF-13)."""
 ```
+
+El proxy de Vite agrega `X-Forwarded-For` (`xfwd: true` en `vite.config.ts`). El backend solo le cree cuando la conexión viene de `FORWARDED_ALLOW_IPS` (por defecto `127.0.0.1`; en docker compose, `STA_IP_RANGE`, por defecto `172.28.0.128/25`: los contenedores de su red, que se parametriza con `STA_SUBNET`, `STA_IP_RANGE` y `STA_GATEWAY` si la subred choca con otra). uvicorn con `--proxy-headers` hace el trabajo principal; `ip_del_cliente` aplica la misma regla sin depender de él y devuelve `desconocida` si lo que queda como IP de la conexión no es una IP válida. #184 usa `verificar_limite_de_consultas(db, ip_del_cliente(request))`.
 
 ### `usuarios.service` · dueño: Backend A (#186) · lo llama `muro`
 
@@ -1253,9 +1283,9 @@ Cada minuto, idempotente y sin commit, como dice `AGENTS.md` (RNF-18: como máxi
 
 Necesitan un issue del líder porque tocan `core/`, Docker o recursos compartidos:
 
-1. **Configuración e IP (#175).** Los campos de `Settings` y `ip_del_cliente` de la sección anterior.
+1. **Resuelto en #175.** **Configuración e IP.** Los campos de `Settings` y `ip_del_cliente` de la sección anterior.
 2. **Librería del QR (#176).** `segno`, con `uv add`. El acceso del check-in rápido **no** necesita nada nuevo: usa PyJWT y `jwt_secret`, que ya existen, sin tocar `core`.
-3. **Parametrización (RNF-23).** El plazo de 48 horas, las ventanas del check-in y el límite de consultas deben leerse de `core/config.py`. Mientras tanto, cada módulo los declara como constantes con nombre.
+3. **Resuelto en #175.** **Parametrización (RNF-23).** El plazo de 48 horas, las ventanas del check-in y el límite de consultas deben leerse de `core/config.py`. Mientras tanto, cada módulo los declara como constantes con nombre.
 
 ## Decisiones de este contrato
 

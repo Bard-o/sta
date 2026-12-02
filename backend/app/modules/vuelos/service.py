@@ -19,6 +19,7 @@ from sqlalchemy import BigInteger, Date, Time, and_, case, cast, func, literal, 
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy.orm.util import AliasedClass
 
+from app.core.config import get_settings
 from app.core.errors import Conflicto, DatosInvalidos, NoEncontrado
 from app.core.planificador import planificador, registrar_tarea
 from app.modules.auditoria import service as auditoria_service
@@ -76,9 +77,6 @@ _MENSAJE_CLASE_OCUPADA = "Ya hay una promoción vigente o programada para esta c
 _ESTADOS_TERMINALES: tuple[EstadoPromocion, ...] = ("vencida", "agotada", "cancelada")
 _NOMBRE_TAREA_VENCER = "vuelos.vencer_promociones"
 _NOMBRE_TAREA_REALIZADOS = "vuelos.marcar_realizados"
-# SUP-07, RF-36: la venta cierra 1 h antes de la salida en un vuelo nacional y 3 h en uno
-# internacional. Saldrá de la configuración (RNF-23).
-_HORAS_LIMITE_DE_VENTA: dict[TipoVuelo, int] = {"nacional": 1, "internacional": 3}
 # Sillas (SUP-25, SUP-26): la base conserva el número interno y la interfaz muestra fila y letra.
 _LETRAS_POR_FILA_CINCO = "ABCDE"
 _LETRAS_ECONOMICA_INTERNACIONAL = "ABCDEFGHJK"  # sin la I, para no confundirla con el 1
@@ -1131,14 +1129,28 @@ def nombre_de_silla(tipo: TipoVuelo, clase: Clase, numero: int) -> str:
 # ---------- Límite de venta (SUP-07, RF-36, RF-43) ----------
 
 
+def _horas_limite_de_venta() -> dict[TipoVuelo, int]:
+    """SUP-07, RF-36: horas antes de la salida en que cierra la venta, por tipo de vuelo.
+
+    Salen de core/config.py (RNF-23) en cada llamada: 1 h nacional y 3 h internacional por
+    defecto. Es también el límite de cancelación de RF-43.
+    """
+    reglas = get_settings()
+    return {
+        "nacional": reglas.limite_venta_nacional_horas,
+        "internacional": reglas.limite_venta_internacional_horas,
+    }
+
+
 def limite_de_venta(tipo: TipoVuelo, salida: datetime) -> datetime:
-    """Hasta cuándo se reserva o se compra un vuelo: 1 h antes de la salida si es nacional y 3 h
-    si es internacional (SUP-07, RF-36). Es también el límite de cancelación de RF-43.
+    """Hasta cuándo se reserva o se compra un vuelo: por defecto 1 h antes de la salida si es
+    nacional y 3 h si es internacional (SUP-07, RF-36; RNF-23, `Settings.limite_venta_*_horas`).
+    Es también el límite de cancelación de RF-43.
 
     Devuelve el instante en UTC, igual que `salida`. Búsqueda, carrito, reservas y compras
     comparan `ahora` contra él: desde ese instante el vuelo ya no se vende.
     """
-    return salida - timedelta(hours=_HORAS_LIMITE_DE_VENTA[tipo])
+    return salida - timedelta(hours=_horas_limite_de_venta()[tipo])
 
 
 # ---------- Promociones (HU-17, RF-23 a RF-26) ----------
@@ -1699,7 +1711,7 @@ def _a_la_venta(momento: datetime) -> object:
     return or_(
         *(
             and_(Vuelo.tipo == tipo, Vuelo.salida > momento + timedelta(hours=horas))
-            for tipo, horas in _HORAS_LIMITE_DE_VENTA.items()
+            for tipo, horas in _horas_limite_de_venta().items()
         )
     )
 

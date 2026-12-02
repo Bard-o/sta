@@ -1,9 +1,42 @@
-"""Configuración leída de variables de entorno (archivo .env vía docker compose)."""
+"""Configuración leída de variables de entorno (archivo .env vía docker compose).
 
+Las reglas de negocio de RNF-23 (Apéndice C del SRS) también viven aquí: se cambian en el .env
+y se aplican al recrear el backend (`docker compose up -d backend`), sin tocar código. Los
+módulos las leen con `get_settings()` en cada uso, nunca al importar.
+"""
+
+import ipaddress
+import sys
+import types
+from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
+from typing import Annotated, Any, Self
 
+from pydantic import Field, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# RNF-23: una regla es un entero mayor que 0; cero o negativo hace fallar el arranque.
+ReglaPositiva = Annotated[int, Field(gt=0)]
+
+# Campos de Settings que son reglas de negocio (RNF-23). `cambiar_reglas` (core/testing.py)
+# solo acepta estos nombres; .env.example lista cada uno con su valor por defecto.
+REGLAS_DE_NEGOCIO: tuple[str, ...] = (
+    "vigencia_reserva_horas",
+    "limite_venta_nacional_horas",
+    "limite_venta_internacional_horas",
+    "maximo_tiquetes_por_vuelo",
+    "bloqueo_compra_minutos",
+    "apertura_checkin_horas",
+    "cierre_checkin_horas",
+    "plazo_decision_fuerza_mayor_horas",
+    "consultas_checkin_fallidas_max",
+    "consultas_checkin_ventana_minutos",
+)
+
+
+class ConfiguracionInvalida(RuntimeError):
+    """Alguna variable del .env no es válida. El mensaje nombra cada variable (RNF-23)."""
 
 
 class Settings(BaseSettings):
@@ -33,7 +66,147 @@ class Settings(BaseSettings):
     # en docker compose es el volumen con nombre `archivos`.
     archivos_dir: Path = Path("/data/archivos")
 
+    # ---------- Reglas de negocio (RNF-23; por defecto, el Apéndice C del SRS) ----------
+    # RF-36: horas que dura una reserva sin pagar, si el límite de venta no llega antes.
+    vigencia_reserva_horas: ReglaPositiva = 24
+    # SUP-07, RF-36, RF-43: horas antes de la salida en que cierran la venta y la cancelación.
+    limite_venta_nacional_horas: ReglaPositiva = 1
+    limite_venta_internacional_horas: ReglaPositiva = 3
+    # RF-32: tiquetes activos de un cliente en un mismo vuelo, sumando clases.
+    maximo_tiquetes_por_vuelo: ReglaPositiva = 5
+    # SUP-15, RF-30: minutos que la compra bloquea las sillas mientras se paga.
+    bloqueo_compra_minutos: ReglaPositiva = 15
+    # RF-49, SUP-23: el check-in abre y cierra estas horas antes de la salida.
+    apertura_checkin_horas: ReglaPositiva = 24
+    cierre_checkin_horas: ReglaPositiva = 1
+    # RF-20: horas para decidir entre reembolso y reubicación tras una fuerza mayor.
+    plazo_decision_fuerza_mayor_horas: ReglaPositiva = 48
+    # RNF-13: consultas fallidas del check-in rápido por IP dentro de la ventana deslizante.
+    consultas_checkin_fallidas_max: ReglaPositiva = 10
+    consultas_checkin_ventana_minutos: ReglaPositiva = 10
+
+    # ---------- IP real del cliente (RNF-13) ----------
+    # IP o redes, separadas por coma, del proxy al que se le cree X-Forwarded-For. Es la misma
+    # variable que lee uvicorn con --forwarded-allow-ips. En docker compose son los contenedores
+    # de la red (docker-compose.yml); fuera de él, solo 127.0.0.1, como uvicorn.
+    forwarded_allow_ips: str = "127.0.0.1"
+
+    @field_validator("forwarded_allow_ips")
+    @classmethod
+    def _proxies_validos(cls, valor: str) -> str:
+        for entrada in (parte.strip() for parte in valor.split(",")):
+            if entrada == "*":
+                continue
+            try:
+                ipaddress.ip_network(entrada)  # estricta: 172.28.0.130/25 no es una red
+            except ValueError:
+                raise ValueError(
+                    f"«{entrada}» no es una IP ni una red (por ejemplo, 172.28.0.128/25)."
+                ) from None
+        return valor
+
+    @model_validator(mode="after")
+    def _ventana_de_checkin_no_vacia(self) -> Self:
+        if self.apertura_checkin_horas <= self.cierre_checkin_horas:
+            raise ValueError(
+                "APERTURA_CHECKIN_HORAS debe ser mayor que CIERRE_CHECKIN_HORAS: si no, la "
+                "ventana de check-in queda vacía."
+            )
+        return self
+
+    @property
+    def vigencia_reserva(self) -> timedelta:
+        return timedelta(hours=self.vigencia_reserva_horas)
+
+    @property
+    def bloqueo_compra(self) -> timedelta:
+        return timedelta(minutes=self.bloqueo_compra_minutos)
+
+    @property
+    def ventana_consultas_checkin(self) -> timedelta:
+        return timedelta(minutes=self.consultas_checkin_ventana_minutos)
+
+    @property
+    def plazo_decision_fuerza_mayor(self) -> timedelta:
+        return timedelta(hours=self.plazo_decision_fuerza_mayor_horas)
+
+
+def _describir(error: Any) -> str:
+    variable = str(error["loc"][0]).upper() if error["loc"] else ""
+    tipo = error["type"]
+    if tipo == "greater_than":
+        texto = f"debe ser un entero mayor que {error['ctx']['gt']}."
+    elif tipo in {"int_parsing", "int_from_float", "int_type"}:
+        texto = "debe ser un número entero."
+    elif tipo == "missing":
+        texto = "falta; cópiala de .env.example."
+    elif tipo == "value_error":
+        texto = str(error["ctx"]["error"])
+    else:
+        texto = str(error["msg"])
+    return f"- {variable}: {texto}" if variable else f"- {texto}"
+
+
+def cargar_configuracion(**valores: Any) -> Settings:
+    """Lee y valida la configuración (sin caché). Los `valores` mandan sobre el entorno.
+
+    Un valor inválido lanza ConfiguracionInvalida con una línea por variable, para que el
+    arranque falle diciendo cuál corregir (RNF-23). No muestra los valores: pueden ser secretos.
+    """
+    try:
+        return Settings(**valores)
+    except ValidationError as exc:
+        lineas = "\n".join(_describir(error) for error in exc.errors(include_url=False))
+        raise ConfiguracionInvalida(
+            f"La configuración del .env no es válida; corrígela y reinicia el backend:\n{lineas}"
+        ) from None
+
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    return cargar_configuracion()
+
+
+def constantes_desde_configuracion(modulo: str, **constantes: str) -> None:
+    """Hace de solo lectura las constantes con nombre de una regla (RNF-23) en un módulo.
+
+    Cada constante se lee de `get_settings()` en cada acceso, no al importar, así que un cambio
+    del .env (tras reiniciar) o de `cambiar_reglas` en un test se ve de inmediato. Uso, después
+    de los imports de un service:
+
+        constantes_desde_configuracion(__name__, VIGENCIA_RESERVA="vigencia_reserva")
+
+    Asignar o borrar una de esas constantes (por ejemplo con `monkeypatch.setattr`) lanza
+    AttributeError: un valor puesto a mano taparía la configuración el resto de la sesión y no
+    cambiaría el comportamiento, porque el módulo usa `get_settings()`. En los tests, cambia la
+    regla con `cambiar_reglas`. Dentro del mismo módulo el nombre suelto no existe: ahí se usa
+    `get_settings().vigencia_reserva`.
+    """
+    for nombre, atributo in constantes.items():
+        if atributo not in Settings.model_fields and not hasattr(Settings, atributo):
+            raise ValueError(f"{modulo}.{nombre}: Settings no tiene {atributo!r}.")
+    objetivo = sys.modules[modulo]
+
+    def _propiedad(atributo: str) -> property:
+        return property(lambda _modulo: getattr(get_settings(), atributo))
+
+    def _solo_lectura(nombre: str) -> AttributeError:
+        return AttributeError(
+            f"{modulo}.{nombre} se lee de la configuración (RNF-23) y no se asigna: "
+            f"en un test usa el fixture `cambiar_reglas` con `{constantes[nombre]}`."
+        )
+
+    class _ModuloConReglas(types.ModuleType):
+        def __setattr__(self, nombre: str, valor: object) -> None:
+            if nombre in constantes:
+                raise _solo_lectura(nombre)
+            super().__setattr__(nombre, valor)
+
+        def __delattr__(self, nombre: str) -> None:
+            if nombre in constantes:
+                raise _solo_lectura(nombre)
+            super().__delattr__(nombre)
+
+    for nombre, atributo in constantes.items():
+        setattr(_ModuloConReglas, nombre, _propiedad(atributo))
+    objetivo.__class__ = _ModuloConReglas

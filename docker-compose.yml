@@ -17,11 +17,20 @@ services:
   backend:
     build: ./backend
     env_file: .env
-    # Migra, crea el root si no existe y arranca con recarga en caliente.
-    command: >
-      sh -c "uv run alembic upgrade head
-      && uv run python -m app.seed
-      && uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+    environment:
+      # RNF-13: solo los contenedores de esta red (el proxy de Vite) pueden decir la IP del
+      # cliente con X-Forwarded-For. Lo leen uvicorn y app.core.red. Ver `networks` abajo.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-${STA_IP_RANGE:-172.28.0.128/25}}
+    # Migra, crea el root si no existe y arranca con recarga en caliente. --proxy-headers toma
+    # la IP real de X-Forwarded-For solo si la conexión viene de FORWARDED_ALLOW_IPS.
+    command:
+      - sh
+      - -c
+      - >-
+        uv run alembic upgrade head
+        && uv run python -m app.seed
+        && uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+        --proxy-headers --forwarded-allow-ips "$${FORWARDED_ALLOW_IPS}"
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     volumes:
@@ -111,3 +120,17 @@ volumes:
   db-data:
   archivos:
   frontend-node-modules:
+
+networks:
+  default:
+    # RNF-13: subred fija para saber qué direcciones son del proxy. Los contenedores toman IP de
+    # ip_range (.128 a .255) y por eso FORWARDED_ALLOW_IPS=172.28.0.128/25. La puerta de enlace
+    # (.1), por donde entran las conexiones a los puertos publicados en tu máquina, queda fuera:
+    # un X-Forwarded-For que llega directo a localhost:8000 no cambia la IP. Si la subred choca
+    # con otra red de Docker (o con otro stack `-p`), cambia STA_SUBNET, STA_IP_RANGE y
+    # STA_GATEWAY en el .env; FORWARDED_ALLOW_IPS sigue a STA_IP_RANGE si no lo defines.
+    ipam:
+      config:
+        - subnet: ${STA_SUBNET:-172.28.0.0/24}
+          ip_range: ${STA_IP_RANGE:-172.28.0.128/25}
+          gateway: ${STA_GATEWAY:-172.28.0.1}

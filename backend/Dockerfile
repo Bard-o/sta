@@ -24,4 +24,6 @@ USER app
 COPY --chown=app:app . .
 
 EXPOSE 8000
-CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# RNF-13: uvicorn toma la IP real de X-Forwarded-For solo si la conexión viene de
+# FORWARDED_ALLOW_IPS (por defecto 127.0.0.1; docker compose la define para su red).
+CMD ["sh", "-c", "exec uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips \"${FORWARDED_ALLOW_IPS:-127.0.0.1}\""]
