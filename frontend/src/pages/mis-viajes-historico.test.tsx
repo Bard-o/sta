@@ -366,4 +366,97 @@ describe("S19 · Mis viajes: estado, detalle y acciones de cada compra (HU-36)",
     expect(c.queryByRole("link", { name: /Decidir|Hacer check-in|Cambiar silla/ })).toBeNull();
     expect(c.queryByRole("button", { name: /Cancelar tiquetes/ })).toBeNull();
   });
+
+  it("HU-39: con varios tiquetes que podrían cambiar de silla no se ofrece el enlace a ninguno", async () => {
+    // El tiquete no dice cuál ya usó su cambio: con más de un candidato el enlace sería una
+    // suposición del cliente.
+    responderApi({
+      [MIS_VIAJES]: ok([compra({ acciones: acciones({ cambiar_silla: true }) })]),
+      [MONEDERO]: saldo,
+    });
+    abrir("/mis-viajes?tipo=compra");
+
+    const c = await tarjeta("Compra R5T2LM");
+    await c.findByText("COMPRA R5T2LM");
+    expect(c.queryByRole("link", { name: /Cambiar silla/ })).toBeNull();
+  });
+
+  it("HU-33: en un trayecto completo con la ida reubicada, los pasabordos van en orden de viaje", async () => {
+    const ida = { ...VUELO_131, id: 301, codigo: "STA-00301", estado: "cancelado" as const };
+    const regreso = {
+      ...VUELO_131,
+      id: 302,
+      codigo: "STA-00302",
+      origen: ciudad("BOG", "Bogotá"),
+      destino: ciudad("PEI", "Pereira"),
+      salida: "2027-04-20T11:00:00Z",
+      llegada: "2027-04-20T11:55:00Z",
+    };
+    const nueva = { ...VUELO_131, id: 303, codigo: "STA-00303", salida: "2027-04-16T11:00:00Z" };
+    responderApi({
+      [MIS_VIAJES]: ok([
+        compra({
+          id: 930,
+          codigo: "W9R3KD",
+          estado: "reubicada",
+          // El vuelo alternativo va al final de `tramos` y hereda el orden de la ida.
+          tramos: [
+            { vuelo: ida, orden: 0, reemplaza_tramo: null },
+            { vuelo: regreso, orden: 1, reemplaza_tramo: null },
+            { vuelo: nueva, orden: 0, reemplaza_tramo: 0 },
+          ],
+          viajeros: [
+            viajero(9301, "Camilo", "Ríos", [
+              [0, "9A", 300_000, "reubicado"],
+              [1, "9B", 250_000, "comprado"],
+              [2, "10A", 300_000, "comprado", { tiquete_original_id: 93010 }],
+            ]),
+          ],
+        }),
+      ]),
+      [MONEDERO]: saldo,
+    });
+    abrir("/mis-viajes?tipo=compra");
+
+    const c = await tarjeta("Compra W9R3KD");
+    await c.findByText("COMPRA W9R3KD");
+    const pases = c.getAllByRole("article");
+    expect(pases).toHaveLength(3);
+    const codigos = pases.map((p) => p.querySelector(".sta-pass__code")?.textContent);
+    expect(codigos).toEqual(["COMPRA W9R3KD", "STA-00303", "STA-00302"]);
+    expect(within(pases[0]).getByText("Ida y regreso")).toBeVisible();
+    expect(within(pases[1]).getByText("Vuelo nuevo")).toBeVisible();
+    expect(within(pases[2]).getByText("Regreso")).toBeVisible();
+  });
+
+  it("al cambiar de pestaña no pinta las reservas anteriores con la tarjeta de compras", async () => {
+    // Mientras llegan las compras, el listado anterior se conserva (placeholderData): cada viaje
+    // se pinta con la tarjeta de su propio tipo.
+    responderApi({ [MIS_VIAJES]: ok([reserva()]), [MONEDERO]: saldo });
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    let liberar: () => void = () => {};
+    const espera = new Promise<void>((resolver) => (liberar = resolver));
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = new URL((input as Request).url);
+      if (url.pathname === "/api/v1/mis-viajes" && url.searchParams.get("tipo") === "compra") {
+        await espera;
+        return new Response(
+          JSON.stringify({ items: [compra()], total: 1, pagina: 1, por_pagina: 20 }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
+      }
+      return base(input, init);
+    });
+    abrir("/mis-viajes?tipo=reserva");
+    await screen.findByRole("group", { name: "Reserva H4N8WQ" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Compras" }));
+
+    expect(screen.queryByRole("group", { name: "Compra H4N8WQ" })).toBeNull();
+    liberar();
+    expect(await screen.findByRole("group", { name: "Compra R5T2LM" })).toBeVisible();
+  });
 });

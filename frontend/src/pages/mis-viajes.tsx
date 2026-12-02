@@ -143,8 +143,10 @@ export function MisViajesPage() {
         </Glass>
       )}
 
+      {/* La tarjeta sale del tipo del propio viaje: al cambiar de pestaña el listado anterior se
+          conserva un instante (`placeholderData`) y no debe pintarse con la tarjeta equivocada. */}
       {items.map((viaje) =>
-        tipo === "reserva" ? (
+        viaje.tipo === "reserva" ? (
           <TarjetaReserva
             key={viaje.id}
             reserva={viaje}

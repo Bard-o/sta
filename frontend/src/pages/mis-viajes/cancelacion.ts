@@ -16,6 +16,9 @@ export interface Seleccion {
   cancelaIda: boolean;
   /** Mensaje si la selección deja menores sin adulto en un vuelo; null si no. */
   menoresSolos: string | null;
+  /** Tiquetes cancelables que no se pueden elegir porque su regreso no se puede cancelar: el
+   *  motivo escrito para mostrarlo junto a la casilla. */
+  bloqueadosPorRegreso: Map<number, string>;
   /** Para cada menor que sigue viajando en un tramo tocado: los nombres de los adultos que quedan. */
   acompanantes: Map<number, string[]>;
 }
@@ -36,12 +39,36 @@ const nombreCompleto = (t: TiqueteCancelable) => `${t.nombres} ${t.apellidos}`;
 const enLista = (items: string[]) =>
   items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} y ${items.at(-1)}`;
 
+const MOTIVO_DEL_REGRESO = {
+  checkin: "el regreso ya tiene check-in",
+  fuera_de_plazo: "el plazo para cancelar el regreso ya cerró",
+  pendiente_decision: "el regreso está pendiente de decisión",
+} as const;
+
 export function calcularSeleccion(
   vista: VistaCancelacion,
   elegidos: ReadonlySet<number>,
 ): Seleccion {
+  // Cancelar una ida cancela también su regreso (SUP-14): si el regreso no se puede cancelar, el
+  // servidor rechazaría la ida entera, así que esa ida no se puede elegir.
+  const bloqueadosPorRegreso = new Map<number, string>();
+  for (const t of vista.tiquetes) {
+    if (!t.cancelable) continue;
+    const atascado = t.arrastra
+      .map((id) => vista.tiquetes.find((x) => x.tiquete_id === id))
+      .find((x) => x && !x.cancelable);
+    if (atascado) {
+      const motivo = atascado.motivo_no_cancelable;
+      bloqueadosPorRegreso.set(
+        t.tiquete_id,
+        `No se puede cancelar: ${motivo ? MOTIVO_DEL_REGRESO[motivo] : "el regreso no se puede cancelar"}.`,
+      );
+    }
+  }
   // Si la vista se recargó y un tiquete dejó de ser cancelable, se cae solo de la selección.
-  const validos = vista.tiquetes.filter((t) => t.cancelable && elegidos.has(t.tiquete_id));
+  const validos = vista.tiquetes.filter(
+    (t) => t.cancelable && !bloqueadosPorRegreso.has(t.tiquete_id) && elegidos.has(t.tiquete_id),
+  );
   const arrastrados = new Set(validos.flatMap((t) => t.arrastra));
   const aCancelar = new Set([...validos.map((t) => t.tiquete_id), ...arrastrados]);
   const total = vista.tiquetes
@@ -91,6 +118,7 @@ export function calcularSeleccion(
     total,
     cancelaIda: validos.some((t) => t.arrastra.length > 0),
     menoresSolos,
+    bloqueadosPorRegreso,
     acompanantes,
   };
 }

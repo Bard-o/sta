@@ -92,4 +92,46 @@ describe("calcularSeleccion (HU-34)", () => {
     expect(s.acompanantes.get(91430)).toEqual(["Marta"]);
     expect(s.acompanantes.get(91431)).toEqual(["Marta"]);
   });
+
+  it("no deja elegir una ida cuyo regreso ya tiene check-in y dice por qué", () => {
+    const vista = vistaM2Z6RD();
+    vista.tiquetes = vista.tiquetes.map((t) =>
+      t.tiquete_id === 91411
+        ? { ...t, cancelable: false, motivo_no_cancelable: "checkin" as const }
+        : t,
+    );
+
+    const s = calcularSeleccion(vista, elegir(91410, 91420));
+
+    expect(s.bloqueadosPorRegreso.get(91410)).toBe(
+      "No se puede cancelar: el regreso ya tiene check-in.",
+    );
+    expect(s.bloqueadosPorRegreso.has(91420)).toBe(false);
+    // Solo Marta cuenta: Laura no se envía, no suma y no arrastra su regreso.
+    expect(s.enviar).toEqual([91420]);
+    expect(s.aCancelar.has(91411)).toBe(false);
+    expect(s.total).toBe(4_200_000);
+  });
+
+  it("explica el motivo cuando el regreso está fuera de plazo o pendiente de decisión", () => {
+    const vista = vistaM2Z6RD();
+    vista.tiquetes = vista.tiquetes.map((t) => {
+      if (t.tiquete_id === 91411)
+        return { ...t, cancelable: false, motivo_no_cancelable: "fuera_de_plazo" as const };
+      if (t.tiquete_id === 91421)
+        return { ...t, cancelable: false, motivo_no_cancelable: "pendiente_decision" as const };
+      return t;
+    });
+
+    const s = calcularSeleccion(vista, elegir(91410, 91420));
+
+    expect(s.bloqueadosPorRegreso.get(91410)).toBe(
+      "No se puede cancelar: el plazo para cancelar el regreso ya cerró.",
+    );
+    expect(s.bloqueadosPorRegreso.get(91420)).toBe(
+      "No se puede cancelar: el regreso está pendiente de decisión.",
+    );
+    expect(s.enviar).toEqual([]);
+    expect(s.total).toBe(0);
+  });
 });

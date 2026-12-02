@@ -182,11 +182,11 @@ describe("S20 · Cancelar tiquetes de una compra (HU-34)", () => {
 
     await userEvent.click(casilla(dialogo, /^Ida/, "Laura"));
     expect(dialogo.getByText("$ 4.200.000")).toBeVisible();
-    expect(botonCancelar(dialogo, "Cancelar 2 tiquetes")).toBeEnabled();
+    expect(botonCancelar(dialogo, "Cancelar 1 tiquete")).toBeEnabled();
 
     await userEvent.click(casilla(dialogo, /^Ida/, "Tomás"));
     expect(dialogo.getByText("$ 8.400.000")).toBeVisible();
-    expect(botonCancelar(dialogo, "Cancelar 4 tiquetes")).toBeEnabled();
+    expect(botonCancelar(dialogo, "Cancelar 2 tiquetes")).toBeEnabled();
 
     await userEvent.click(casilla(dialogo, /^Ida/, "Tomás"));
     await userEvent.click(casilla(dialogo, /^Ida/, "Laura"));
@@ -265,7 +265,7 @@ describe("S20 · Cancelar tiquetes de una compra (HU-34)", () => {
     await userEvent.click(casilla(dialogo, /^Ida/, "Tomás"));
     const monederoAntes = llamadas("GET", "/api/v1/monedero").length;
 
-    await userEvent.click(botonCancelar(dialogo, "Cancelar 4 tiquetes"));
+    await userEvent.click(botonCancelar(dialogo, "Cancelar 2 tiquetes"));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await llamadas("POST", "/api/v1/compras/914/cancelar")[0].clone().json()).toEqual({
@@ -298,13 +298,13 @@ describe("S20 · Cancelar tiquetes de una compra (HU-34)", () => {
     expect(aviso).toHaveTextContent(
       "Tomás Gómez Ríos es menor de edad y se quedaría sin un adulto en los vuelos STA-00208 y STA-00209. Cancela también a los menores o deja a un adulto en el vuelo.",
     );
-    expect(botonCancelar(dialogo, /^Cancelar \d+ tiquetes$/)).toBeDisabled();
+    expect(botonCancelar(dialogo, /^Cancelar \d+ tiquetes?$/)).toBeDisabled();
     expect(llamadas("POST", "/api/v1/compras/914/cancelar")).toHaveLength(0);
 
     await userEvent.click(casilla(dialogo, /^Ida/, "Tomás"));
 
     expect(dialogo.queryByText(/es menor de edad y se quedaría/)).toBeNull();
-    expect(botonCancelar(dialogo, "Cancelar 6 tiquetes")).toBeEnabled();
+    expect(botonCancelar(dialogo, "Cancelar 3 tiquetes")).toBeEnabled();
   });
 
   it("HU-34: el menor_sin_adulto del servidor se muestra", async () => {
@@ -327,7 +327,7 @@ describe("S20 · Cancelar tiquetes de una compra (HU-34)", () => {
     await dialogo.findByRole("group", { name: /^Ida/ });
     await userEvent.click(casilla(dialogo, /^Ida/, "Laura"));
 
-    await userEvent.click(botonCancelar(dialogo, "Cancelar 2 tiquetes"));
+    await userEvent.click(botonCancelar(dialogo, "Cancelar 1 tiquete"));
 
     expect(
       await dialogo.findByText(
@@ -422,7 +422,7 @@ describe("S20 · Cancelar tiquetes de una compra (HU-34)", () => {
     await dialogo.findByRole("group", { name: /^Ida/ });
     await userEvent.click(casilla(dialogo, /^Ida/, "Laura"));
 
-    await userEvent.click(botonCancelar(dialogo, "Cancelar 2 tiquetes"));
+    await userEvent.click(botonCancelar(dialogo, "Cancelar 1 tiquete"));
 
     expect(
       await dialogo.findByText(/La cancelación de STA-00208 cerró el 23\/04\/2027/),
@@ -459,7 +459,7 @@ describe("S20 · Cancelar tiquetes de una compra (HU-34)", () => {
     await dialogo.findByRole("group", { name: /^Ida/ });
     await userEvent.click(casilla(dialogo, /^Ida/, "Laura"));
 
-    await userEvent.click(botonCancelar(dialogo, "Cancelar 2 tiquetes"));
+    await userEvent.click(botonCancelar(dialogo, "Cancelar 1 tiquete"));
 
     expect(
       await dialogo.findAllByText(
@@ -495,5 +495,76 @@ describe("S20 · Cancelar tiquetes de una compra (HU-34)", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(llamadas("POST", "/api/v1/compras/914/cancelar")).toHaveLength(0);
+  });
+
+  it("HU-34: una ida cuyo regreso tiene check-in aparece deshabilitada con el motivo y no suma", async () => {
+    const vista = vistaM2Z6RD();
+    vista.tiquetes = vista.tiquetes.map((t) =>
+      t.tiquete_id === 91411
+        ? { ...t, cancelable: false, motivo_no_cancelable: "checkin" as const }
+        : t,
+    );
+    responderApi({
+      [MIS_VIAJES]: ok([compraM2Z6RD()]),
+      [MONEDERO]: saldo,
+      [VISTA]: { status: 200, body: vista },
+    });
+    abrirCompras();
+    const dialogo = await abrirDialogo();
+    await dialogo.findByRole("group", { name: /^Ida/ });
+
+    const laura = casilla(dialogo, /^Ida/, "Laura");
+    expect(laura).toBeDisabled();
+    expect(laura).not.toBeChecked();
+    expect(dialogo.getByText("No se puede cancelar: el regreso ya tiene check-in.")).toBeVisible();
+    await userEvent.click(casilla(dialogo, /^Ida/, "Marta"));
+    expect(dialogo.getByText("$ 4.200.000")).toBeVisible();
+    expect(botonCancelar(dialogo, "Cancelar 1 tiquete")).toBeEnabled();
+  });
+
+  it("HU-34: el botón cuenta los tiquetes elegidos y el reembolso suma también sus regresos", async () => {
+    responderApi({
+      [MIS_VIAJES]: ok([compraM2Z6RD()]),
+      [MONEDERO]: saldo,
+      [VISTA]: { status: 200, body: vistaM2Z6RD() },
+    });
+    abrirCompras();
+    const dialogo = await abrirDialogo();
+    await dialogo.findByRole("group", { name: /^Ida/ });
+
+    await userEvent.click(casilla(dialogo, /^Ida/, "Laura"));
+    await userEvent.click(casilla(dialogo, /^Ida/, "Tomás"));
+
+    expect(botonCancelar(dialogo, "Cancelar 2 tiquetes")).toBeEnabled();
+    expect(dialogo.getByText("$ 8.400.000")).toBeVisible();
+  });
+
+  it("HU-34: el error del servidor se quita al cambiar la selección", async () => {
+    responderApi({
+      [MIS_VIAJES]: ok([compraM2Z6RD()]),
+      [MONEDERO]: saldo,
+      [VISTA]: { status: 200, body: vistaM2Z6RD() },
+      [CANCELAR_COMPRA]: error(
+        409,
+        "tiquete_con_checkin",
+        "Un viajero ya hizo el check-in: su tiquete no se puede cancelar.",
+      ),
+    });
+    abrirCompras();
+    const dialogo = await abrirDialogo();
+    await dialogo.findByRole("group", { name: /^Ida/ });
+    await userEvent.click(casilla(dialogo, /^Ida/, "Laura"));
+    await userEvent.click(botonCancelar(dialogo, "Cancelar 1 tiquete"));
+    expect(
+      await dialogo.findByText("Un viajero ya hizo el check-in: su tiquete no se puede cancelar."),
+    ).toBeVisible();
+
+    await userEvent.click(casilla(dialogo, /^Ida/, "Marta"));
+
+    await waitFor(() =>
+      expect(
+        dialogo.queryByText("Un viajero ya hizo el check-in: su tiquete no se puede cancelar."),
+      ).toBeNull(),
+    );
   });
 });

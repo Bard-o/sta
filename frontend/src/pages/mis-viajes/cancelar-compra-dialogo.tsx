@@ -65,6 +65,8 @@ export function CancelarCompraDialogo({ compra, onClose }: { compra: Viaje; onCl
   }
 
   function alternar(id: number) {
+    // El error del servidor era de la selección anterior.
+    cancelar.reset();
     setElegidos((previos) => {
       const siguiente = new Set(previos);
       if (siguiente.has(id)) siguiente.delete(id);
@@ -86,7 +88,9 @@ export function CancelarCompraDialogo({ compra, onClose }: { compra: Viaje; onCl
     });
   }
 
-  const n = sel?.aCancelar.size ?? 0;
+  // Como en el wireframe, el botón cuenta los tiquetes que el cliente eligió; el reembolso sí suma
+  // los regresos que se cancelan con ellos.
+  const n = sel?.enviar.length ?? 0;
   const sinCancelable = datos !== undefined && datos.cancelar_hasta === null;
 
   return (
@@ -216,13 +220,14 @@ function FilaDeTiquete({
   onAlternar: () => void;
 }) {
   const arrastrado = sel.arrastrados.has(t.tiquete_id);
+  const bloqueo = sel.bloqueadosPorRegreso.get(t.tiquete_id);
   const acompanantes = sel.acompanantes.get(t.tiquete_id);
   const zona = grupo.vuelo.origen.zona_horaria;
   return (
     <label className="flex items-start gap-2">
       <Checkbox
         checked={sel.aCancelar.has(t.tiquete_id)}
-        disabled={!t.cancelable || arrastrado || deshabilitada}
+        disabled={!t.cancelable || bloqueo !== undefined || arrastrado || deshabilitada}
         onChange={onAlternar}
       />
       <span className="flex flex-col">
@@ -245,6 +250,8 @@ function FilaDeTiquete({
               Decidir
             </Link>
           </span>
+        ) : bloqueo ? (
+          <span className="caption sta-muted">{bloqueo}</span>
         ) : arrastrado ? (
           <span className="caption sta-muted">Se cancela con la ida.</span>
         ) : acompanantes && acompanantes.length > 0 ? (

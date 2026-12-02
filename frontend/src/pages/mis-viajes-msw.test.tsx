@@ -46,7 +46,7 @@ describe("S19 · Mis viajes con la API simulada", () => {
     await userEvent.click(ida.getByRole("checkbox", { name: /^Laura/ }));
     await userEvent.click(ida.getByRole("checkbox", { name: /^Tomás/ }));
     expect(dialogo.getByText("$ 8.400.000")).toBeVisible();
-    await userEvent.click(dialogo.getByRole("button", { name: "Cancelar 4 tiquetes" }));
+    await userEvent.click(dialogo.getByRole("button", { name: "Cancelar 2 tiquetes" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(

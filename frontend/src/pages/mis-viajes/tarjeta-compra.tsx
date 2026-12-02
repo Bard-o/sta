@@ -25,6 +25,25 @@ export function TarjetaCompra({ compra, onCancelar }: { compra: Viaje; onCancela
   const { acciones } = compra;
   const completo = esTrayectoCompleto(compra.tramos);
   const reemplazados = new Set(compra.tramos.map((t) => t.reemplaza_tramo));
+  // Los pasabordos van en orden de viaje: la ida y luego el regreso, y con una reubicación el vuelo
+  // nuevo junto al que reemplaza. `i` sigue siendo la posición en `tramos`, que es lo que citan los
+  // tiquetes (`t.tramo`) y `reemplaza_tramo`.
+  const tramos = compra.tramos
+    .map((tramo, i) => ({ ...tramo, i }))
+    .sort((a, b) => a.orden - b.orden || a.i - b.i);
+  // El servidor dice si la compra permite cambiar de silla (`acciones.cambiar_silla`) pero no de
+  // cuál tiquete: el tiquete no trae si ya usó su cambio. Solo cuando hay un único tiquete que
+  // pueda ser, el enlace está respaldado sin ambigüedad.
+  const candidatosASilla = compra.viajeros.flatMap((v) =>
+    v.tiquetes.filter(
+      (t) =>
+        t.estado === "comprado" &&
+        !t.checkin &&
+        compra.tramos[t.tramo].vuelo.estado === "programado",
+    ),
+  );
+  const sillaACambiar =
+    acciones.cambiar_silla && candidatosASilla.length === 1 ? candidatosASilla[0].id : null;
   const cerrada = CERRADAS.includes(compra.estado);
   const vigente = compra.estado === "activa" || compra.estado === "reubicada";
   const reembolso =
@@ -43,8 +62,8 @@ export function TarjetaCompra({ compra, onCancelar }: { compra: Viaje; onCancela
 
   return (
     <div className="flex flex-col gap-3" role="group" aria-label={`Compra ${compra.codigo}`}>
-      {compra.tramos.map(({ vuelo, orden, reemplaza_tramo }, i) => {
-        const primero = i === 0;
+      {tramos.map(({ vuelo, orden, reemplaza_tramo, i }, posicion) => {
+        const primero = posicion === 0;
         const subtotal = compra.viajeros
           .flatMap((v) => v.tiquetes.filter((t) => t.tramo === i))
           .reduce((suma, t) => suma + t.precio, 0);
@@ -100,7 +119,7 @@ export function TarjetaCompra({ compra, onCancelar }: { compra: Viaje; onCancela
               <EstadoDelTiquete
                 key={t.id}
                 tiquete={t}
-                compra={compra}
+                puedeCambiarSilla={t.id === sillaACambiar}
                 nombre={`${v.nombres} ${v.apellidos}`}
               />
             ))}
@@ -174,19 +193,14 @@ function Acciones({ compra, onCancelar }: { compra: Viaje; onCancelar: () => voi
  *  silla y la clase. */
 function EstadoDelTiquete({
   tiquete: t,
-  compra,
+  puedeCambiarSilla,
   nombre,
 }: {
   tiquete: Tiquete;
-  compra: Viaje;
+  puedeCambiarSilla: boolean;
   nombre: string;
 }) {
   const insignia = insigniaDeTiquete(t.estado);
-  const puedeCambiar =
-    compra.acciones.cambiar_silla &&
-    t.estado === "comprado" &&
-    !t.checkin &&
-    compra.tramos[t.tramo].vuelo.estado === "programado";
   return (
     <>
       {t.checkin && (
@@ -201,7 +215,7 @@ function EstadoDelTiquete({
           <span className="sr-only"> en la silla {t.silla}</span>
         </Badge>
       )}
-      {puedeCambiar && (
+      {puedeCambiarSilla && (
         <Link
           className="sta-link caption"
           to={`/check-in/sillas/${t.id}?volver=${encodeURIComponent("/mis-viajes?tipo=compra")}`}
