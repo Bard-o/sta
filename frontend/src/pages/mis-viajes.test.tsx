@@ -108,7 +108,7 @@ const reserva = (cambios: Partial<Viaje> = {}): Viaje =>
     pagada_en: null,
     total: 787_500,
     total_pendiente: 787_500,
-    tramos: [{ vuelo: VUELO_131, reemplaza_tramo: null }],
+    tramos: [{ vuelo: VUELO_131, orden: 0, reemplaza_tramo: null }],
     viajeros: [
       viajero(4101, "Laura", "Gómez", [[0, "18C", 262_500, "reservado"]]),
       viajero(4102, "Marta", "Ríos", [[0, "18D", 262_500, "reservado"]]),
@@ -124,7 +124,7 @@ const VENCIDA = reserva({
   vence_en: "2027-04-01T14:02:00Z",
   total: 185_000,
   total_pendiente: 0,
-  tramos: [{ vuelo: VUELO_142, reemplaza_tramo: null }],
+  tramos: [{ vuelo: VUELO_142, orden: 0, reemplaza_tramo: null }],
   viajeros: [viajero(4201, "Camilo", "Ríos", [[0, "9A", 185_000, "vencido"]])],
 });
 
@@ -456,8 +456,8 @@ describe("S19 · Mis viajes (HU-27)", () => {
           total: 3_400_000,
           total_pendiente: 3_400_000,
           tramos: [
-            { vuelo: VUELO_101, reemplaza_tramo: null },
-            { vuelo: VUELO_132, reemplaza_tramo: null },
+            { vuelo: VUELO_101, orden: 0, reemplaza_tramo: null },
+            { vuelo: VUELO_132, orden: 1, reemplaza_tramo: null },
           ],
           viajeros: [
             viajero(4101, "Laura", "Gómez", [

@@ -103,12 +103,15 @@ function armarViaje(d: {
     creada_en: d.creada_en,
     vence_en: d.vence_en ?? null,
     pagada_en: d.pagada_en ?? null,
-    total: tiquetes.reduce((s, t) => s + t.precio, 0),
+    // El valor de un tiquete reubicado pasa al tiquete nuevo: no se cuenta dos veces.
+    total: tiquetes.filter((t) => t.estado !== "reubicado").reduce((s, t) => s + t.precio, 0),
     total_pendiente: pendientes.reduce((s, t) => s + t.precio, 0),
     ...structuredClone(SIN_HISTORIA_VIAJE),
     cancelada_en: d.cancelada_en ?? null,
+    // El vuelo alternativo de una reubicación hereda el `orden` del tramo que reemplaza.
     tramos: vuelos.map((v, tramo) => ({
       vuelo: vueloViaje(v),
+      orden: d.reemplazos?.[tramo] ?? tramo,
       reemplaza_tramo: d.reemplazos?.[tramo] ?? null,
     })),
     viajeros,

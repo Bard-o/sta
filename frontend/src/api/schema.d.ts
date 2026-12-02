@@ -3226,7 +3226,7 @@ export interface components {
       menor: boolean;
       /**
        * Tramo
-       * @description Índice en `tramos`: 0 ida, 1 regreso.
+       * @description Índice en `tramos`; ver `TramoViaje.orden` y `reemplaza_tramo`.
        */
       tramo: number;
       /**
@@ -3261,8 +3261,11 @@ export interface components {
     TiqueteCheckin: {
       /** Id */
       id: number;
-      /** Codigo Reserva */
-      codigo_reserva: string;
+      /**
+       * Codigo Reserva
+       * @description Solo en la consulta por código, donde el viajero ya lo escribió. La consulta por documento lo devuelve `null`: el documento no debe revelar el código de otra compra (RNF-11).
+       */
+      codigo_reserva: string | null;
       /** Nombres */
       nombres: string;
       /** Apellidos */
@@ -3344,7 +3347,7 @@ export interface components {
       id: number;
       /**
        * Tramo
-       * @description Índice en `tramos`: 0 ida, 1 regreso.
+       * @description Índice en `tramos`; ver `TramoViaje.orden` y `reemplaza_tramo`.
        */
       tramo: number;
       /**
@@ -3460,8 +3463,14 @@ export interface components {
     TramoViaje: {
       vuelo: components["schemas"]["VueloViaje"];
       /**
+       * Orden
+       * @description 0 es la ida y 1 el regreso (RF-40). El vuelo alternativo de una reubicación hereda el `orden` del tramo que reemplaza (HU-33). Un `Viaje` armado sin `orden` lo completa con el índice del tramo.
+       * @default 0
+       */
+      orden: number;
+      /**
        * Reemplaza Tramo
-       * @description Reubicación (HU-33, RF-21): índice del tramo cancelado que este vuelo alternativo reemplaza. El alternativo va al final de `tramos`, así que `tramos[0]` sigue siendo la ida. null en los demás tramos.
+       * @description Reubicación (HU-33, RF-21): índice del tramo cancelado que este vuelo alternativo reemplaza. El alternativo va al final de `tramos`: para saber si un tramo es la ida o el regreso se usa `orden`, no su posición. null en los demás tramos.
        */
       reemplaza_tramo: number | null;
     };
@@ -3572,7 +3581,7 @@ export interface components {
       pagada_en: string | null;
       /**
        * Total
-       * @description Suma de los precios congelados de todos los tiquetes.
+       * @description Suma de los precios congelados de los tiquetes que no están `reubicado`: el valor de un tiquete reubicado pasa al tiquete nuevo y no se cuenta dos veces. Los cancelados y reembolsados sí cuentan: es lo que se cobró.
        */
       total: number;
       /**

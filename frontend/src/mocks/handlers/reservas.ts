@@ -189,7 +189,7 @@ function crearViaje(tipo: ViajeGuardado["tipo"], datos: ViajeEntrada, vuelos: Vu
     total,
     total_pendiente: total,
     ...structuredClone(SIN_HISTORIA_VIAJE),
-    tramos: vuelos.map((v) => ({ vuelo: vueloViaje(v), reemplaza_tramo: null })),
+    tramos: vuelos.map((v, orden) => ({ vuelo: vueloViaje(v), orden, reemplaza_tramo: null })),
     viajeros,
   };
   reservasActivas(viaje, 1);

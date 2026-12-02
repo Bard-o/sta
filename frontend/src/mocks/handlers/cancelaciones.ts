@@ -57,13 +57,27 @@ function compraPagada(id: number) {
 const esMenor = (f: FilaTiquete) =>
   edadEn(f.viajero.fecha_nacimiento, fechaLocal(f.vuelo.salida, f.vuelo.origen.zona_horaria)) < 18;
 
-/** La ida de un trayecto completo arrastra a su regreso (SUP-14): el regreso del mismo viajero. */
+/** La ida de un trayecto completo arrastra a su regreso (SUP-14): el regreso del mismo viajero.
+ *  La ida es el tramo con `orden` 0, también el vuelo alternativo de una reubicación; el regreso,
+ *  el de `orden` 1. El índice del tramo no sirve: la reubicación agrega tramos al final. */
 function regresoDe(compra: ViajeGuardado, f: FilaTiquete) {
-  if (f.t.tramo !== 0 || compra.tramos[1]?.reemplaza_tramo !== null) return undefined;
+  if (compra.tramos[f.t.tramo].orden !== 0) return undefined;
   return filasDe(compra).find(
-    (r) => r.viajero.id === f.viajero.id && r.t.tramo === 1 && r.t.estado === "comprado",
+    (r) =>
+      r.viajero.id === f.viajero.id &&
+      compra.tramos[r.t.tramo].orden === 1 &&
+      r.t.estado === "comprado",
   );
 }
+
+/** HU-33: el plazo venció si el tiquete sigue pendiente con la hora pasada, o si lo reembolsó la
+ *  tarea (`cancelado_en` desde `decidir_hasta`). Un tiquete que el cliente ya decidió, aunque el
+ *  plazo siga abierto o haya vencido después, es `decision_tomada`. */
+const plazoVencido = (f: FilaTiquete, ahora: number) =>
+  (f.t.estado === "pendiente_decision" && Date.parse(f.t.decidir_hasta!) <= ahora) ||
+  (f.t.estado === "reembolsado" &&
+    f.t.cancelado_en !== null &&
+    Date.parse(f.t.cancelado_en) >= Date.parse(f.t.decidir_hasta!));
 
 /** Vuelos alternativos de una reubicación: misma ruta, salida posterior, a la venta y con cupo en
  *  la clase, los `MAX_ALTERNATIVAS` de salida más próxima (RF-21). */
@@ -192,7 +206,7 @@ export const cancelacionesHandlers = [
     }
     if (Object.keys(camposTiquete).length > 0) return response.untyped(invalido(camposTiquete));
     // 3. El plazo de 48 horas, aunque la tarea ya haya reembolsado el tiquete.
-    if (elegidas.some((f) => Date.parse(f.t.decidir_hasta!) <= ahora)) {
+    if (elegidas.some((f) => plazoVencido(f, ahora))) {
       return response.untyped(
         error(
           409,
@@ -229,7 +243,7 @@ export const cancelacionesHandlers = [
       if (!alternativa) {
         camposVuelo[`decisiones.${i}.vuelo_id`] =
           "Elige uno de los vuelos alternativos que te ofrecemos.";
-      } else if (d.conservar_regreso && !alternativa.compatible_con_regreso) {
+      } else if (regreso && d.conservar_regreso && alternativa.compatible_con_regreso === false) {
         camposVuelo[`decisiones.${i}.vuelo_id`] =
           "Este vuelo llega después de la salida de tu regreso.";
       }
@@ -262,7 +276,12 @@ export const cancelacionesHandlers = [
           (tr) => tr.reemplaza_tramo === fila.t.tramo && tr.vuelo.id === alternativo.id,
         );
         if (tramo < 0) {
-          compra.tramos.push({ vuelo: vueloViaje(alternativo), reemplaza_tramo: fila.t.tramo });
+          // El alternativo va al final de `tramos` y hereda el `orden` del tramo que reemplaza.
+          compra.tramos.push({
+            vuelo: vueloViaje(alternativo),
+            orden: compra.tramos[fila.t.tramo].orden,
+            reemplaza_tramo: fila.t.tramo,
+          });
           tramo = compra.tramos.length - 1;
         }
         Object.assign(fila.t, { estado: "reubicado", cancelado_en: hora });
@@ -288,6 +307,9 @@ export const cancelacionesHandlers = [
         reembolsado += regreso.t.precio;
       }
     }
+    compra.total = filasDe(compra)
+      .filter((f) => f.t.estado !== "reubicado")
+      .reduce((suma, f) => suma + f.t.precio, 0);
     if (reembolsado > 0) registrarMovimiento(usuarioId(), "reembolso", reembolsado, compra.codigo);
     recalcularEstado(compra, ahora);
     return response(200).json({ compra: aViaje(compra), reembolsado });

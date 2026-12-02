@@ -205,7 +205,7 @@ function armarViaje(d: {
     total: tiquetes.reduce((s, t) => s + t.precio, 0),
     total_pendiente: pendientes.reduce((s, t) => s + t.precio, 0),
     ...structuredClone(SIN_HISTORIA_VIAJE),
-    tramos: [{ vuelo: vueloViaje(vuelo), reemplaza_tramo: null }],
+    tramos: [{ vuelo: vueloViaje(vuelo), orden: 0, reemplaza_tramo: null }],
     viajeros,
   };
 }

@@ -564,7 +564,7 @@ export function accionesDe(viaje: ViajeGuardado, ahora = Date.now()): Schemas["A
   return acciones;
 }
 
-/** Lo que hace la tarea `reservas.reembolsar_sin_decision` (RF-20): pasados los 48 horas sin decidir
+/** Lo que hace la tarea `reservas.reembolsar_sin_decision` (RF-20): pasadas las 48 horas sin decidir
  *  se reembolsa a cada tiquete pendiente, con un movimiento por compra. Solo la llaman los
  *  handlers de la decisión y de la cancelación, no `procesarVencimientos`. */
 export function procesarReembolsosSinDecision(ahora = Date.now()) {
@@ -595,12 +595,13 @@ export function aViaje({ usuario_id, ...viaje }: ViajeGuardado): Schemas["Viaje"
     ...v,
     tiquetes: v.tiquetes.map((t) => ({ ...t, checkin: tieneCheckin(t.id) })),
   }));
+  const todos = viajeros.flatMap((v) => v.tiquetes);
   return {
     ...viaje,
+    // El valor de un tiquete reubicado pasa al tiquete nuevo: no se cuenta dos veces.
+    total: todos.filter((t) => t.estado !== "reubicado").reduce((suma, t) => suma + t.precio, 0),
     estado: estadoEfectivo({ ...viaje, usuario_id }, ahora),
-    total_reembolsado: viajeros
-      .flatMap((v) => v.tiquetes)
-      .reduce((suma, t) => suma + (t.valor_reembolsado ?? 0), 0),
+    total_reembolsado: todos.reduce((suma, t) => suma + (t.valor_reembolsado ?? 0), 0),
     acciones: accionesDe({ ...viaje, usuario_id }, ahora),
     viajeros,
   };
