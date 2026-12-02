@@ -44,7 +44,9 @@ export function TarjetaReserva({
 
   const vence = reserva.vence_en;
   const venceYa = vence !== null && Date.parse(vence) <= ahora;
+  // `vigente` es lo que se muestra; lo que se puede hacer lo dice el servidor (`acciones`).
   const vigente = reserva.estado === "vigente" && !venceYa;
+  const puedePagar = vigente && reserva.acciones.pagar;
   const pendientes = reserva.viajeros.filter(pendiente);
   const elegidos = pendientes.filter((v) => !desmarcados.has(v.id));
   const monto = elegidos.reduce((suma, v) => suma + valorPendiente(v), 0);
@@ -120,7 +122,7 @@ export function TarjetaReserva({
         {reserva.tramos.map(({ vuelo }, tramo) => {
           const primero = tramo === 0;
           const subtotal = reserva.viajeros
-            .filter((v) => (vigente ? elegidos.includes(v) : true))
+            .filter((v) => (puedePagar ? elegidos.includes(v) : true))
             .reduce(
               (suma, v) => suma + (v.tiquetes.find((t) => t.tramo === tramo)?.precio ?? 0),
               0,
@@ -130,10 +132,10 @@ export function TarjetaReserva({
               key={vuelo.id}
               {...datosDelPase(vuelo)}
               code={primero ? `RES ${reserva.codigo}` : vuelo.codigo}
-              price={cop(primero ? (vigente ? monto : reserva.total) : subtotal)}
+              price={cop(primero ? (puedePagar ? monto : reserva.total) : subtotal)}
               priceNote={
                 primero
-                  ? vigente
+                  ? puedePagar
                     ? `${elegidos.length} de ${pendientes.length} seleccionados${completo ? ", ida y regreso" : ""}`
                     : completo
                       ? "Ida y regreso"
@@ -144,7 +146,7 @@ export function TarjetaReserva({
               note={primero ? estado : undefined}
               state={destacada ? "selected" : vigente ? "default" : "soldout"}
               action={
-                primero && vigente ? (
+                primero && puedePagar ? (
                   <Button
                     variant="primary"
                     size="sm"
@@ -168,7 +170,7 @@ export function TarjetaReserva({
         <ul className="flex flex-wrap gap-x-6 gap-y-2">
           {reserva.viajeros.map((v) => (
             <li key={v.id}>
-              {vigente && pendiente(v) ? (
+              {puedePagar && pendiente(v) ? (
                 <label className="flex items-center gap-2">
                   <Checkbox checked={!desmarcados.has(v.id)} onChange={() => alternar(v.id)} />
                   <span className="body">
@@ -186,12 +188,12 @@ export function TarjetaReserva({
         </ul>
       </fieldset>
 
-      {vigente && pendientes.length > 1 && (
+      {puedePagar && pendientes.length > 1 && (
         <p className="caption sta-muted">
           Si pagas solo algunos viajeros, los demás siguen reservados con el mismo vencimiento.
         </p>
       )}
-      {vigente && faltante > 0 && (
+      {puedePagar && faltante > 0 && (
         <Notice tone="danger">
           <div className="flex flex-col items-start gap-2">
             <span>

@@ -4,8 +4,12 @@ import { MONEDERO_KEY } from "../compra-pago/api";
 import { rangoDelMes } from "./filtros";
 
 export type Viaje = Schemas["Viaje"];
+export type VistaCancelacion = Schemas["CancelacionCompraVistaPrevia"];
+export type TiqueteCancelable = Schemas["TiqueteCancelable"];
 export type TipoViaje = "reserva" | "compra";
 export type EstadoReserva = "vigente" | "pagada" | "vencida" | "cancelada";
+export type EstadoCompra = "activa" | "cancelada" | "realizada" | "reembolsada" | "reubicada";
+export type EstadoViaje = EstadoReserva | EstadoCompra;
 
 export const POR_PAGINA = 20;
 export const MIS_VIAJES_KEY = ["mis-viajes"] as const;
