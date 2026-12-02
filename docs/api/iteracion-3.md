@@ -58,7 +58,7 @@ Lo que ya existe en `main` y este contrato usa tal como está:
 | Estado | Significado |
 |---|---|
 | `comprado` | Pagado y vigente. |
-| `pendiente_decision` | Su vuelo se canceló por fuerza mayor y el cliente tiene 48 horas para decidir (HU-33). La silla sigue siendo suya hasta que decida. |
+| `pendiente_decision` | Su vuelo se canceló por fuerza mayor y el cliente tiene 48 horas para decidir (HU-33). No es un estado activo: su silla y su documento quedan libres desde la cancelación del vuelo. |
 | `reembolsado` | Reembolsado por fuerza mayor: por decisión del cliente o porque el plazo venció (`valor_reembolsado`). |
 | `reubicado` | Cambiado a un vuelo alternativo. El tiquete nuevo tiene `tiquete_original_id`. Libera su silla. |
 | `cancelado` | Cancelado por el cliente (HU-34 o HU-35). Si estaba pagado, trae `valor_reembolsado`. |
@@ -75,7 +75,7 @@ Lo que ya existe en `main` y este contrato usa tal como está:
 
 `cancelada`, `reembolsada` y `reubicada` se **guardan**: el service las recalcula tras cada cambio con un ayudante privado de reservas, y `cancelada_en` se guarda al pasar a `cancelada` o `reembolsada`. `realizada` **se calcula al leer**, como estado efectivo (igual que `vencida`): no hay tarea nueva, porque `listar_mis_viajes` ya filtra en Python y así no se suman dos tolerancias de RNF-18. `GET /mis-viajes?estado=` filtra por el estado efectivo, `realizada` incluida.
 
-**Dinero.** Enteros en COP. El reembolso es el precio congelado del tramo (RF-24), que ya incluye la promoción. Cada operación acredita **un movimiento por compra**, con `referencia` igual al código de reserva: cancelar N tiquetes de una compra o decidir varios reembolsos a la vez suma un solo movimiento. La tarea de los 48 horas crea uno por compra en cada corrida.
+**Dinero.** Enteros en COP. El reembolso es el precio congelado del tramo (RF-24), que ya incluye la promoción. Cada operación acredita **un movimiento por compra**, con `referencia` igual al código de reserva: cancelar N tiquetes de una compra o decidir varios reembolsos a la vez suma un solo movimiento. La tarea de las 48 horas crea uno por compra en cada corrida.
 
 **Todo o nada.** Las decisiones, las cancelaciones y el check-in por lotes se aplican completos o no se aplica ninguno (RNF-17).
 
@@ -90,19 +90,19 @@ Además de los de [`README.md`](README.md), de la [iteración 1](iteracion-1.md#
 | HTTP | `codigo` | Cuándo |
 |---|---|---|
 | 409 | `vuelo_cerrado` | El vuelo ya salió, se realizó o está cancelado. Mensaje: «El vuelo ya salió, se realizó o está cancelado.» (HU-32). |
-| 409 | `plazo_vencido` | Decidir cuando `decidir_hasta ≤ ahora`, aunque la tarea ya haya reembolsado el tiquete. Mensaje: «Pasó el plazo de 48 horas para decidir: reembolsamos el tiquete a tu monedero.» |
-| 409 | `decision_tomada` | El tiquete ya no está pendiente de decisión. Mensaje: «Ya decidiste sobre este tiquete.» |
+| 409 | `plazo_vencido` | Decidir un tiquete que sigue `pendiente_decision` con `decidir_hasta ≤ ahora`, o que la tarea ya reembolsó (`cancelado_en ≥ decidir_hasta`). Mensaje: «Pasó el plazo de 48 horas para decidir: reembolsamos el tiquete a tu monedero.» |
+| 409 | `decision_tomada` | El cliente ya decidió sobre el tiquete (reembolsado o reubicado por él), aunque el plazo ya haya vencido. Mensaje: «Ya decidiste sobre este tiquete.» |
 | 422 | `alternativa_invalida` | El vuelo de la reubicación no es una de las alternativas, o llega después de la salida del regreso que se conserva. Mensaje: «El vuelo elegido no sirve para reubicar el tiquete.»; `campos["decisiones.N.vuelo_id"]`: «Elige uno de los vuelos alternativos que te ofrecemos.» o «Este vuelo llega después de la salida de tu regreso.» |
 | 409 | `estado_invalido` | Cancelar o previsualizar la cancelación de una compra que no está pagada. Mensaje: «Solo se cancela una compra pagada.» |
 | 409 | `tiquete_con_checkin` | Cancelar un tiquete cuyo viajero ya hizo el check-in, hacer el check-in de quien ya lo hizo o cambiar la silla después del check-in. Mensajes: «Un viajero ya hizo el check-in: su tiquete no se puede cancelar.», «Un viajero ya hizo el check-in.» y «Este viajero ya hizo el check-in: su silla ya no se cambia.» |
-| 409 | `fuera_de_plazo` | Cancelar un tiquete pasado el límite (el de la venta). Mensaje: «La cancelación de STA-00210 cerró el 17/10/2026 a las 05:00: se cancela hasta 1 hora antes de la salida (3 horas si es internacional).» |
+| 409 | `fuera_de_plazo` | Cancelar un tiquete pasado el límite (el de la venta). Mensaje: «La cancelación de STA-00210 cerró el 02/12/2026 a las 08:40: se cancela hasta 1 hora antes de la salida (3 horas si es internacional).» |
 | 422 | `menor_sin_adulto` | La cancelación deja a un menor sin adulto en el vuelo. `campos.tiquete_ids`: «Cancela también a los menores o deja a un adulto en el vuelo.» También al reubicar (RF-35). |
 | 409 | `reserva_no_vigente` | Cancelar una reserva vencida, cancelada o pagada. Mensaje: «La reserva ya no está vigente: venció, se canceló o ya está pagada.» |
 | 409 | `viajero_duplicado` | Al reubicar, el documento ya tiene un tiquete activo en el vuelo alternativo (RF-34). |
 | 409 | `clase_agotada` | Al reubicar, el vuelo alternativo ya no tiene sillas en la clase (RF-33). |
 | 404 | `sin_tiquetes_para_checkin` | La consulta del check-in rápido no encontró nada. Es la misma respuesta (y el mismo mensaje) si el código no existe, si no tiene tiquetes pagados de vuelos programados o si el documento no tiene tiquetes con la ventana abierta. Mensaje: «No encontramos tiquetes para hacer el check-in con esos datos. Revisa el código o el documento.» |
 | 403 | `acceso_vencido` | El acceso de la consulta venció o no es válido. Mensaje: «Tu consulta de check-in venció. Vuelve a buscar con tu código de reserva o tu documento.» |
-| 409 | `checkin_cerrado` | La ventana no está abierta. Mensajes: «El check-in de STA-00214 abre el 05/12/2026 a las 14:00.» o «El check-in de STA-00210 cerró el 02/12/2026 a las 08:40.» |
+| 409 | `checkin_cerrado` | La ventana no está abierta. Mensajes: «El check-in de STA-00214 abre el 04/12/2026 a las 09:00.» o «El check-in de STA-00210 cerró el 02/12/2026 a las 08:40.» |
 | 409 | `sin_checkin` | Reenviar el pasabordo de un viajero sin check-in. Mensaje: «Este tiquete todavía no tiene check-in: no hay pasabordo para reenviar.» |
 | 409 | `silla_ocupada` | La silla ya tiene dueño (otro viajero la tomó mientras se elegía). Mensaje: «La silla 9A acaba de ser ocupada por otro viajero. Elige otra.» |
 | 409 | `cambio_de_silla_usado` | El viajero ya usó su único cambio de silla del vuelo (RF-53). Mensaje: «Ya usaste el cambio de silla de este vuelo. Puedes confirmar la silla que tienes.» |
@@ -161,8 +161,9 @@ Los montos de los mensajes van en COP con punto de miles («$ 300.000»), igual 
 Reglas:
 
 - Aplica a un vuelo `programado` que todavía no salió, **tenga o no tiquetes vendidos**. Es la única forma de cancelar uno con tiquetes (`POST /vuelos/{id}/cancelar` responde `vuelo_con_tiquetes`, HU-16).
-- En una sola transacción (RNF-17): el vuelo pasa a `cancelado`; cada tiquete `comprado` pasa a `pendiente_decision` con `decidir_hasta = cancelado_en + 48 h`; las reservas vigentes y las compras sin pagar se anulan (sus tiquetes pasan a `cancelado` y se liberan sus sillas); las promociones del vuelo se cancelan; se guarda el motivo; se encola el aviso por correo a cada cliente afectado, con el motivo, el plazo y el enlace a la decisión; y se audita con `vuelo.cancelar_fuerza_mayor` (motivo, tiquetes y reservas).
+- En una sola transacción (RNF-17): el vuelo pasa a `cancelado`; cada tiquete `comprado` pasa a `pendiente_decision` con `decidir_hasta = cancelado_en + 48 h`; las reservas vigentes y las compras sin pagar se anulan (sus tiquetes pasan a `cancelado` y se liberan sus sillas); las promociones del vuelo se cancelan; se guarda el motivo; se encola el aviso por correo al **cliente comprador** de cada compra afectada **y a cada viajero** con tiquete en el vuelo (RF-20), con el motivo, el plazo y el enlace a la decisión; y se audita con `vuelo.cancelar_fuerza_mayor` (motivo, tiquetes y reservas).
 - El motivo **no** viaja en `VueloDetalle`: sale en `GET /compras/{id}/decision` (`fuerza_mayor`) con `vuelos.service.fuerza_mayor_de`.
+- El stub ya valida `motivo`/`detalle`: con `otro` y sin detalle (o solo espacios) responde `422` con `campos.detalle`. En la implementación esa regla va después del `404` y del `409`.
 - Las 48 horas corren desde la cancelación: es el momento en que se encola el aviso.
 - La tarea `reservas.reembolsar_sin_decision` reembolsa lo que no se decidió a tiempo (ver [Procesos programados nuevos](#procesos-programados-nuevos)).
 
@@ -196,7 +197,12 @@ Los schemas de [la iteración 2](iteracion-2.md#tipos-del-módulo-2) cambian as�
 
 | Campo | Significado |
 |---|---|
-| `reemplaza_tramo` | `int \| null`. Reubicación: índice del tramo cancelado que este vuelo alternativo reemplaza. El alternativo va **al final** de `tramos`, así que `tramos[0]` sigue siendo la ida y `tramos[1]` el regreso. `null` en los demás. |
+| `orden` | `int`. `0` es la ida y `1` el regreso (RF-40). El vuelo alternativo de una reubicación **hereda el `orden`** del tramo que reemplaza. Es lo que dice qué tramo es la ida y cuál el regreso: la posición en `tramos` ya no lo dice. |
+| `reemplaza_tramo` | `int \| null`. Reubicación: índice del tramo cancelado que este vuelo alternativo reemplaza. El alternativo va **al final** de `tramos`. `null` en los demás. |
+
+`TiqueteViaje.tramo` y `TiqueteCancelable.tramo` son el **índice en `tramos`**; para saber si es la ida o el regreso se mira `TramoViaje.orden` (y `reemplaza_tramo` para saber cuál reemplaza). La ida de un viaje es el tramo con `orden` 0 (el original o, tras una reubicación, el alternativo); el regreso, el de `orden` 1.
+
+`orden` tiene un valor por defecto en el schema y `Viaje` lo completa con el índice del tramo (o con el `orden` del tramo que reemplaza) cuando quien lo arma no lo da, así que `viaje_de` sigue funcionando sin cambios. #183 lo llena explícitamente al armar la reubicación.
 
 `Viaje` agrega, después de `total_pendiente`:
 
@@ -205,6 +211,8 @@ Los schemas de [la iteración 2](iteracion-2.md#tipos-del-módulo-2) cambian as�
 | `cancelada_en` | `datetime \| null`. Cuándo se canceló la reserva o la compra, o se reembolsó (UTC). |
 | `total_reembolsado` | `int`, 0 por defecto. Suma de `valor_reembolsado` de sus tiquetes. |
 | `acciones` | `AccionesViaje`. Lo que el cliente puede hacer ahora con el viaje. |
+
+**`total` cambia de definición** con la reubicación (B1): es la suma de los precios congelados de los tiquetes que **no** están `reubicado`, porque el valor de un tiquete reubicado pasa al tiquete nuevo (que repite su precio) y no se cuenta dos veces. Los cancelados y los reembolsados sí cuentan: es lo que se cobró. `_viaje_de` hoy suma todos los tiquetes; #183 lo corrige al soportar la reubicación (junto con el `KeyError` de arriba).
 
 `AccionesViaje` lo calcula el servidor con la hora de la consulta; la interfaz no repite las reglas:
 
@@ -227,13 +235,13 @@ Una compra reubicada (U2B6KM, vuelos 211 y 212) se ve así:
   "tipo": "compra",
   "codigo": "U2B6KM",
   "estado": "reubicada",
-  "total": 640000,
+  "total": 320000,
   "cancelada_en": null,
   "total_reembolsado": 0,
   "acciones": { "pagar": false, "cancelar": true, "cancelar_hasta": "2027-04-16T13:00:00Z", "decidir": false, "decidir_hasta": null, "checkin": false, "checkin_abre_en": "2027-04-15T14:00:00Z", "cambiar_silla": true },
   "tramos": [
-    { "vuelo": { "id": 211, "codigo": "STA-00211", "estado": "cancelado", "…": "VueloViaje" }, "reemplaza_tramo": null },
-    { "vuelo": { "id": 212, "codigo": "STA-00212", "estado": "programado", "…": "VueloViaje" }, "reemplaza_tramo": 0 }
+    { "vuelo": { "id": 211, "codigo": "STA-00211", "estado": "cancelado", "…": "VueloViaje" }, "orden": 0, "reemplaza_tramo": null },
+    { "vuelo": { "id": 212, "codigo": "STA-00212", "estado": "programado", "…": "VueloViaje" }, "orden": 0, "reemplaza_tramo": 0 }
   ],
   "viajeros": [
     {
@@ -248,7 +256,7 @@ Una compra reubicada (U2B6KM, vuelos 211 y 212) se ve así:
 }
 ```
 
-(`"…"` abrevia los demás campos de `Viaje`.) El tiquete nuevo repite el **precio congelado** del original, para que una cancelación posterior devuelva exactamente lo pagado (RF-24).
+(`"…"` abrevia los demás campos de `Viaje`.) El tiquete nuevo repite el **precio congelado** del original, para que una cancelación posterior devuelva exactamente lo pagado (RF-24); por eso `total` es $ 320.000 y no $ 640.000. Los dos tramos tienen `orden` 0: ambos son la ida.
 
 `GET /mis-viajes` no cambia de firma: sus filtros y su paginación son los de [la iteración 2](iteracion-2.md#hu-27-pagar-una-reserva), pero `estado` filtra por el estado efectivo (incluido `realizada`) y cada `Viaje` trae `acciones`. Los estados de HU-36:
 
@@ -302,8 +310,8 @@ Una compra reubicada (U2B6KM, vuelos 211 y 212) se ve así:
 }
 ```
 
-- `regreso` solo existe en la **ida** de un trayecto completo cuyo regreso sigue comprado (SUP-14). En cualquier otro tiquete es `null`, y `compatible_con_regreso` también.
-- `alternativas` sale de `vuelos.service.alternativas_de`: misma ruta, salida posterior a la del vuelo cancelado, a la venta, con cupo en la clase del tiquete, ordenadas por salida y **como máximo 3**. Puede ir vacía (sin alternativas solo se puede reembolsar).
+- `regreso` solo existe en la **ida** de un trayecto completo cuyo regreso sigue comprado (SUP-14). La ida es el tramo con `orden` 0 (también el vuelo alternativo de una reubicación anterior) y el regreso, el de `orden` 1; el índice en `tramos` no sirve para distinguirlos. En cualquier otro tiquete es `null`, y `compatible_con_regreso` también.
+- `alternativas` sale de `vuelos.service.alternativas_de`: misma ruta, salida posterior a la del vuelo cancelado, a la venta, con cupo en la clase del tiquete, ordenadas por salida y **como máximo `MAX_ALTERNATIVAS` (3)**. Puede ir vacía (sin alternativas solo se puede reembolsar).
 - `compatible_con_regreso` es `true` si la alternativa llega **antes** de la salida del regreso.
 
 `DecisionEntrada` del `POST`, una decisión por tiquete:
@@ -340,8 +348,8 @@ Valida en este orden, y responde el primer error:
 
 1. `404`.
 2. `422 datos_invalidos`: `campos["decisiones.N.tiquete_id"]`: «Elige un tiquete de esta compra afectado por la cancelación.» (o «Este tiquete ya está en la lista.» si se repite).
-3. `409 plazo_vencido`.
-4. `409 decision_tomada`.
+3. `409 plazo_vencido`: algún tiquete sigue `pendiente_decision` con `decidir_hasta ≤ ahora`, o lo reembolsó la tarea (`cancelado_en ≥ decidir_hasta`).
+4. `409 decision_tomada`: cualquier otro tiquete que ya no está pendiente. Si el cliente lo decidió (reembolso o reubicación) responde esto, aunque el plazo ya haya vencido: decidir otra vez el tiquete reubicado 92010 es `decision_tomada`, no `plazo_vencido`.
 5. `422 datos_invalidos`: `campos["decisiones.N.vuelo_id"]`: «Elige el vuelo de la reubicación.», o `campos["decisiones.N.conservar_regreso"]`: «Indica si conservas el regreso.»
 6. `422 alternativa_invalida`.
 7. `422 menor_sin_adulto`.
@@ -352,7 +360,9 @@ Reglas:
 
 - En una sola transacción (RNF-17), tomando los locks de vuelos, transacciones y monedero en el mismo orden que el pago (#131): todas las decisiones se aplican o ninguna.
 - **Reembolso:** el tiquete pasa a `reembolsado` con `valor_reembolsado` y `cancelado_en`, y se acredita el valor al monedero (un movimiento `reembolso` por operación, con el código de reserva como referencia).
-- **Reubicación:** el original queda `reubicado` (libera su silla) con `cancelado_en`; se crea un tiquete **nuevo**, `comprado`, en la misma compra y con el mismo código, con un tramo nuevo (mismo `orden` y clase, vuelo alternativo) y el mismo precio congelado. Lleva `tiquete_original_id`. En `Viaje`, el vuelo alternativo se agrega al final de `tramos` con `reemplaza_tramo`.
+- **Reubicación:** el original queda `reubicado` (libera su silla) con `cancelado_en`; se crea un tiquete **nuevo**, `comprado`, en la misma compra y con el mismo código, con un tramo nuevo (mismo `orden` y clase, vuelo alternativo) y el mismo precio congelado. Lleva `tiquete_original_id`. En `Viaje`, el vuelo alternativo se agrega al final de `tramos` con `reemplaza_tramo` y con el `orden` del tramo que reemplaza.
+- **La silla nueva** se asigna con el algoritmo de bloques de RF-41 (`reservas.sillas.asignar_sillas`), una llamada por vuelo y clase, así que varios viajeros reubicados juntos quedan juntos si hay cupo.
+- **El aviso.** Al decidir, cada viajero afectado recibe por correo el detalle de lo que se decidió: el reembolso con su valor o el vuelo nuevo con su silla (RF-21).
 - No aplica el límite de 5 tiquetes (RF-32). Sí aplican el cupo de la clase, el documento duplicado y los menores.
 - Después de decidir, la compra recalcula su estado (`reubicada`, `reembolsada` o `activa`).
 
@@ -414,7 +424,7 @@ Reglas:
 
 - `cancelar_hasta` de la compra es el límite más próximo de los tiquetes cancelables; `null` si no hay ninguno. El de cada tiquete es el límite de venta de su vuelo (1 h antes de la salida, 3 h si es internacional).
 - `motivo_no_cancelable`: `pendiente_decision` (se decide con HU-33, no se cancela), `checkin` (el viajero ya hizo el check-in) o `fuera_de_plazo`. Si hay varios, el orden es ese.
-- `arrastra` lista los tiquetes que se cancelan **junto con este**: la ida de un trayecto completo arrastra el regreso del mismo viajero (SUP-14). El regreso se puede cancelar solo, sin la ida.
+- `arrastra` lista los tiquetes que se cancelan **junto con este**: la ida de un trayecto completo arrastra el regreso del mismo viajero (SUP-14). El regreso se puede cancelar solo, sin la ida. La ida es el tramo con `orden` 0 (incluido el vuelo alternativo de una reubicación) y el regreso el de `orden` 1; el índice del tramo no sirve para distinguirlos.
 - `menor` es verdadero si el viajero tiene menos de 18 años el día de la salida de su vuelo (RF-35).
 
 `CancelacionCompraEntrada`:
@@ -518,7 +528,7 @@ El módulo no importa los schemas de otros módulos: `TipoDocumento`, `Clase`, `
 
 `estado` de la ventana: `por_abrir`, `abierta` o `cerrada`, calculado con la hora de la consulta (ver [Horas](#convenciones-de-este-contrato)).
 
-`TiqueteCheckin`, lo que ve quien consulta:
+`TiqueteCheckin`, lo que ve quien consulta (por documento, `codigo_reserva` es `null`):
 
 ```json
 {
@@ -612,7 +622,7 @@ El módulo no importa los schemas de otros módulos: `TipoDocumento`, `Clase`, `
 Reglas de la consulta (RF-49, RF-50, RNF-11, RNF-13):
 
 - **Por código:** los viajeros **pagados** de esa compra, de vuelos programados, con nombre, apellidos, tipo de documento, documento enmascarado (`****5921`), clase, silla, si ya hizo el check-in y si usó el cambio de silla. Nunca el correo, el teléfono ni la fecha de nacimiento. Un código cuyos tiquetes tienen la ventana por abrir o ya cerrada responde `200` con el estado de la ventana, porque RF-49 obliga a decir cuándo abre o que ya cerró.
-- **Por documento:** solo sus tiquetes con la ventana **abierta** (RF-50).
+- **Por documento:** solo sus tiquetes con la ventana **abierta** (RF-50), y **sin `codigo_reserva`** (`null`): quien conoce un documento no debe obtener con él el código de reserva de una compra ajena (RNF-11). Por código, `codigo_reserva` sí se devuelve, porque el viajero ya lo escribió. El pasabordo y la consulta de la cuenta lo traen siempre.
 - **Sin revelar si un código existe.** Código inexistente, código sin tiquetes pagados de vuelos programados y documento sin tiquetes en ventana responden lo mismo: `404 sin_tiquetes_para_checkin`, con el mismo mensaje, y los tres cuentan igual para el límite de intentos.
 - **Límite por IP (RNF-13).** Con 10 consultas fallidas en 10 minutos desde la misma IP, cualquier consulta responde `429 demasiados_intentos` con `Retry-After`. Solo las consultas que se cobran son las que fallan; las que encuentran tiquetes no cuentan.
 - El acceso solo alcanza los tiquetes de esa consulta y se cobra una sola vez contra el límite: las confirmaciones y el cambio de silla no repiten el documento ni consultan de nuevo.
@@ -707,8 +717,8 @@ Reglas de la confirmación (RF-51, RF-52, RF-54):
 
 Valida en este orden:
 
-1. Rol y acceso: administrador o root `403`; sin sesión ni encabezado `401`; acceso vencido `403 acceso_vencido`.
-2. El cuerpo (`422`).
+1. Rol y acceso, en la dependencia `viajero_o_cliente`, **antes que el cuerpo**: administrador o root `403`; sin sesión ni encabezado `401`; acceso vencido o adulterado `403 acceso_vencido`.
+2. El cuerpo (`422`): `numero_silla` obligatorio, entero y de 1 a 250 (con un valor no entero, `campos.numero_silla`: «Debe ser un número entero.»).
 3. `404`: el tiquete no existe, no está comprado, no es del cliente, o no está en el acceso.
 4. `409 tiquete_con_checkin`: el viajero ya hizo el check-in.
 5. `409 checkin_cerrado`: la ventana ya cerró. El cambio se permite desde la compra hasta el cierre del check-in, antes del check-in del viajero.
@@ -747,6 +757,7 @@ Sin cuerpo.
 - Reenvía el pasabordo del viajero al correo que dio al comprar (RF-54). Solo si ya hizo el check-in: si no, `409 sin_checkin`.
 - Un tiquete que no existe, que no es de una compra del cliente o que no está pagado responde `404`.
 - Se puede reenviar las veces que haga falta; cada envío se encola como cualquier correo.
+- **El PDF no se guarda: se regenera.** Se reenvía el mismo pasabordo, sin cambiar su contenido: `checkin.pasabordo.generar_pasabordo` lo reconstruye de forma determinista con los datos guardados (viajero, vuelo, clase y silla), que después del check-in ya no cambian (la silla no se cambia tras el check-in). Así no hace falta guardar el archivo ni generar uno distinto (#176 solo expone la función pura).
 
 | HTTP | `codigo` | Cuándo |
 |---|---|---|
@@ -907,55 +918,89 @@ Cuando un módulo necesita a otro, llama a estas funciones públicas del `servic
 
 ### `reservas.service` · ya existen desde #177 · las llama `checkin`
 
-El reembolso común y las funciones del check-in ya están en `main`. `TiqueteDeViaje` es la fila que comparten todas:
+Las funciones del check-in ya están en `main`; estas son sus firmas **tal como existen**. `TiqueteDeViaje` es la fila que comparten todas: un tiquete `comprado` de un vuelo `programado`, con su viajero, su vuelo y su silla. Las fechas van en UTC; `checkin` las pasa a la hora local con `origen_zona_horaria` y `destino_zona_horaria`.
 
 ```python
 @dataclass(frozen=True)
 class TiqueteDeViaje:
-    """Un tiquete comprado con su viajero, su vuelo, su silla y el código de su compra."""
-    # tiquete_id, transaccion_id, codigo, vuelo_id, clase, silla (12C), numero_silla,
-    # nombres, apellidos, tipo_documento, numero_documento, email, ...
+    id: int                      # el id del tiquete (no `tiquete_id`)
+    transaccion_id: int          # la compra
+    codigo: str                  # código de reserva
+    estado: EstadoTiquete
+    vuelo_id: int
+    vuelo_codigo: str
+    origen: str                  # código de la ciudad
+    origen_zona_horaria: str
+    destino: str
+    destino_zona_horaria: str
+    salida: datetime
+    llegada: datetime
+    duracion_minutos: int
+    clase: Clase
+    numero_silla: int
+    silla: str                   # fila y letra, p. ej. 12C
+    precio: int
+    tipo_documento: str
+    numero_documento: str
+    nombres: str
+    apellidos: str
+    email: str
+    telefono: str
+    # Prerequisito de #184 y #185 (lo agrega el dueño de reservas, @jesusvillami):
+    cliente_id: int              # el cliente que compró; sin él no hay chequeo de propiedad sin locks
 
 
 def tiquetes_por_codigo(db: Session, codigo: str) -> list[TiqueteDeViaje]:
-    """Tiquetes `comprado` de la compra con ese código, de vuelos programados. Vacío si el
-    código no existe o no tiene tiquetes pagados."""
+    """Tiquetes pagados de una reserva o compra, por su código. Un código de una reserva pagada
+    devuelve los tiquetes de su compra. No salen los tiquetes sin pagar, cancelados, vencidos,
+    reembolsados, reubicados ni pendientes de decisión, ni los de vuelos que no están
+    programados."""
 
 
 def tiquetes_por_documento(
     db: Session, tipo_documento: str, numero_documento: str
 ) -> list[TiqueteDeViaje]:
-    """Tiquetes `comprado` de ese documento en vuelos programados, de cualquier compra."""
+    """Tiquetes pagados de un viajero, por su documento (de cualquier compra)."""
 
 
-def tiquetes_de_compra(db: Session, transaccion_id: int) -> list[TiqueteDeViaje]:
-    """Tiquetes `comprado` de una compra, para el check-in desde la cuenta."""
+def tiquetes_de_compra(db: Session, compra_id: int) -> list[TiqueteDeViaje]:
+    """Tiquetes pagados de una compra, para el check-in desde la cuenta."""
 
 
 def obtener_tiquete(db: Session, tiquete_id: int) -> TiqueteDeViaje:
-    """Un tiquete comprado. Lanza `TiqueteNoEncontrado` (404) si no existe o no está comprado."""
+    """Un tiquete pagado de un vuelo programado. Lanza `TiqueteNoEncontrado` (404) si no existe,
+    si no está pagado o si su vuelo ya no está programado. El endpoint decide si además
+    pertenece al cliente que lo pide."""
 
 
-def sillas_ocupadas(db: Session, vuelo_id: int) -> list[SillaOcupada]:
-    """Sillas de los tiquetes activos del vuelo, de las dos clases."""
+def sillas_ocupadas(db: Session, vuelo_id: int) -> set[int]:
+    """Números internos de las sillas ocupadas del vuelo, de las dos clases. Incluye bloqueos y
+    reservas, no solo ventas: una silla retenida tampoco se puede elegir."""
 
 
-def cambiar_silla(db: Session, tiquete_id: int, numero_silla: int) -> TiqueteDeViaje:
-    """Cambia la silla dentro de la clase del tiquete, bloqueando el vuelo y la silla. Trata
-    un número fuera de la cabina como `SillaDeOtraClase`. No revisa el check-in, el cambio usado
-    ni la ventana: eso lo valida `checkin` antes de llamarla. No hace commit."""
+def cambiar_silla(
+    db: Session, tiquete_id: int, numero_silla: int, *, ahora: datetime | None = None
+) -> TiqueteDeViaje:
+    """Mueve un tiquete `comprado` de un vuelo `programado` a otra silla libre de su clase.
+    Confirmar la misma silla no hace nada. El lock de asesoría del vuelo serializa los cambios con
+    las ventas y el índice único `uq_tiquetes_vuelo_silla_activa` decide la carrera. Lanza
+    `SillaOcupada` si otro tomó la silla y `SillaDeOtraClase` si la silla no es de la clase (o no
+    existe en la cabina). No revisa el check-in, el cambio usado ni la ventana: eso lo valida
+    `checkin` antes de llamarla. No hace commit."""
 ```
 
-| Excepción | HTTP y `codigo` |
+| Excepción | HTTP, `codigo` y mensaje por defecto |
 |---|---|
-| `SillaOcupada(Conflicto)` | 409 `silla_ocupada` |
-| `SillaDeOtraClase(DatosInvalidos)` | 422 `silla_de_otra_clase` |
-| `TiqueteNoEncontrado(NoEncontrado)` | 404 `no_encontrado` |
+| `SillaOcupada(Conflicto)` | 409 `silla_ocupada`: «Esa silla ya está ocupada. Elige otra.» |
+| `SillaDeOtraClase(DatosInvalidos)` | 422 `silla_de_otra_clase`: «Elige una silla de la misma clase de tu tiquete.» |
+| `TiqueteNoEncontrado(NoEncontrado)` | 404 `no_encontrado`: «El tiquete no existe.» |
 
 Notas:
 
-- **El dueño del tiquete.** `TiqueteDeViaje` no trae `cliente_id`. Para comprobar que el tiquete es del cliente, `checkin` llama a `reservas.service.obtener_compra(db, usuario_id, transaccion_id)`, que ya existe, es pública y responde `404` si la compra es ajena. Es el chequeo de propiedad de HU-38, HU-39 y HU-40.
+- **El dueño del tiquete.** `TiqueteDeViaje` no trae el cliente. `checkin` **no** usa `reservas.service.obtener_compra` como chequeo de propiedad: esa función toma `FOR UPDATE` sobre la compra y, mezclada con `cambiar_silla` y `_reembolsar_tiquetes` (que bloquean vuelo, transacciones y tiquetes), puede causar un interbloqueo. En su lugar, el dueño de reservas (@jesusvillami) agrega `cliente_id` a `TiqueteDeViaje` como **prerequisito de #184 y #185**, y `checkin` compara `tiquete.cliente_id` con el usuario **sin locks**. Es el chequeo de propiedad de HU-38, HU-39 y HU-40.
+- **Mensajes y `campos` del contrato.** Las excepciones de reservas traen su propio mensaje. #185 captura `SillaOcupada` y `SillaDeOtraClase` y las relanza con el mensaje y los `campos` de este contrato (`silla_ocupada`: «La silla 9A acaba de ser ocupada por otro viajero. Elige otra.»; `silla_de_otra_clase`: `campos.numero_silla`: «Elige una silla de tu clase.»).
 - **`_reembolsar_tiquetes` es privada.** Acredita **un movimiento por compra y por llamada**, con la referencia igual al código, y pone `cancelado_en` y `valor_reembolsado`. Solo procesa tiquetes `comprado` o `pendiente_decision`, así que repetir la llamada no acredita dos veces (SUP-04). Al pasar un tiquete a `pendiente_decision` no se pone `cancelado_en`: la hora de la fuerza mayor vive en `vuelos`. #180, #182 y #195 la llaman desde el propio `reservas.service`.
+- **`pendiente_decision` no retiene la silla.** No está en `ESTADOS_TIQUETE_ACTIVOS`: la silla y el documento quedan libres desde la cancelación, y por eso `sillas_ocupadas` no los cuenta.
 
 ### `reservas.service` · nuevas de #180 · las llama `vuelos`
 
@@ -977,7 +1022,7 @@ def cancelar_por_fuerza_mayor(
 ) -> FuerzaMayorAplicada:
     """Pasa los tiquetes `comprado` del vuelo a `pendiente_decision` con
     `decidir_hasta = ahora + 48 h`, anula sus reservas vigentes y sus compras sin pagar, libera
-    sus sillas y encola el aviso a cada cliente. `motivo` es el texto legible del catálogo
+    sus sillas y encola el aviso al cliente comprador y a cada viajero (RF-20). `motivo` es el texto legible del catálogo
     («Huelga»), para el correo. Con el vuelo ya bloqueado por quien llama. No hace commit."""
 
 
@@ -990,6 +1035,7 @@ def reembolsar_sin_decision(db: Session, ahora: datetime) -> int:
 ### `vuelos.service` · nuevas de #180 y #195 · las llaman reservas y el router
 
 ```python
+MAX_ALTERNATIVAS = 3  # alternativas que se ofrecen como máximo al reubicar (HU-33)
 MotivoFuerzaMayor = Literal["desastre_natural", "protesta", "huelga", "obstruccion_pista", "otro"]
 NOMBRE_MOTIVO: dict[str, str] = {
     "desastre_natural": "Desastre natural",
@@ -1019,11 +1065,12 @@ def alternativas_de(
     clase: Clase,
     *,
     cantidad: int = 1,
+    maximo: int = MAX_ALTERNATIVAS,
     ahora: datetime | None = None,
 ) -> list[VueloDetalleGestion]:
     """Vuelos alternativos de uno cancelado (#195): misma ruta (origen y destino), salida
     posterior, a la venta (`programado` y antes del límite), con `disponibles ≥ cantidad` en
-    `clase`, ordenados por salida y como máximo 3. Lanza `NoEncontrado` si el vuelo no existe."""
+    `clase`, ordenados por salida y como máximo `maximo`. Lanza `NoEncontrado` si el vuelo no existe."""
 ```
 
 La vista previa de HU-32 usa `ocupacion_de_vuelos` (`tiquetes_vendidos`, `reservas_activas`), que ya existe.
@@ -1150,11 +1197,11 @@ Necesitan un issue del líder porque tocan `core/`, Docker o recursos compartido
 Puntos que el SRS y las HU dejan abiertos y que este contrato fija. Si alguno cambia, se cambia aquí, en el `schemas.py`, en los mocks y en los issues que lo citan:
 
 1. **Acceso sin sesión en el check-in rápido.** La consulta entrega un acceso firmado de 30 minutos (JWT HS256, `aud="checkin"`, con los `tiquete_ids` consultados) que viaja en el encabezado `X-Acceso-Checkin`, nunca en la URL ni en el cuerpo de un GET. Así no se repite el documento en cada llamada (RNF-11), el GET del mapa no necesita cuerpo, el límite por IP se cobra una sola vez (RNF-13) y el acceso solo alcanza los tiquetes consultados. Un acceso vencido responde `403 acceso_vencido`, no `401`.
-2. **Qué ve quien consulta.** Por código, los viajeros pagados con el documento enmascarado, nunca el correo, el teléfono ni la fecha de nacimiento; por documento, solo los tiquetes con la ventana abierta. Código inexistente, sin tiquetes o documento sin tiquetes en ventana: la misma respuesta (`404 sin_tiquetes_para_checkin`) y el mismo cómputo para el límite. Un código con la ventana cerrada o por abrir responde `200` con el estado de la ventana (RF-49). El pasabordo trae el documento completo (RF-52).
+2. **Qué ve quien consulta.** Por código, los viajeros pagados con el documento enmascarado, nunca el correo, el teléfono ni la fecha de nacimiento; por documento, solo los tiquetes con la ventana abierta y **sin el código de reserva** (`codigo_reserva: null`), para no revelar el código de una compra con solo conocer un documento. Código inexistente, sin tiquetes o documento sin tiquetes en ventana: la misma respuesta (`404 sin_tiquetes_para_checkin`) y el mismo cómputo para el límite. Un código con la ventana cerrada o por abrir responde `200` con el estado de la ventana (RF-49). El pasabordo trae el documento completo (RF-52).
 3. **Pasabordo en S24.** La respuesta de la confirmación trae los datos y el QR (`qr`, el texto exacto, y `qr_imagen`, una URI de datos). El PDF solo viaja por correo; no hay descarga pública. El contenido del QR es `CODIGO|TIPO_DOCUMENTO|NUMERO_DOCUMENTO|CODIGO_VUELO` en mayúsculas y sin espacios (`T3K9WE|CC|42118907|STA-00213`).
 4. **Bordes de la ventana de check-in.** Intervalo semiabierto `[salida − 24 h, salida − 1 h)`, la misma convención del límite de venta.
 5. **Estado de una compra con tiquetes en estados distintos.** Se deriva de sus tiquetes (ver la tabla de [Convenciones](#convenciones-de-este-contrato)). `cancelada`, `reembolsada` y `reubicada` se guardan; `realizada` se calcula al leer, sin tarea nueva.
-6. **Tiquete reubicado.** El original queda `reubicado` (libera su silla) con `cancelado_en`. El nuevo queda `comprado` en la misma compra y con el mismo código, con un tramo nuevo (mismo `orden` y clase, vuelo alternativo), **el mismo precio congelado** y `tiquete_original_id`. En `Viaje`, el alternativo va al final de `tramos` con `reemplaza_tramo`.
+6. **Tiquete reubicado.** El original queda `reubicado` (libera su silla) con `cancelado_en`. El nuevo queda `comprado` en la misma compra y con el mismo código, con un tramo nuevo (mismo `orden` y clase, vuelo alternativo), **el mismo precio congelado** y `tiquete_original_id`. En `Viaje`, el alternativo va al final de `tramos` con `reemplaza_tramo` y hereda el `orden` del tramo reemplazado. `Viaje.total` no cuenta el tiquete reubicado.
 7. **Regreso de un trayecto completo.** Si se cancela la ida, el regreso no cambia hasta que el cliente decide: `conservar_regreso` es obligatorio en la decisión de la ida (tabla de HU-33). Si no decide en 48 horas, solo se reembolsa la ida y el regreso se conserva. Si el cancelado es el regreso, solo ese tiquete queda pendiente.
 8. **Movimientos del monedero.** Uno por operación y por compra, con el código de reserva como referencia. La tarea crea uno por compra en cada corrida.
 9. **Motivo de fuerza mayor.** Catálogo obligatorio (`desastre_natural`, `protesta`, `huelga`, `obstruccion_pista`, `otro`) más `detalle` opcional de hasta 500 caracteres, obligatorio con `otro`. Sale de RF-20 y del select de S10. No va en `VueloDetalle`: sale en `GET /compras/{id}/decision`.
@@ -1166,7 +1213,7 @@ Puntos que el SRS y las HU dejan abiertos y que este contrato fija. Si alguno ca
 
 Además:
 
-- **Alternativas de la reubicación.** Son como máximo 3, las de salida más próxima, para que S21 muestre pocas opciones. El resto del criterio es el de RF-21 (misma ruta, salida posterior, a la venta, con cupo).
+- **Alternativas de la reubicación.** Son como máximo `MAX_ALTERNATIVAS` (3), las de salida más próxima, para que S21 muestre pocas opciones. El resto del criterio es el de RF-21 (misma ruta, salida posterior, a la venta, con cupo).
 - **Roles.** El check-in rápido es del visitante y del cliente; administrador y root reciben `403`. El mapa y el cambio de silla son del cliente o de quien trae el acceso. La bandeja es solo del administrador.
 - **Correo sin verificar.** No se exige para cancelar, decidir, hacer el check-in ni escribir en el muro: no hay cobro.
 - **Fuerza mayor.** Aplica a un vuelo `programado` que no ha salido, tenga o no tiquetes vendidos.
@@ -1215,7 +1262,7 @@ Vuelos nuevos (precios: económica / primera):
 | STA-00214 | PEI → MDE, 3 días después de la carga, $ 240.000 / $ 690.000 | Vendidas 4 y 30 | Check-in por abrir. |
 | STA-00216 | PEI → MDE, 02/10/2026 12:40 UTC, $ 185.000 / $ 520.000 | Realizado | Compra cancelada Q8W2RT. |
 
-La compra realizada R7L2DQ usa el vuelo existente STA-00012. STA-00158 suma una reserva (la de J6V3XB). Siguen los de las iteraciones 1 y 2: STA-00135 (para la fuerza mayor) y STA-00160 (la alternativa de P3X7KD).
+La compra realizada R7L2DQ usa el vuelo existente STA-00012. STA-00158 incluye la venta de Laura de la compra J6V3XB (41 vendidas en económica en vez de 40) y la reserva de Marta (1 reservada), para que cancelar la reserva 44 no deje la ocupación en negativo. Siguen los de las iteraciones 1 y 2: STA-00135 (para la fuerza mayor) y STA-00160 (la alternativa de P3X7KD).
 
 Viajes de `lauragomez`. El id del tiquete es `id_viajero × 10 + índice`:
 
