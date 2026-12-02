@@ -946,8 +946,7 @@ class TiqueteDeViaje:
     apellidos: str
     email: str
     telefono: str
-    # Prerequisito de #184 y #185 (lo agrega el dueño de reservas, @jesusvillami):
-    cliente_id: int              # el cliente que compró; sin él no hay chequeo de propiedad sin locks
+    cliente_id: int              # el cliente que compró; chequeo de propiedad sin locks (#184, #185)
 
 
 def tiquetes_por_codigo(db: Session, codigo: str) -> list[TiqueteDeViaje]:
@@ -997,7 +996,7 @@ def cambiar_silla(
 
 Notas:
 
-- **El dueño del tiquete.** `TiqueteDeViaje` no trae el cliente. `checkin` **no** usa `reservas.service.obtener_compra` como chequeo de propiedad: esa función toma `FOR UPDATE` sobre la compra y, mezclada con `cambiar_silla` y `_reembolsar_tiquetes` (que bloquean vuelo, transacciones y tiquetes), puede causar un interbloqueo. En su lugar, el dueño de reservas (@jesusvillami) agrega `cliente_id` a `TiqueteDeViaje` como **prerequisito de #184 y #185**, y `checkin` compara `tiquete.cliente_id` con el usuario **sin locks**. Es el chequeo de propiedad de HU-38, HU-39 y HU-40.
+- **El dueño del tiquete.** `TiqueteDeViaje.cliente_id` es el cliente que compró (el de la compra; en una reserva pagada es el mismo cliente de la reserva). `checkin` **no** usa `reservas.service.obtener_compra` como chequeo de propiedad: esa función toma `FOR UPDATE` sobre la compra y, mezclada con `cambiar_silla` y `_reembolsar_tiquetes` (que bloquean vuelo, transacciones y tiquetes), puede causar un interbloqueo. En su lugar compara `tiquete.cliente_id` con el usuario **sin locks**. Es el chequeo de propiedad de HU-38, HU-39 y HU-40.
 - **Mensajes y `campos` del contrato.** Las excepciones de reservas traen su propio mensaje. #185 captura `SillaOcupada` y `SillaDeOtraClase` y las relanza con el mensaje y los `campos` de este contrato (`silla_ocupada`: «La silla 9A acaba de ser ocupada por otro viajero. Elige otra.»; `silla_de_otra_clase`: `campos.numero_silla`: «Elige una silla de tu clase.»).
 - **`_reembolsar_tiquetes` es privada.** Acredita **un movimiento por compra y por llamada**, con la referencia igual al código, y pone `cancelado_en` y `valor_reembolsado`. Solo procesa tiquetes `comprado` o `pendiente_decision`, así que repetir la llamada no acredita dos veces (SUP-04). Al pasar un tiquete a `pendiente_decision` no se pone `cancelado_en`: la hora de la fuerza mayor vive en `vuelos`. #180, #182 y #195 la llaman desde el propio `reservas.service`.
 - **`pendiente_decision` no retiene la silla.** No está en `ESTADOS_TIQUETE_ACTIVOS`: la silla y el documento quedan libres desde la cancelación, y por eso `sillas_ocupadas` no los cuenta.
