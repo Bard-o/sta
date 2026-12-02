@@ -84,7 +84,7 @@ body { font-family: var(--font-sans); font-size: 15px; line-height: 22px; color:
 .sta-link:hover { text-decoration-color: currentColor; }
 
 /* ---------- Badge ---------- */
-.sta-badge { display: inline-flex; align-items: center; gap: var(--space-1); height: 24px; padding: 0 10px; border-radius: var(--radius-pill); font: 600 12px/16px var(--font-sans); white-space: nowrap; background: var(--glass-inset); color: var(--ink-muted); border: 1px solid var(--glass-edge); }
+.sta-badge { display: inline-flex; align-items: center; gap: var(--space-1); height: 24px; padding: 0 10px; border-radius: var(--radius-pill); font: 600 12px/16px var(--font-sans); white-space: nowrap; background: var(--neutral-soft); color: var(--ink-muted); border: 1px solid var(--glass-edge); }
 .sta-badge .sta-icon { width: 13px; height: 13px; stroke-width: 2.25; }
 .sta-badge--accent { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; }
 .sta-badge--success { background: var(--success-soft); color: var(--success); border-color: transparent; }
@@ -298,6 +298,15 @@ select.sta-input option { color: #15171a; }
 [data-theme="claro"] .sta-chatfab,
 [data-theme="claro"] .sta-btn--secondary { -webkit-backdrop-filter: none; backdrop-filter: none; }
 [data-theme="claro"] .sta-shell.sta-glass { border-color: var(--line); }
+/* Sombra suave en paneles y tarjetas, también los anidados en la ventana (la marcada es shadow-float). */
+[data-theme="claro"] .sta-shell .sta-glass:not(.sta-glass--strong):not(.sta-glass--inset) { box-shadow: var(--shadow-glass); }
+/* Talón del pasabordo: separado por una línea discontinua; en promoción, amarillo suave con borde ocre. */
+[data-theme="claro"] .sta-pass__stub { border-left-color: var(--control-line); }
+[data-theme="claro"] .sta-pass--promo .sta-pass__stub { background: var(--accent-soft); border-left-color: var(--accent-line); }
+@container (max-width: 560px) {
+  [data-theme="claro"] .sta-pass__stub { border-left-color: var(--glass-edge); border-top-color: var(--control-line); }
+  [data-theme="claro"] .sta-pass--promo .sta-pass__stub { border-left-color: var(--glass-edge); border-top-color: var(--accent-line); }
+}
 /* El vuelo elegido lleva borde de tinta: el borde amarillo no se distingue sobre blanco. */
 [data-theme="claro"] .sta-pass--selected .sta-pass__main,
 [data-theme="claro"] .sta-pass--selected .sta-pass__stub { border-color: var(--ink); }
@@ -313,7 +322,7 @@ select.sta-input option { color: #15171a; }
 [data-theme="claro"] .sta-nav__item[aria-current="page"] { color: var(--signage); background: var(--on-signage); }
 [data-theme="claro"] .sta-nav .sta-user { background: var(--signage-hover); border-color: var(--signage-line); color: var(--on-signage); }
 [data-theme="claro"] .sta-nav .sta-user__role { color: var(--on-signage-muted); }
-[data-theme="claro"] .sta-nav .sta-avatar { background: var(--on-signage); color: var(--signage); }
+[data-theme="claro"] .sta-nav .sta-avatar { background: var(--signage-raised); color: var(--on-signage); }
 [data-theme="claro"] .sta-nav .sta-btn--ghost { color: var(--on-signage-muted); }
 [data-theme="claro"] .sta-nav .sta-btn--ghost:hover { color: var(--on-signage); background: var(--signage-hover); }
 [data-theme="claro"] .sta-nav .sta-btn--secondary { background: transparent; color: var(--on-signage); border-color: var(--on-signage-muted); }
@@ -324,3 +333,21 @@ select.sta-input option { color: #15171a; }
 [data-theme="claro"] .sta-nav .sta-search__btn { background: var(--signage-line); color: var(--on-signage); }
 [data-theme="claro"] .sta-nav :focus-visible,
 [data-theme="claro"] .sta-nav .sta-search:focus-within { outline-color: var(--accent); }
+
+/* Insignias: fondo teñido y sin borde, también la neutra. */
+[data-theme="claro"] .sta-badge { border-color: transparent; }
+
+/* Segmentado: pista gris y opción elegida en tinta con texto blanco (invert / on-invert). */
+[data-theme="claro"] .sta-seg { background: var(--neutral-soft); }
+
+/* Tabla de administración: cabecera en surface-inset, filas divididas con línea suave, hora en chip
+   oscuro tipo tablero de aeropuerto y fila destacada en amarillo muy suave. */
+[data-theme="claro"] .sta-board th { padding-top: var(--space-2); background: var(--surface-inset); border-bottom-color: var(--line); }
+[data-theme="claro"] .sta-board th:first-child { border-radius: var(--radius-sm) 0 0 0; }
+[data-theme="claro"] .sta-board th:last-child { border-radius: 0 var(--radius-sm) 0 0; }
+[data-theme="claro"] .sta-board td { border-bottom-color: var(--line-soft); }
+[data-theme="claro"] .sta-board tbody tr.is-hl td { background: var(--accent-wash); }
+[data-theme="claro"] .sta-flap { background: var(--signage); border-color: var(--signage); box-shadow: none; color: var(--on-signage); }
+
+/* Ocupación: pista suave y relleno de tinta. */
+[data-theme="claro"] .sta-meter__track { background: var(--line-soft); border-color: transparent; }
