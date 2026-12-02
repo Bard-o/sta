@@ -1,5 +1,5 @@
 import { ZONA_COLOMBIA } from "@/lib/format";
-import type { EstadoReserva, TipoViaje } from "./api";
+import type { EstadoCompra, EstadoReserva, EstadoViaje, TipoViaje } from "./api";
 
 export const ESTADOS_RESERVA: { value: EstadoReserva | ""; label: string }[] = [
   { value: "", label: "Todas" },
@@ -9,14 +9,24 @@ export const ESTADOS_RESERVA: { value: EstadoReserva | ""; label: string }[] = [
   { value: "cancelada", label: "Canceladas" },
 ];
 
+export const ESTADOS_COMPRA: { value: EstadoCompra | ""; label: string }[] = [
+  { value: "", label: "Todas" },
+  { value: "activa", label: "Activas" },
+  { value: "cancelada", label: "Canceladas" },
+  { value: "realizada", label: "Realizadas" },
+  { value: "reembolsada", label: "Reembolsadas" },
+  { value: "reubicada", label: "Reubicadas" },
+];
+
 export const leerTipo = (params: URLSearchParams): TipoViaje =>
   params.get("tipo") === "compra" ? "compra" : "reserva";
 
-export const leerEstado = (params: URLSearchParams): EstadoReserva | "" => {
+/** El estado de la dirección, solo si es de ese tipo de viaje: `?tipo=compra&estado=vencida` no
+ *  filtra, porque una compra nunca está vencida. */
+export const leerEstado = (params: URLSearchParams, tipo: TipoViaje): EstadoViaje | "" => {
   const estado = params.get("estado");
-  return ESTADOS_RESERVA.some((e) => e.value === estado && e.value !== "")
-    ? (estado as EstadoReserva)
-    : "";
+  const validos = tipo === "reserva" ? ESTADOS_RESERVA : ESTADOS_COMPRA;
+  return validos.some((e) => e.value === estado && e.value !== "") ? (estado as EstadoViaje) : "";
 };
 
 export const leerMes = (params: URLSearchParams): string =>

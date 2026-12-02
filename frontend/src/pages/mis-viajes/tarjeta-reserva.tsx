@@ -9,6 +9,8 @@ import { Notice } from "@/components/ui/notice";
 import { cop, fechaHora, ZONA_COLOMBIA } from "@/lib/format";
 import { datosDelPase } from "../buscar/pase";
 import { usePagarReserva, type Viaje } from "./api";
+import { VerDetalle } from "./detalle-viaje";
+import { insigniaDeViaje } from "./estados";
 import { textoRestante, useAhora } from "./tiempo";
 
 type Viajero = Viaje["viajeros"][number];
@@ -26,11 +28,14 @@ export function TarjetaReserva({
   reserva,
   saldo,
   destacada,
+  onCancelar,
 }: {
   reserva: Viaje;
   saldo: number | undefined;
   /** Llegó de recargar (`?pagar=<id>`): se muestra marcada y a la vista para seguir pagando. */
   destacada: boolean;
+  /** Abre la confirmación de HU-35 (el diálogo vive en la página). */
+  onCancelar: () => void;
 }) {
   const pagar = usePagarReserva(reserva.id);
   const irAVerificacion = useIrAVerificacion();
@@ -44,7 +49,10 @@ export function TarjetaReserva({
 
   const vence = reserva.vence_en;
   const venceYa = vence !== null && Date.parse(vence) <= ahora;
+  // `vigente` es lo que se muestra; lo que se puede hacer lo dice el servidor (`acciones`).
   const vigente = reserva.estado === "vigente" && !venceYa;
+  const puedePagar = vigente && reserva.acciones.pagar;
+  const puedeCancelar = vigente && reserva.acciones.cancelar;
   const pendientes = reserva.viajeros.filter(pendiente);
   const elegidos = pendientes.filter((v) => !desmarcados.has(v.id));
   const monto = elegidos.reduce((suma, v) => suma + valorPendiente(v), 0);
@@ -97,17 +105,18 @@ export function TarjetaReserva({
   ) : reserva.estado === "pagada" ? (
     <span>Pagada completa.</span>
   ) : reserva.estado === "cancelada" ? (
-    <span>Cancelada.</span>
+    <span>
+      {reserva.cancelada_en
+        ? `Cancelada el ${fechaHora(reserva.cancelada_en, ZONA_COLOMBIA)}.`
+        : "Cancelada."}
+    </span>
   ) : (
     <span>Vencida el {fechaHora(vence ?? reserva.creada_en, ZONA_COLOMBIA)}.</span>
   );
-  const insignia = vigente
-    ? { tone: "info" as const, icon: "tag" as const, label: "Vigente" }
-    : reserva.estado === "pagada"
-      ? { tone: "success" as const, icon: "check" as const, label: "Pagada" }
-      : reserva.estado === "cancelada"
-        ? { tone: "danger" as const, icon: "x" as const, label: "Cancelada" }
-        : { tone: "danger" as const, icon: "x" as const, label: "Vencida" };
+  // Una reserva `vigente` cuyo plazo ya pasó se muestra vencida aunque la lista aún no lo sepa.
+  const insignia = insigniaDeViaje(
+    venceYa && reserva.estado === "vigente" ? "vencida" : reserva.estado,
+  );
 
   return (
     <div
@@ -120,7 +129,7 @@ export function TarjetaReserva({
         {reserva.tramos.map(({ vuelo }, tramo) => {
           const primero = tramo === 0;
           const subtotal = reserva.viajeros
-            .filter((v) => (vigente ? elegidos.includes(v) : true))
+            .filter((v) => (puedePagar ? elegidos.includes(v) : true))
             .reduce(
               (suma, v) => suma + (v.tiquetes.find((t) => t.tramo === tramo)?.precio ?? 0),
               0,
@@ -130,10 +139,10 @@ export function TarjetaReserva({
               key={vuelo.id}
               {...datosDelPase(vuelo)}
               code={primero ? `RES ${reserva.codigo}` : vuelo.codigo}
-              price={cop(primero ? (vigente ? monto : reserva.total) : subtotal)}
+              price={cop(primero ? (puedePagar ? monto : reserva.total) : subtotal)}
               priceNote={
                 primero
-                  ? vigente
+                  ? puedePagar
                     ? `${elegidos.length} de ${pendientes.length} seleccionados${completo ? ", ida y regreso" : ""}`
                     : completo
                       ? "Ida y regreso"
@@ -144,18 +153,27 @@ export function TarjetaReserva({
               note={primero ? estado : undefined}
               state={destacada ? "selected" : vigente ? "default" : "soldout"}
               action={
-                primero && vigente ? (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    disabled={elegidos.length === 0 || pagar.isPending || faltante > 0}
-                    onClick={pagarElegidos}
-                  >
-                    {pagar.isPending
-                      ? "Pagando…"
-                      : `Pagar ${elegidos.length} ${elegidos.length === 1 ? "viajero" : "viajeros"}`}
-                    <span className="sr-only"> de la reserva {reserva.codigo}</span>
-                  </Button>
+                primero && (puedePagar || puedeCancelar) ? (
+                  <div className="flex flex-col items-stretch gap-2">
+                    {puedePagar && (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={elegidos.length === 0 || pagar.isPending || faltante > 0}
+                        onClick={pagarElegidos}
+                      >
+                        {pagar.isPending
+                          ? "Pagando…"
+                          : `Pagar ${elegidos.length} ${elegidos.length === 1 ? "viajero" : "viajeros"}`}
+                        <span className="sr-only"> de la reserva {reserva.codigo}</span>
+                      </Button>
+                    )}
+                    {puedeCancelar && (
+                      <Button variant="ghost" size="sm" onClick={onCancelar}>
+                        Cancelar reserva <span className="sr-only">{reserva.codigo}</span>
+                      </Button>
+                    )}
+                  </div>
                 ) : undefined
               }
             />
@@ -168,7 +186,7 @@ export function TarjetaReserva({
         <ul className="flex flex-wrap gap-x-6 gap-y-2">
           {reserva.viajeros.map((v) => (
             <li key={v.id}>
-              {vigente && pendiente(v) ? (
+              {puedePagar && pendiente(v) ? (
                 <label className="flex items-center gap-2">
                   <Checkbox checked={!desmarcados.has(v.id)} onChange={() => alternar(v.id)} />
                   <span className="body">
@@ -186,12 +204,12 @@ export function TarjetaReserva({
         </ul>
       </fieldset>
 
-      {vigente && pendientes.length > 1 && (
+      {puedePagar && pendientes.length > 1 && (
         <p className="caption sta-muted">
           Si pagas solo algunos viajeros, los demás siguen reservados con el mismo vencimiento.
         </p>
       )}
-      {vigente && faltante > 0 && (
+      {puedePagar && faltante > 0 && (
         <Notice tone="danger">
           <div className="flex flex-col items-start gap-2">
             <span>
@@ -204,6 +222,9 @@ export function TarjetaReserva({
         </Notice>
       )}
       {mensaje && <Notice tone="danger">{mensaje}</Notice>}
+      <div className="px-1">
+        <VerDetalle viaje={reserva} />
+      </div>
     </div>
   );
 }
