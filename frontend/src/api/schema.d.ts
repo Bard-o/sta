@@ -696,6 +696,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/vuelos/{vuelo_id}/fuerza-mayor": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Previsualizar Fuerza Mayor
+     * @description Cuántos tiquetes y reservas afectaría cancelar por fuerza mayor, sin guardar (HU-32).
+     */
+    get: operations["previsualizar_fuerza_mayor"];
+    put?: never;
+    /**
+     * Cancelar Por Fuerza Mayor
+     * @description Cancela un vuelo con tiquetes vendidos: pasan a pendiente de decisión (HU-32, RF-20).
+     */
+    post: operations["cancelar_por_fuerza_mayor"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/vuelos/{vuelo_id}/promociones": {
     parameters: {
       query?: never;
@@ -926,6 +950,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/reservas/{reserva_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Obtener Reserva
+     * @description Detalle de una reserva del cliente, en cualquier estado (HU-36).
+     */
+    get: operations["obtener_reserva"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/reservas/{reserva_id}/cancelar": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Cancelar Reserva
+     * @description Cancela una reserva vigente y libera las sillas que siguen reservadas (HU-35).
+     */
+    post: operations["cancelar_reserva"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/compras": {
     parameters: {
       query?: never;
@@ -984,6 +1048,70 @@ export interface paths {
      * @description Cobra con el monedero, emite los tiquetes y envía el código y el comprobante (HU-25).
      */
     post: operations["confirmar_compra"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/compras/{compra_id}/decision": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Obtener Decision
+     * @description Tiquetes pendientes de decisión, con el motivo, el plazo y las alternativas (HU-33).
+     */
+    get: operations["obtener_decision"];
+    put?: never;
+    /**
+     * Decidir Reembolso O Reubicacion
+     * @description Reembolsa o reubica cada tiquete pendiente, todo o nada (HU-33, RF-21, RNF-17).
+     */
+    post: operations["decidir_reembolso_o_reubicacion"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/compras/{compra_id}/cancelacion": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Previsualizar Cancelacion Compra
+     * @description Tiquetes cancelables de una compra pagada, el límite y el valor a reembolsar (HU-34).
+     */
+    get: operations["previsualizar_cancelacion_compra"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/compras/{compra_id}/cancelar": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Cancelar Compra
+     * @description Cancela los tiquetes elegidos y reembolsa su valor, todo o nada (HU-34, RF-43, RNF-17).
+     */
+    post: operations["cancelar_compra"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1114,10 +1242,289 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/checkin/consultas": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Consultar Checkin
+     * @description Busca los viajeros del check-in rápido con el código o el documento (HU-37, RF-49).
+     *
+     *     Entrega el `acceso` de 30 minutos. Límite de intentos fallidos por IP (RNF-13).
+     */
+    post: operations["consultar_checkin"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/checkin/confirmaciones": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Confirmar Checkin
+     * @description Hace el check-in de los viajeros elegidos y entrega sus pasabordos (HU-37, RF-51, RF-52).
+     */
+    post: operations["confirmar_checkin"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/checkin/compras/{compra_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Obtener Checkin Compra
+     * @description Viajeros de una compra pagada, con la ventana del check-in de cada vuelo (HU-38).
+     */
+    get: operations["obtener_checkin_compra"];
+    put?: never;
+    /**
+     * Hacer Checkin Compra
+     * @description Hace el check-in de los viajeros elegidos de una compra del cliente (HU-38, RF-51).
+     */
+    post: operations["hacer_checkin_compra"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/checkin/tiquetes/{tiquete_id}/reenviar": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Reenviar Pasabordo
+     * @description Reenvía el pasabordo al correo del viajero con check-in hecho (HU-40, RF-54).
+     */
+    post: operations["reenviar_pasabordo"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/checkin/tiquetes/{tiquete_id}/sillas": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Obtener Mapa Sillas
+     * @description Mapa de sillas del vuelo del tiquete, con las ocupadas de las dos clases (HU-39).
+     */
+    get: operations["obtener_mapa_sillas"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/checkin/tiquetes/{tiquete_id}/silla": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Cambiar Silla
+     * @description Cambia la silla dentro de la clase o confirma la actual, sin gastar el cambio (HU-39).
+     */
+    post: operations["cambiar_silla"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/muro": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Obtener Muro
+     * @description Mensajes del cliente con sus respuestas, del más reciente al más antiguo (HU-41).
+     */
+    get: operations["obtener_muro"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/muro/mensajes": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Publicar Mensaje
+     * @description Publica una petición, queja, reclamo o felicitación en el muro del cliente (HU-41).
+     */
+    post: operations["publicar_mensaje"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/muros/mensajes": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Listar Bandeja Muros
+     * @description Mensajes de todos los clientes: primero los sin responder, luego el más reciente (HU-42).
+     */
+    get: operations["listar_bandeja_muros"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/muros/clientes/{cliente_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Obtener Muro Cliente
+     * @description Muro completo de un cliente, del más reciente al más antiguo (HU-42, RF-58).
+     */
+    get: operations["obtener_muro_cliente"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/muros/mensajes/{mensaje_id}/respuestas": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Responder Mensaje
+     * @description Responde un mensaje del muro; uno ya respondido recibe otra respuesta (HU-43, RF-58).
+     */
+    post: operations["responder_mensaje"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /**
+     * AccionesViaje
+     * @description Lo que el cliente puede hacer ahora con un viaje: la lista de acciones de HU-36.
+     *
+     *     El servidor las calcula con la hora de la consulta; la interfaz no repite las reglas.
+     */
+    AccionesViaje: {
+      /**
+       * Pagar
+       * @description Reserva vigente con `total_pendiente` mayor que 0 (HU-27).
+       * @default false
+       */
+      pagar: boolean;
+      /**
+       * Cancelar
+       * @description Reserva vigente (HU-35), o compra con algún tiquete cancelable ahora (HU-34).
+       * @default false
+       */
+      cancelar: boolean;
+      /**
+       * Cancelar Hasta
+       * @description UTC. Reserva: `vence_en`. Compra: el límite más próximo de los tiquetes cancelables.
+       */
+      cancelar_hasta: string | null;
+      /**
+       * Decidir
+       * @description Algún tiquete pendiente de decisión con plazo abierto (HU-33).
+       * @default false
+       */
+      decidir: boolean;
+      /**
+       * Decidir Hasta
+       * @description UTC. El plazo más próximo de los pendientes de decisión.
+       */
+      decidir_hasta: string | null;
+      /**
+       * Checkin
+       * @description Algún tiquete comprado, sin check-in y con la ventana abierta (HU-38).
+       * @default false
+       */
+      checkin: boolean;
+      /**
+       * Checkin Abre En
+       * @description UTC. Si `checkin` es false y alguno está por abrir: la apertura más próxima.
+       */
+      checkin_abre_en: string | null;
+      /**
+       * Cambiar Silla
+       * @description Algún tiquete comprado, sin check-in ni cambio usado y antes del cierre del check-in (HU-39).
+       * @default false
+       */
+      cambiar_silla: boolean;
+    };
     /**
      * AdministradorEntrada
      * @description HU-10: el root escribe el usuario y el correo; nadie define una contraseña.
@@ -1161,6 +1568,30 @@ export interface components {
        * Format: date-time
        */
       creado_en: string;
+    };
+    /** AlternativaReubicacion */
+    AlternativaReubicacion: {
+      vuelo: components["schemas"]["VueloViaje"];
+      /**
+       * Disponibles
+       * @description Sillas libres en la clase del tiquete.
+       */
+      disponibles: number;
+      /**
+       * Compatible Con Regreso
+       * @description Solo en una ida con regreso: la alternativa llega antes de la salida del regreso. null si el tiquete no tiene regreso.
+       */
+      compatible_con_regreso: boolean | null;
+    };
+    /** AutorRespuesta */
+    AutorRespuesta: {
+      /** Id */
+      id: number;
+      /**
+       * Nombre
+       * @description Nombre del administrador que respondió.
+       */
+      nombre: string;
     };
     /** AvisoSeleccion */
     AvisoSeleccion: {
@@ -1225,6 +1656,59 @@ export interface components {
       /** Confirmacion */
       confirmacion: string;
     };
+    /** CambioSillaEntrada */
+    CambioSillaEntrada: {
+      /** Numero Silla */
+      numero_silla: number;
+    };
+    /** CambioSillaSalida */
+    CambioSillaSalida: {
+      /** Tiquete Id */
+      tiquete_id: number;
+      silla: components["schemas"]["SillaCabina"];
+      /**
+       * Cambiada
+       * @description False si se confirmó la silla actual (SUP-27).
+       */
+      cambiada: boolean;
+      /** Cambio Disponible */
+      cambio_disponible: boolean;
+    };
+    /** CancelacionCompraEntrada */
+    CancelacionCompraEntrada: {
+      /** Tiquete Ids */
+      tiquete_ids: number[];
+    };
+    /** CancelacionCompraSalida */
+    CancelacionCompraSalida: {
+      compra: components["schemas"]["Viaje"];
+      /**
+       * Tiquetes Cancelados
+       * @description Incluye los regresos arrastrados.
+       */
+      tiquetes_cancelados: number[];
+      /**
+       * Reembolsado
+       * @description COP acreditados al monedero.
+       */
+      reembolsado: number;
+    };
+    /** CancelacionCompraVistaPrevia */
+    CancelacionCompraVistaPrevia: {
+      /** Compra Id */
+      compra_id: number;
+      /** Codigo */
+      codigo: string;
+      /** Tramos */
+      tramos: components["schemas"]["TramoViaje"][];
+      /**
+       * Cancelar Hasta
+       * @description UTC. El límite más próximo de los tiquetes cancelables; null si no hay.
+       */
+      cancelar_hasta: string | null;
+      /** Tiquetes */
+      tiquetes: components["schemas"]["TiqueteCancelable"][];
+    };
     /** CancelacionVueloSalida */
     CancelacionVueloSalida: {
       vuelo: components["schemas"]["VueloAdmin"];
@@ -1260,6 +1744,31 @@ export interface components {
        * @description Suma de los subtotales de las selecciones confirmables.
        */
       total: number;
+    };
+    /** CheckinCompra */
+    CheckinCompra: {
+      /** Compra Id */
+      compra_id: number;
+      /** Codigo */
+      codigo: string;
+      /**
+       * Vuelos
+       * @description Los tiquetes pagados de la compra.
+       */
+      vuelos: components["schemas"]["VueloCheckinTiquetes"][];
+    };
+    /** CheckinEntrada */
+    CheckinEntrada: {
+      /**
+       * Tiquete Ids
+       * @description Viajeros que hacen el check-in; todos o ninguno (RNF-17).
+       */
+      tiquete_ids: number[];
+    };
+    /** CheckinSalida */
+    CheckinSalida: {
+      /** Pasabordos */
+      pasabordos: components["schemas"]["Pasabordo"][];
     };
     /** Ciudad */
     Ciudad: {
@@ -1304,6 +1813,15 @@ export interface components {
     };
     /** CiudadCarrito */
     CiudadCarrito: {
+      /** Codigo */
+      codigo: string;
+      /** Nombre */
+      nombre: string;
+      /** Zona Horaria */
+      zona_horaria: string;
+    };
+    /** CiudadCheckin */
+    CiudadCheckin: {
       /** Codigo */
       codigo: string;
       /** Nombre */
@@ -1371,6 +1889,15 @@ export interface components {
       /** Agotada */
       agotada: boolean;
     };
+    /** ClienteMuro */
+    ClienteMuro: {
+      /** Id */
+      id: number;
+      /** Nombre */
+      nombre: string;
+      /** Nombre Usuario */
+      nombre_usuario: string;
+    };
     /**
      * CompletarInvitacionEntrada
      * @description HU-12: datos personales sin correo, token y contraseña nueva.
@@ -1409,6 +1936,86 @@ export interface components {
       contrasena: string;
       /** Confirmacion */
       confirmacion: string;
+    };
+    /**
+     * ConsultaCheckinEntrada
+     * @description Con el código de reserva, o con el tipo y el número de documento; nunca los dos (RF-49).
+     */
+    ConsultaCheckinEntrada: {
+      /**
+       * Codigo
+       * @description Código de reserva de 6 caracteres.
+       */
+      codigo?: string | null;
+      /** Tipo Documento */
+      tipo_documento?: ("CC" | "TI" | "RC" | "CE" | "PA") | null;
+      /** Numero Documento */
+      numero_documento?: string | null;
+    };
+    /** ConsultaCheckinSalida */
+    ConsultaCheckinSalida: {
+      /**
+       * Acceso
+       * @description Token firmado de 30 minutos: va en el encabezado `X-Acceso-Checkin` de las confirmaciones y de las sillas. Solo alcanza los tiquetes de esta consulta.
+       */
+      acceso: string;
+      /**
+       * Acceso Vence En
+       * Format: date-time
+       * @description UTC.
+       */
+      acceso_vence_en: string;
+      /**
+       * Vuelos
+       * @description Por vuelo, ordenados por salida; por código, un vuelo por tramo.
+       */
+      vuelos: components["schemas"]["VueloCheckinTiquetes"][];
+    };
+    /** DecisionCompra */
+    DecisionCompra: {
+      /** Compra Id */
+      compra_id: number;
+      /** Codigo */
+      codigo: string;
+      /**
+       * Tiquetes
+       * @description Solo los pendientes dentro del plazo.
+       */
+      tiquetes: components["schemas"]["TiqueteDecision"][];
+    };
+    /** DecisionEntrada */
+    DecisionEntrada: {
+      /** Decisiones */
+      decisiones: components["schemas"]["DecisionTiqueteEntrada"][];
+    };
+    /** DecisionSalida */
+    DecisionSalida: {
+      compra: components["schemas"]["Viaje"];
+      /**
+       * Reembolsado
+       * @description COP acreditados al monedero en esta decisión.
+       */
+      reembolsado: number;
+    };
+    /** DecisionTiqueteEntrada */
+    DecisionTiqueteEntrada: {
+      /** Tiquete Id */
+      tiquete_id: number;
+      /**
+       * Opcion
+       * @enum {string}
+       */
+      opcion: "reembolso" | "reubicacion";
+      /**
+       * Vuelo Id
+       * @description Obligatorio con la reubicación: el vuelo alternativo.
+       */
+      vuelo_id?: number | null;
+      /**
+       * Conservar Regreso
+       * @description Obligatorio en la ida de un trayecto completo, con cualquier opción (HU-33).
+       */
+      conservar_regreso?: boolean | null;
     };
     /** DepartamentoSalida */
     DepartamentoSalida: {
@@ -1456,6 +2063,90 @@ export interface components {
       codigo: "vuelo_duplicado" | "salida_en_pasado";
       /** Motivo */
       motivo: string;
+    };
+    /**
+     * FuerzaMayorEntrada
+     * @description HU-32, RF-20. El detalle es obligatorio con el motivo «otro».
+     */
+    FuerzaMayorEntrada: {
+      /**
+       * Motivo
+       * @enum {string}
+       */
+      motivo: "desastre_natural" | "protesta" | "huelga" | "obstruccion_pista" | "otro";
+      /**
+       * Detalle
+       * @description Texto para los pasajeros. Obligatorio con el motivo «otro».
+       */
+      detalle?: string | null;
+    };
+    /** FuerzaMayorSalida */
+    FuerzaMayorSalida: {
+      vuelo: components["schemas"]["VueloAdmin"];
+      /**
+       * Motivo
+       * @enum {string}
+       */
+      motivo: "desastre_natural" | "protesta" | "huelga" | "obstruccion_pista" | "otro";
+      /** Detalle */
+      detalle: string | null;
+      /** Tiquetes Afectados */
+      tiquetes_afectados: number;
+      /** Reservas Anuladas */
+      reservas_anuladas: number;
+      /**
+       * Decidir Hasta
+       * Format: date-time
+       * @description UTC. Cancelación más 48 horas (RF-20).
+       */
+      decidir_hasta: string;
+    };
+    /**
+     * FuerzaMayorVistaPrevia
+     * @description Lo que pasaría al cancelar por fuerza mayor, sin guardar nada (wireframe S10).
+     */
+    FuerzaMayorVistaPrevia: {
+      vuelo: components["schemas"]["Vuelo"];
+      /**
+       * Tiquetes Afectados
+       * @description Tiquetes comprados que pasan a «pendiente de decisión».
+       */
+      tiquetes_afectados: number;
+      /**
+       * Reservas Anuladas
+       * @description Reservas vigentes y compras sin pagar que se anulan.
+       */
+      reservas_anuladas: number;
+      /**
+       * Plazo Horas
+       * @description Plazo del cliente para decidir: 48 horas (RF-20, RNF-23).
+       */
+      plazo_horas: number;
+      /**
+       * Decidir Hasta
+       * Format: date-time
+       * @description UTC. Fin del plazo si se cancela ahora.
+       */
+      decidir_hasta: string;
+    };
+    /**
+     * FuerzaMayorVuelo
+     * @description Por qué se canceló el vuelo (RF-20). El motivo no está en `VueloDetalle`.
+     */
+    FuerzaMayorVuelo: {
+      /**
+       * Motivo
+       * @enum {string}
+       */
+      motivo: "desastre_natural" | "protesta" | "huelga" | "obstruccion_pista" | "otro";
+      /** Detalle */
+      detalle: string | null;
+      /**
+       * Cancelado En
+       * Format: date-time
+       * @description UTC.
+       */
+      cancelado_en: string;
     };
     /** Health */
     Health: {
@@ -1539,6 +2230,105 @@ export interface components {
       /** Ciudad */
       ciudad: string | null;
     };
+    /** MapaSillas */
+    MapaSillas: {
+      /** Tiquete Id */
+      tiquete_id: number;
+      /** Nombres */
+      nombres: string;
+      /** Apellidos */
+      apellidos: string;
+      vuelo: components["schemas"]["VueloCheckin"];
+      /**
+       * Clase
+       * @enum {string}
+       */
+      clase: "economica" | "primera";
+      silla_actual: components["schemas"]["SillaCabina"];
+      /**
+       * Ocupadas
+       * @description Las sillas ocupadas de las dos clases, sin la actual.
+       */
+      ocupadas: components["schemas"]["SillaCabina"][];
+      /**
+       * Cambio Disponible
+       * @description Aún no usó el cambio de silla (RF-53).
+       */
+      cambio_disponible: boolean;
+      /** Checkin */
+      checkin: boolean;
+      ventana: components["schemas"]["VentanaCheckin"];
+    };
+    /** MensajeBandeja */
+    MensajeBandeja: {
+      /** Id */
+      id: number;
+      /**
+       * Tipo
+       * @enum {string}
+       */
+      tipo: "peticion" | "queja" | "reclamo" | "felicitacion";
+      /** Texto */
+      texto: string;
+      /**
+       * Creado En
+       * Format: date-time
+       * @description UTC.
+       */
+      creado_en: string;
+      /**
+       * Estado
+       * @enum {string}
+       */
+      estado: "sin_responder" | "respondido";
+      /**
+       * Respuestas
+       * @description Todas las respuestas de los administradores, de la más antigua a la más reciente (RF-58).
+       */
+      respuestas: components["schemas"]["RespuestaMuro"][];
+      cliente: components["schemas"]["ClienteMuro"];
+    };
+    /** MensajeMuro */
+    MensajeMuro: {
+      /** Id */
+      id: number;
+      /**
+       * Tipo
+       * @enum {string}
+       */
+      tipo: "peticion" | "queja" | "reclamo" | "felicitacion";
+      /** Texto */
+      texto: string;
+      /**
+       * Creado En
+       * Format: date-time
+       * @description UTC.
+       */
+      creado_en: string;
+      /**
+       * Estado
+       * @enum {string}
+       */
+      estado: "sin_responder" | "respondido";
+      /**
+       * Respuestas
+       * @description Todas las respuestas de los administradores, de la más antigua a la más reciente (RF-58).
+       */
+      respuestas: components["schemas"]["RespuestaMuro"][];
+    };
+    /**
+     * MensajeMuroEntrada
+     * @description HU-41, RF-57.
+     */
+    MensajeMuroEntrada: {
+      /**
+       * Tipo
+       * @enum {string}
+       */
+      tipo: "peticion" | "queja" | "reclamo" | "felicitacion";
+      /** Texto */
+      texto: string;
+    };
     /** MensajeSalida */
     MensajeSalida: {
       /** Mensaje */
@@ -1585,6 +2375,18 @@ export interface components {
       codigo: string;
       /** Nombre */
       nombre: string;
+    };
+    /** MuroDeCliente */
+    MuroDeCliente: {
+      cliente: components["schemas"]["ClienteMuro"];
+      /** Items */
+      items: components["schemas"]["MensajeMuro"][];
+      /** Total */
+      total: number;
+      /** Pagina */
+      pagina: number;
+      /** Por Pagina */
+      por_pagina: number;
     };
     /** Noticia */
     Noticia: {
@@ -1660,6 +2462,33 @@ export interface components {
       reservadas: number;
       /** Disponibles */
       disponibles: number;
+    };
+    /** PaginaBandejaMuros */
+    PaginaBandejaMuros: {
+      /** Items */
+      items: components["schemas"]["MensajeBandeja"][];
+      /** Total */
+      total: number;
+      /** Pagina */
+      pagina: number;
+      /** Por Pagina */
+      por_pagina: number;
+      /**
+       * Sin Responder
+       * @description Mensajes sin responder que cumplen los filtros de cliente y de fecha, sin importar `estado` (HU-42).
+       */
+      sin_responder: number;
+    };
+    /** PaginaMensajesMuro */
+    PaginaMensajesMuro: {
+      /** Items */
+      items: components["schemas"]["MensajeMuro"][];
+      /** Total */
+      total: number;
+      /** Pagina */
+      pagina: number;
+      /** Por Pagina */
+      por_pagina: number;
     };
     /** PaginaMovimientos */
     PaginaMovimientos: {
@@ -1749,6 +2578,56 @@ export interface components {
       codigo: string;
       /** Nombre */
       nombre: string;
+    };
+    /**
+     * Pasabordo
+     * @description Los datos del pasabordo (RF-52). El mismo contenido va en el PDF del correo.
+     */
+    Pasabordo: {
+      /** Tiquete Id */
+      tiquete_id: number;
+      /** Codigo Reserva */
+      codigo_reserva: string;
+      /** Nombres */
+      nombres: string;
+      /** Apellidos */
+      apellidos: string;
+      /**
+       * Tipo Documento
+       * @enum {string}
+       */
+      tipo_documento: "CC" | "TI" | "RC" | "CE" | "PA";
+      /** Numero Documento */
+      numero_documento: string;
+      vuelo: components["schemas"]["VueloCheckin"];
+      /**
+       * Clase
+       * @enum {string}
+       */
+      clase: "economica" | "primera";
+      /** Silla */
+      silla: string;
+      /**
+       * Correo Enmascarado
+       * @description Adónde se envió el PDF: l****@correo.co.
+       */
+      correo_enmascarado: string;
+      /**
+       * Qr
+       * @description Contenido exacto del QR: CODIGO|TIPO_DOCUMENTO|NUMERO_DOCUMENTO|CODIGO_VUELO, en mayúsculas y sin espacios.
+       */
+      qr: string;
+      /**
+       * Qr Imagen
+       * @description URI de datos del QR, para `<img src>`.
+       */
+      qr_imagen: string;
+      /**
+       * Checkin En
+       * Format: date-time
+       * @description UTC.
+       */
+      checkin_en: string;
     };
     /** PasajeroVuelo */
     PasajeroVuelo: {
@@ -2009,6 +2888,13 @@ export interface components {
       /** Email */
       email?: string | null;
     };
+    /** ReenvioPasabordo */
+    ReenvioPasabordo: {
+      /** Tiquete Id */
+      tiquete_id: number;
+      /** Correo Enmascarado */
+      correo_enmascarado: string;
+    };
     /**
      * RegistroClienteEntrada
      * @description HU-01. La imagen de perfil se sube después con PUT /usuarios/me/imagen.
@@ -2052,6 +2938,39 @@ export interface components {
        * @description Debe ser true (Ley 1581 de 2012).
        */
       acepta_politica: boolean;
+    };
+    /** RegresoDecision */
+    RegresoDecision: {
+      /** Tiquete Id */
+      tiquete_id: number;
+      vuelo: components["schemas"]["VueloViaje"];
+      /**
+       * Valor Pagado
+       * @description COP.
+       */
+      valor_pagado: number;
+    };
+    /** RespuestaMuro */
+    RespuestaMuro: {
+      /** Id */
+      id: number;
+      /** Texto */
+      texto: string;
+      /**
+       * Creada En
+       * Format: date-time
+       * @description UTC.
+       */
+      creada_en: string;
+      administrador: components["schemas"]["AutorRespuesta"];
+    };
+    /**
+     * RespuestaMuroEntrada
+     * @description HU-43, RF-58. Las mismas reglas de texto que el mensaje.
+     */
+    RespuestaMuroEntrada: {
+      /** Texto */
+      texto: string;
     };
     /** RestablecimientoConfirmacion */
     RestablecimientoConfirmacion: {
@@ -2205,6 +3124,16 @@ export interface components {
       /** Omitidas */
       omitidas: components["schemas"]["FechaOmitida"][];
     };
+    /** SillaCabina */
+    SillaCabina: {
+      /**
+       * Silla
+       * @description Fila y letra, p. ej. 12C (SUP-26).
+       */
+      silla: string;
+      /** Numero Silla */
+      numero_silla: number;
+    };
     /** SuscripcionEntrada */
     SuscripcionEntrada: {
       /** Noticias */
@@ -2280,6 +3209,135 @@ export interface components {
        */
       cvv: string;
     };
+    /** TiqueteCancelable */
+    TiqueteCancelable: {
+      /** Tiquete Id */
+      tiquete_id: number;
+      /** Viajero Id */
+      viajero_id: number;
+      /** Nombres */
+      nombres: string;
+      /** Apellidos */
+      apellidos: string;
+      /**
+       * Menor
+       * @description Menor de 18 años a la salida de su vuelo (RF-35).
+       */
+      menor: boolean;
+      /**
+       * Tramo
+       * @description Índice en `tramos`: 0 ida, 1 regreso.
+       */
+      tramo: number;
+      /**
+       * Clase
+       * @enum {string}
+       */
+      clase: "economica" | "primera";
+      /** Silla */
+      silla: string;
+      /**
+       * Valor
+       * @description COP: lo que se reembolsa, el precio congelado (RF-43).
+       */
+      valor: number;
+      /**
+       * Cancelar Hasta
+       * Format: date-time
+       * @description UTC. El límite de venta del vuelo: 1 hora antes de la salida (3 horas si es internacional).
+       */
+      cancelar_hasta: string;
+      /** Cancelable */
+      cancelable: boolean;
+      /** Motivo No Cancelable */
+      motivo_no_cancelable: ("fuera_de_plazo" | "checkin" | "pendiente_decision") | null;
+      /**
+       * Arrastra
+       * @description Ids de los tiquetes que se cancelan con este: el regreso de una ida (SUP-14).
+       */
+      arrastra: number[];
+    };
+    /** TiqueteCheckin */
+    TiqueteCheckin: {
+      /** Id */
+      id: number;
+      /** Codigo Reserva */
+      codigo_reserva: string;
+      /** Nombres */
+      nombres: string;
+      /** Apellidos */
+      apellidos: string;
+      /**
+       * Tipo Documento
+       * @enum {string}
+       */
+      tipo_documento: "CC" | "TI" | "RC" | "CE" | "PA";
+      /**
+       * Documento Enmascarado
+       * @description Solo los últimos 4 caracteres: ****5921.
+       */
+      documento_enmascarado: string;
+      /**
+       * Clase
+       * @enum {string}
+       */
+      clase: "economica" | "primera";
+      /** Silla */
+      silla: string;
+      /** Numero Silla */
+      numero_silla: number;
+      /**
+       * Checkin
+       * @description El viajero ya hizo el check-in (RF-51).
+       */
+      checkin: boolean;
+      /**
+       * Cambio De Silla Usado
+       * @description Ya usó el único cambio de silla de este vuelo (RF-53).
+       */
+      cambio_de_silla_usado: boolean;
+    };
+    /** TiqueteDecision */
+    TiqueteDecision: {
+      /** Tiquete Id */
+      tiquete_id: number;
+      /** Viajero Id */
+      viajero_id: number;
+      /** Nombres */
+      nombres: string;
+      /** Apellidos */
+      apellidos: string;
+      /**
+       * Clase
+       * @enum {string}
+       */
+      clase: "economica" | "primera";
+      /** Silla */
+      silla: string;
+      /** Numero Silla */
+      numero_silla: number;
+      /**
+       * Valor Pagado
+       * @description COP: el precio congelado, lo que se reembolsa (RF-24).
+       */
+      valor_pagado: number;
+      /** @description El vuelo cancelado. */
+      vuelo: components["schemas"]["VueloViaje"];
+      fuerza_mayor: components["schemas"]["FuerzaMayorVuelo"];
+      /**
+       * Decidir Hasta
+       * Format: date-time
+       * @description UTC.
+       */
+      decidir_hasta: string;
+      /** @description Si el tiquete es la ida de un trayecto completo: el regreso (SUP-14). */
+      regreso: components["schemas"]["RegresoDecision"] | null;
+      /**
+       * Alternativas
+       * @description Misma ruta, salida posterior, a la venta y con cupo en la clase (RF-21).
+       */
+      alternativas: components["schemas"]["AlternativaReubicacion"][];
+    };
     /** TiqueteViaje */
     TiqueteViaje: {
       /** Id */
@@ -2314,10 +3372,37 @@ export interface components {
         | "bloqueado"
         | "reservado"
         | "comprado"
+        | "pendiente_decision"
         | "cancelado"
         | "vencido"
         | "reembolsado"
         | "reubicado";
+      /**
+       * Decidir Hasta
+       * @description UTC. Fin del plazo de 48 horas para decidir (HU-33, RF-20). Solo en los tiquetes que pasaron por una fuerza mayor.
+       */
+      decidir_hasta: string | null;
+      /**
+       * Cancelado En
+       * @description UTC. Cuándo se canceló, se reembolsó o se reubicó el tiquete (HU-36).
+       */
+      cancelado_en: string | null;
+      /**
+       * Valor Reembolsado
+       * @description COP. Lo que se acreditó al monedero; solo en un tiquete reembolsado (HU-36).
+       */
+      valor_reembolsado: number | null;
+      /**
+       * Tiquete Original Id
+       * @description Tiquete nuevo de una reubicación: el tiquete reubicado al que reemplaza (HU-33, RF-21).
+       */
+      tiquete_original_id: number | null;
+      /**
+       * Checkin
+       * @description El viajero ya hizo el check-in (HU-37).
+       * @default false
+       */
+      checkin: boolean;
     };
     /**
      * TokenEntrada
@@ -2374,6 +3459,11 @@ export interface components {
     /** TramoViaje */
     TramoViaje: {
       vuelo: components["schemas"]["VueloViaje"];
+      /**
+       * Reemplaza Tramo
+       * @description Reubicación (HU-33, RF-21): índice del tramo cancelado que este vuelo alternativo reemplaza. El alternativo va al final de `tramos`, así que `tramos[0]` sigue siendo la ida. null en los demás tramos.
+       */
+      reemplaza_tramo: number | null;
     };
     /** TramoViajeEntrada */
     TramoViajeEntrada: {
@@ -2403,9 +3493,30 @@ export interface components {
       /** Token */
       token: string;
     };
+    /** VentanaCheckin */
+    VentanaCheckin: {
+      /**
+       * Abre En
+       * Format: date-time
+       * @description UTC. 24 horas antes de la salida (RF-49).
+       */
+      abre_en: string;
+      /**
+       * Cierra En
+       * Format: date-time
+       * @description UTC. 1 hora antes de la salida (RF-49).
+       */
+      cierra_en: string;
+      /**
+       * Estado
+       * @description Calculado con la hora de la consulta.
+       * @enum {string}
+       */
+      estado: "por_abrir" | "abierta" | "cerrada";
+    };
     /**
      * Viaje
-     * @description Una reserva o una compra (HU-24 a HU-27).
+     * @description Una reserva o una compra (HU-24 a HU-27, HU-36).
      */
     Viaje: {
       /** Id */
@@ -2469,6 +3580,18 @@ export interface components {
        * @description Lo que falta pagar: tiquetes reservados o bloqueados.
        */
       total_pendiente: number;
+      /**
+       * Cancelada En
+       * @description UTC. Cuándo se canceló la reserva o la compra, o se reembolsó (HU-36).
+       */
+      cancelada_en: string | null;
+      /**
+       * Total Reembolsado
+       * @description COP. Suma de `valor_reembolsado` de sus tiquetes (HU-36, RF-44).
+       * @default 0
+       */
+      total_reembolsado: number;
+      acciones: components["schemas"]["AccionesViaje"];
       /** Tramos */
       tramos: components["schemas"]["TramoViaje"][];
       /** Viajeros */
@@ -2753,6 +3876,41 @@ export interface components {
        * @enum {string}
        */
       estado: "programado" | "realizado" | "cancelado";
+    };
+    /** VueloCheckin */
+    VueloCheckin: {
+      /** Id */
+      id: number;
+      /** Codigo */
+      codigo: string;
+      /**
+       * Tipo
+       * @enum {string}
+       */
+      tipo: "nacional" | "internacional";
+      origen: components["schemas"]["CiudadCheckin"];
+      destino: components["schemas"]["CiudadCheckin"];
+      /**
+       * Salida
+       * Format: date-time
+       * @description UTC.
+       */
+      salida: string;
+      /**
+       * Llegada
+       * Format: date-time
+       * @description UTC.
+       */
+      llegada: string;
+      /** Duracion Minutos */
+      duracion_minutos: number;
+    };
+    /** VueloCheckinTiquetes */
+    VueloCheckinTiquetes: {
+      vuelo: components["schemas"]["VueloCheckin"];
+      ventana: components["schemas"]["VentanaCheckin"];
+      /** Tiquetes */
+      tiquetes: components["schemas"]["TiqueteCheckin"][];
     };
     /**
      * VueloDetalle
@@ -5462,6 +6620,162 @@ export interface operations {
       };
     };
   };
+  previsualizar_fuerza_mayor: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        vuelo_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FuerzaMayorVistaPrevia"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description No existe */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Choca con el estado actual */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  cancelar_por_fuerza_mayor: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        vuelo_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["FuerzaMayorEntrada"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FuerzaMayorSalida"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description No existe */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Choca con el estado actual */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
   crear_promocion: {
     parameters: {
       query?: never;
@@ -6348,6 +7662,149 @@ export interface operations {
       };
     };
   };
+  obtener_reserva: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        reserva_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Viaje"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description No existe */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  cancelar_reserva: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        reserva_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Viaje"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description No existe */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Choca con el estado actual */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
   iniciar_compra: {
     parameters: {
       query?: never;
@@ -6576,6 +8033,309 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Viaje"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description No existe */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Choca con el estado actual */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  obtener_decision: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        compra_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DecisionCompra"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description No existe */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  decidir_reembolso_o_reubicacion: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        compra_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DecisionEntrada"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DecisionSalida"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description No existe */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Choca con el estado actual */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  previsualizar_cancelacion_compra: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        compra_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CancelacionCompraVistaPrevia"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description No existe */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Choca con el estado actual */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  cancelar_compra: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        compra_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CancelacionCompraEntrada"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CancelacionCompraSalida"];
         };
       };
       /** @description Solicitud inválida */
@@ -7033,6 +8793,866 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Movimiento"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description No existe */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  consultar_checkin: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ConsultaCheckinEntrada"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConsultaCheckinSalida"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description No existe */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Demasiados intentos */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  confirmar_checkin: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Acceso que entrega POST /checkin/consultas (vale 30 minutos). */
+        "X-Acceso-Checkin": string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CheckinEntrada"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CheckinSalida"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description No existe */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Choca con el estado actual */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  obtener_checkin_compra: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        compra_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CheckinCompra"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description No existe */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  hacer_checkin_compra: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        compra_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CheckinEntrada"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CheckinSalida"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description No existe */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Choca con el estado actual */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  reenviar_pasabordo: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tiquete_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ReenvioPasabordo"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description No existe */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Choca con el estado actual */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  obtener_mapa_sillas: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Acceso de POST /checkin/consultas. Si llega, manda sobre la sesión. */
+        "X-Acceso-Checkin"?: string | null;
+      };
+      path: {
+        tiquete_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MapaSillas"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description No existe */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  cambiar_silla: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Acceso de POST /checkin/consultas. Si llega, manda sobre la sesión. */
+        "X-Acceso-Checkin"?: string | null;
+      };
+      path: {
+        tiquete_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CambioSillaEntrada"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CambioSillaSalida"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description No existe */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Choca con el estado actual */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  obtener_muro: {
+    parameters: {
+      query?: {
+        pagina?: number;
+        por_pagina?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PaginaMensajesMuro"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  publicar_mensaje: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MensajeMuroEntrada"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MensajeMuro"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  listar_bandeja_muros: {
+    parameters: {
+      query?: {
+        estado?: ("sin_responder" | "respondido") | null;
+        cliente_id?: number | null;
+        /** @description Día del mensaje, en hora de Colombia. */
+        desde?: string | null;
+        /** @description Día del mensaje, en hora de Colombia. */
+        hasta?: string | null;
+        pagina?: number;
+        por_pagina?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PaginaBandejaMuros"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  obtener_muro_cliente: {
+    parameters: {
+      query?: {
+        pagina?: number;
+        por_pagina?: number;
+      };
+      header?: never;
+      path: {
+        cliente_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MuroDeCliente"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description No existe */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  responder_mensaje: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        mensaje_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RespuestaMuroEntrada"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MensajeMuro"];
         };
       };
       /** @description Solicitud inválida */

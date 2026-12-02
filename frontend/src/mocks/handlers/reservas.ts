@@ -3,7 +3,12 @@
 // Valores que disparan cada error: docs/api/iteracion-2.md, «Mocks para el frontend».
 import type { Schemas } from "@/api/client";
 import { cop } from "@/lib/format";
-import { type ViajeGuardado, vueloViaje } from "../datos-viajes";
+import {
+  SIN_HISTORIA_TIQUETE,
+  SIN_HISTORIA_VIAJE,
+  type ViajeGuardado,
+  vueloViaje,
+} from "../datos-viajes";
 import {
   aViaje,
   db,
@@ -151,6 +156,7 @@ function crearViaje(tipo: ViajeGuardado["tipo"], datos: ViajeEntrada, vuelos: Vu
       const numero = proxima.get(llave) ?? primeraSilla(vuelo.tipo, clase) + vendidas + reservadas;
       proxima.set(llave, numero + 1);
       return {
+        ...SIN_HISTORIA_TIQUETE,
         id: nuevoId(),
         tramo,
         clase,
@@ -182,7 +188,8 @@ function crearViaje(tipo: ViajeGuardado["tipo"], datos: ViajeEntrada, vuelos: Vu
     pagada_en: null,
     total,
     total_pendiente: total,
-    tramos: vuelos.map((v) => ({ vuelo: vueloViaje(v) })),
+    ...structuredClone(SIN_HISTORIA_VIAJE),
+    tramos: vuelos.map((v) => ({ vuelo: vueloViaje(v), reemplaza_tramo: null })),
     viajeros,
   };
   reservasActivas(viaje, 1);
@@ -346,6 +353,7 @@ export const reservasHandlers = [
         pagada_en: ahora,
         total,
         total_pendiente: 0,
+        ...structuredClone(SIN_HISTORIA_VIAJE),
         tramos: structuredClone(reserva.tramos),
         viajeros: copias,
       };
@@ -377,16 +385,17 @@ export const reservasHandlers = [
         }),
       );
     }
+    // HU-36: el estado es el efectivo (`realizada` se calcula al leer) y cada viaje trae sus acciones.
     const items = db.viajes
       .filter((v) => v.usuario_id === usuarioId() && v.tipo === tipo)
       .filter((v) => tipo === "reserva" || v.pagada_en !== null) // las compras sin pagar no se listan
-      .filter((v) => !estado || v.estado === estado)
       .filter((v) => {
         const dia = fechaLocal(v.tramos[0].vuelo.salida, ZONA_COLOMBIA);
         return (!desde || dia >= desde) && (!hasta || dia <= hasta);
       })
       .sort((a, b) => b.creada_en.localeCompare(a.creada_en))
-      .map(aViaje);
+      .map(aViaje)
+      .filter((v) => !estado || v.estado === estado);
     return response(200).json(paginar(items, q.get("pagina"), q.get("por_pagina")));
   }),
 ];
