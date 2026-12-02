@@ -33,9 +33,11 @@ const TIPOS: { value: TipoViaje; label: string }[] = [
   { value: "compra", label: "Compras" },
 ];
 
-/** S19 Mis viajes (HU-27): las reservas y las compras del cliente, de la más reciente a la más
- *  antigua, con filtro por estado y por mes. Una reserva vigente se paga aquí, completa o por
- *  viajero. Cancelar (HU-34, HU-35) y el histórico (HU-36) llegan en la iteración 3. */
+/** S19 Mis viajes (HU-27, HU-34, HU-35, HU-36): las reservas y las compras del cliente, de la más
+ *  reciente a la más antigua, con filtro por estado y por mes. Una reserva vigente se paga o se
+ *  cancela aquí (HU-27, HU-35); de una compra se cancelan tiquetes (HU-34), se decide, se hace el
+ *  check-in o se cambia la silla, y cada viaje tiene su detalle (HU-36). Qué botones salen lo dice
+ *  el servidor en `viaje.acciones`. */
 export function MisViajesPage() {
   const [params, setParams] = useSearchParams();
   const tipo = leerTipo(params);
