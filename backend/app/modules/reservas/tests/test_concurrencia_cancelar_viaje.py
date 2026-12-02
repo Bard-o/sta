@@ -16,7 +16,7 @@ from app.core.testing import BaseConfirmada
 from app.modules.monedero import service as monedero_service
 from app.modules.monedero.tests.fabricas import crear_movimiento
 from app.modules.reservas import service
-from app.modules.reservas.models import Tiquete, Transaccion, Viajero
+from app.modules.reservas.models import Tiquete, Tramo, Transaccion, Viajero
 from app.modules.reservas.tests.apoyo import AHORA, SALIDA, cliente_verificado, entrada, viajero
 from app.modules.reservas.tests.test_concurrencia_cancelacion import (  # ayudantes compartidos
     PRECIO,
@@ -151,3 +151,73 @@ def test_hu35_cancelar_y_pagar_a_la_vez_gana_una_sola(base_confirmada: BaseConfi
         pagadas = sum(1 for r in reservas if sesion.get_one(Transaccion, r).estado == "pagada")
         assert monedero_service.saldo_de(sesion, cliente) == 5_000_000 - pagadas * PRECIO
         assert Counter(tipo for tipo, _ in _movimientos(sesion, cliente))["compra"] == pagadas
+
+
+def _comprar(sesion: Session, cliente_id: int, vuelo: Vuelo, documento: str) -> tuple[int, int]:
+    """Compra pagada por el flujo real de un viajero; devuelve (compra, tiquete). Confirma."""
+    compra = service.crear_compra(
+        sesion, cliente_id, entrada([vuelo], [viajero(documento)]), ahora=AHORA
+    )
+    service.confirmar_compra(sesion, cliente_id, compra.id, ahora=AHORA)
+    sesion.commit()
+    tiquete = sesion.scalars(
+        select(Tiquete.id)
+        .join(Tramo, Tiquete.tramo_id == Tramo.id)
+        .where(Tramo.transaccion_id == compra.id)
+    ).one()
+    return compra.id, tiquete
+
+
+def _cancelar_compra(cliente_id: int, compra_id: int, tiquete_id: int) -> Operacion:
+    return lambda sesion: service.cancelar_compra(
+        sesion, cliente_id, compra_id, [tiquete_id], ahora=AHORA
+    )
+
+
+def test_rnf17_cancelar_dos_veces_a_la_vez_reembolsa_una_sola_vez(
+    base_confirmada: BaseConfirmada,
+) -> None:
+    """HU-34 · RNF-17 · RF-48: si dos cancelaciones del mismo tiquete se solapan, la segunda
+
+    espera, lo encuentra cancelado y responde `datos_invalidos`: se reembolsa una sola vez.
+    """
+    with base_confirmada.sesion() as sesion:
+        vuelo = crear_vuelo(sesion, salida=SALIDA)
+        cliente = _cliente_con_saldo(sesion, "dos_cancelaciones")
+        compra, tiquete = _comprar(sesion, cliente, vuelo, "1020400003")
+
+    cancelar = _cancelar_compra(cliente, compra, tiquete)
+    codigo = _en_orden(base_confirmada, cancelar, cancelar)
+
+    assert codigo == "datos_invalidos"
+    with base_confirmada.sesion() as sesion:
+        assert _movimientos(sesion, cliente) == [
+            ("recarga", SALDO),
+            ("compra", -PRECIO),
+            ("reembolso", PRECIO),
+        ]
+        assert monedero_service.saldo_de(sesion, cliente) == SALDO
+
+
+def test_rnf17_cinco_cancelaciones_simultaneas_reembolsan_una_vez(
+    base_confirmada: BaseConfirmada,
+) -> None:
+    """HU-34 · RNF-17: cinco cancelaciones simultáneas del mismo tiquete dejan una ganadora y
+
+    cuatro `datos_invalidos`: un solo movimiento `reembolso` y el saldo intacto.
+    """
+    with base_confirmada.sesion() as sesion:
+        vuelo = crear_vuelo(sesion, salida=SALIDA)
+        cliente = _cliente_con_saldo(sesion, "cinco_cancelaciones")
+        compra, tiquete = _comprar(sesion, cliente, vuelo, "1020400004")
+
+    cancelar = _cancelar_compra(cliente, compra, tiquete)
+    codigos = base_confirmada.en_paralelo([lambda sesion: _intentar(cancelar, sesion)] * 5)
+
+    assert Counter(codigos) == {None: 1, "datos_invalidos": 4}
+    with base_confirmada.sesion() as sesion:
+        reembolsos = [m for m in _movimientos(sesion, cliente) if m[0] == "reembolso"]
+        assert reembolsos == [("reembolso", PRECIO)]
+        assert monedero_service.saldo_de(sesion, cliente) == SALDO
+        cancelado = sesion.get_one(Tiquete, tiquete)
+        assert (cancelado.estado, cancelado.valor_reembolsado) == ("cancelado", PRECIO)

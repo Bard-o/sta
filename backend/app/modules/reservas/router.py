@@ -2,11 +2,11 @@
 y docs/api/iteracion-3.md (HU-33 a HU-36).
 
 Reservar (#118), comprar (#124), el trayecto completo (#130), pagar una reserva y Mis viajes
-(#131) y cancelar una reserva (#181) ya están implementados: los endpoints validan la sesión y el
-rol, y delegan en el service.
+(#131), cancelar una reserva (#181) y una compra (#182) ya están implementados: los endpoints
+validan la sesión y el rol, y delegan en el service.
 
 Los endpoints que responden NoImplementado (501) son stubs de la iteración 3: ya validan la sesión,
-el rol y el cuerpo, y su implementación llega con #182, #183 y #195.
+el rol y el cuerpo, y su implementación llega con #183 y #195.
 """
 
 from datetime import date
@@ -170,7 +170,7 @@ def previsualizar_cancelacion_compra(
     compra_id: int, usuario: Cliente, db: DbSession
 ) -> CancelacionCompraVistaPrevia:
     """Tiquetes cancelables de una compra pagada, el límite y el valor a reembolsar (HU-34)."""
-    raise NoImplementado()
+    return service.previsualizar_cancelacion_compra(db, usuario.id, compra_id)
 
 
 @compras.post(
@@ -182,7 +182,13 @@ def cancelar_compra(
     compra_id: int, datos: CancelacionCompraEntrada, usuario: Cliente, db: DbSession
 ) -> CancelacionCompraSalida:
     """Cancela los tiquetes elegidos y reembolsa su valor, todo o nada (HU-34, RF-43, RNF-17)."""
-    raise NoImplementado()
+    resultado = service.cancelar_compra(db, usuario.id, compra_id, datos.tiquete_ids)
+    db.commit()
+    return CancelacionCompraSalida(
+        compra=service.viaje_de(db, resultado.compra),
+        tiquetes_cancelados=resultado.tiquetes_cancelados,
+        reembolsado=resultado.reembolsado,
+    )
 
 
 # ---------- Mis viajes ----------
