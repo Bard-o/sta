@@ -1097,7 +1097,7 @@ def cancelar_compra(
     if compra.pagada_en is None:
         raise EstadoInvalido(_SOLO_COMPRA_PAGADA)
 
-    _, tiquetes = _analizar_cancelacion(db, compra, momento)
+    _, tiquetes = _analizar_cancelacion(db, compra, momento, pedidos=tiquete_ids)
     por_id = {t.tiquete_id: t for t in tiquetes}
     pedidos = list(dict.fromkeys(tiquete_ids))
     if any(i not in por_id or por_id[i].estado != "comprado" for i in pedidos):
@@ -1173,11 +1173,17 @@ def _analizar_cancelacion(
     db: Session,
     compra: Transaccion,
     momento: datetime,
+    *,
+    pedidos: Sequence[int] | None = None,
 ) -> tuple[Viaje, list[_TiqueteEnCancelacion]]:
     """Los tiquetes vigentes de la compra con su plazo, su check-in, su arrastre y su motivo.
 
     El motivo por el que no se cancela es el primero que aplica: `pendiente_decision`,
     `checkin`, `fuera_de_plazo`. Devuelve también el `Viaje`, para reutilizar sus tramos.
+
+    Con `pedidos` (al cancelar), bloquea con FOR UPDATE, en orden de id, esos tiquetes y los
+    regresos que arrastran antes de consultar el check-in: un check-in que confirma a la vez
+    se serializa con la cancelación y esta lo ve (orden de locks: vuelos, compra, tiquetes).
     """
     from app.modules.checkin import service as checkin_service
     from app.modules.vuelos import service as vuelos_service
@@ -1193,6 +1199,21 @@ def _analizar_cancelacion(
     for viajero, tiquete in vigentes:
         if viaje.tramos[tiquete.tramo].orden == 1 and tiquete.estado == "comprado":
             regresos.setdefault(viajero.id, []).append(tiquete.id)
+    if pedidos is not None:
+        a_bloquear = {t.id for _, t in vigentes if t.id in set(pedidos)}
+        a_bloquear |= {
+            i
+            for viajero, tiquete in vigentes
+            if tiquete.id in a_bloquear and viaje.tramos[tiquete.tramo].orden == 0
+            for i in regresos.get(viajero.id, [])
+        }
+        if a_bloquear:
+            db.scalars(
+                select(Tiquete.id)
+                .where(Tiquete.id.in_(a_bloquear))
+                .order_by(Tiquete.id)
+                .with_for_update()
+            ).all()
     con_checkin = checkin_service.tiquetes_con_checkin(db, [t.id for _, t in vigentes])
 
     resultado: list[_TiqueteEnCancelacion] = []

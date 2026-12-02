@@ -7,12 +7,14 @@ entonces la primera confirma. La fixture `base_confirmada` borra lo confirmado a
 
 from collections import Counter
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.testing import BaseConfirmada
+from app.modules.checkin.tests.fabricas import crear_checkin
 from app.modules.monedero import service as monedero_service
 from app.modules.monedero.tests.fabricas import crear_movimiento
 from app.modules.reservas import service
@@ -221,3 +223,28 @@ def test_rnf17_cinco_cancelaciones_simultaneas_reembolsan_una_vez(
         assert monedero_service.saldo_de(sesion, cliente) == SALDO
         cancelado = sesion.get_one(Tiquete, tiquete)
         assert (cancelado.estado, cancelado.valor_reembolsado) == ("cancelado", PRECIO)
+
+
+def test_hu34_hu37_un_checkin_que_confirma_en_medio_impide_cancelar(
+    base_confirmada: BaseConfirmada,
+) -> None:
+    """HU-34 · HU-37 · RF-43 · RNF-17: si un check-in se inserta primero y confirma mientras la
+
+    cancelación espera el lock del tiquete, esta lo ve y responde `tiquete_con_checkin`: no se
+    reembolsa un tiquete con pasabordo.
+    """
+    with base_confirmada.sesion() as sesion:
+        vuelo = crear_vuelo(sesion, salida=SALIDA)
+        cliente = _cliente_con_saldo(sesion, "checkin_en_medio")
+        compra, tiquete = _comprar(sesion, cliente, vuelo, "1020400005")
+
+    codigo = _en_orden(
+        base_confirmada,
+        lambda sesion: crear_checkin(sesion, tiquete),
+        _cancelar_compra(cliente, compra, tiquete),
+    )
+
+    assert codigo == "tiquete_con_checkin"
+    with base_confirmada.sesion() as sesion:
+        assert sesion.get_one(Tiquete, tiquete).estado == "comprado"
+        assert _movimientos(sesion, cliente) == [("recarga", SALDO), ("compra", -PRECIO)]
