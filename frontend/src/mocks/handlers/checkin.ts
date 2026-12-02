@@ -3,7 +3,7 @@
 // `X-Acceso-Checkin`. Valores que disparan cada estado: docs/api/iteracion-3.md, «Mocks para el
 // frontend».
 import type { Schemas } from "@/api/client";
-import { SILLAS_OCUPADAS } from "../datos-checkin";
+import { SILLAS_OCUPADAS, type AccesoGuardado } from "../datos-checkin";
 import {
   buscarTiquete,
   comprasPagadas,
@@ -67,9 +67,10 @@ const aVentana = (v: VueloViaje, ahora = Date.now()): Ventana => ({
   estado: estadoVentana(v.salida, ahora),
 });
 
-const aTiqueteCheckin = (f: FilaTiquete): Schemas["TiqueteCheckin"] => ({
+/** RNF-11: la consulta por documento no devuelve el código de reserva (`conCodigo: false`). */
+const aTiqueteCheckin = (f: FilaTiquete, conCodigo: boolean): Schemas["TiqueteCheckin"] => ({
   id: f.t.id,
-  codigo_reserva: f.compra.codigo,
+  codigo_reserva: conCodigo ? f.compra.codigo : null,
   nombres: f.viajero.nombres,
   apellidos: f.viajero.apellidos,
   tipo_documento: f.viajero.tipo_documento,
@@ -82,7 +83,7 @@ const aTiqueteCheckin = (f: FilaTiquete): Schemas["TiqueteCheckin"] => ({
 });
 
 /** Agrupa los tiquetes por vuelo, del que sale primero al último, con la ventana de cada uno. */
-function porVuelo(filas: FilaTiquete[]): Schemas["VueloCheckinTiquetes"][] {
+function porVuelo(filas: FilaTiquete[], conCodigo: boolean): Schemas["VueloCheckinTiquetes"][] {
   const vuelos = new Map<number, FilaTiquete[]>();
   for (const f of filas) vuelos.set(f.vuelo.id, [...(vuelos.get(f.vuelo.id) ?? []), f]);
   return [...vuelos.values()]
@@ -90,7 +91,7 @@ function porVuelo(filas: FilaTiquete[]): Schemas["VueloCheckinTiquetes"][] {
     .map((grupo) => ({
       vuelo: aVueloCheckin(grupo[0].vuelo),
       ventana: aVentana(grupo[0].vuelo),
-      tiquetes: grupo.sort((a, b) => a.t.id - b.t.id).map(aTiqueteCheckin),
+      tiquetes: grupo.sort((a, b) => a.t.id - b.t.id).map((f) => aTiqueteCheckin(f, conCodigo)),
     }));
 }
 
@@ -220,7 +221,7 @@ function ocupadasDe(vuelo: VueloViaje): Set<number> {
 
 /** Quién llama a una silla: el cliente con sesión o quien trae el acceso de su consulta. El
  *  encabezado manda sobre la sesión. Devuelve el tiquete, o el error. */
-function tiqueteDeSilla(id: number, encabezado: string | null): FilaTiquete | Response {
+function identificar(encabezado: string | null): AccesoGuardado | "sesion" | Response {
   const usuario = sesion.get();
   if (usuario && usuario.rol !== "cliente") {
     return error(403, "sin_permiso", "Tu rol no tiene permiso para esta acción.");
@@ -228,15 +229,25 @@ function tiqueteDeSilla(id: number, encabezado: string | null): FilaTiquete | Re
   if (!usuario && !encabezado) {
     return error(401, "no_autenticado", "Inicia sesión para continuar.");
   }
-  if (encabezado) {
-    const acceso = validarAcceso(encabezado);
-    if (acceso instanceof Response) return acceso;
-    if (!acceso.tiquete_ids.includes(id)) return noExiste();
-  }
+  return encabezado ? validarAcceso(encabezado) : "sesion";
+}
+
+/** El tiquete de la silla, o el 404: no existe, no está comprado, no está en el acceso o no es del
+ *  cliente con sesión. */
+function tiqueteDeSilla(id: number, quien: AccesoGuardado | "sesion"): FilaTiquete | Response {
+  if (quien !== "sesion" && !quien.tiquete_ids.includes(id)) return noExiste();
   const fila = buscarTiquete(id);
   if (!fila || fila.t.estado !== "comprado") return noExiste();
-  if (!encabezado && fila.compra.usuario_id !== usuario!.id) return noExiste();
+  if (quien === "sesion" && fila.compra.usuario_id !== sesion.get()!.id) return noExiste();
   return fila;
+}
+
+/** Los errores del número de silla, como los de Pydantic (1 a 250). */
+function errorDeNumero(numero: unknown): string | undefined {
+  if (numero === undefined || numero === null) return "Este campo es obligatorio.";
+  if (typeof numero !== "number" || !Number.isInteger(numero)) return "Debe ser un número entero.";
+  if (numero < 1) return "Debe ser mayor o igual que 1.";
+  return numero > 250 ? "Debe ser menor o igual que 250." : undefined;
 }
 
 export const checkinHandlers = [
@@ -290,7 +301,7 @@ export const checkinHandlers = [
     return response(200).json({
       acceso: acceso.token,
       acceso_vence_en: acceso.vence_en,
-      vuelos: porVuelo(filas),
+      vuelos: porVuelo(filas, Boolean(datos.codigo)),
     });
   }),
 
@@ -322,7 +333,10 @@ export const checkinHandlers = [
     return response(200).json({
       compra_id: compra.id,
       codigo: compra.codigo,
-      vuelos: porVuelo(filasDe(compra).filter((f) => f.t.estado === "comprado")),
+      vuelos: porVuelo(
+        filasDe(compra).filter((f) => f.t.estado === "comprado"),
+        true,
+      ),
     });
   }),
 
@@ -364,7 +378,9 @@ export const checkinHandlers = [
 
   // HU-39: 91620 (Marta) puede cambiar; 91640 (Jorge) ya usó el cambio; 91610 ya hizo check-in.
   http.get("/api/v1/checkin/tiquetes/{tiquete_id}/sillas", ({ params, request, response }) => {
-    const fila = tiqueteDeSilla(Number(params.tiquete_id), request.headers.get(ENCABEZADO));
+    const quien = identificar(request.headers.get(ENCABEZADO));
+    if (quien instanceof Response) return response.untyped(quien);
+    const fila = tiqueteDeSilla(Number(params.tiquete_id), quien);
     if (fila instanceof Response) return response.untyped(fila);
     const ocupadas = [...ocupadasDe(fila.vuelo)]
       .filter((n) => n !== fila.t.numero_silla)
@@ -387,27 +403,15 @@ export const checkinHandlers = [
   http.post(
     "/api/v1/checkin/tiquetes/{tiquete_id}/silla",
     async ({ params, request, response }) => {
-      const encabezado = request.headers.get(ENCABEZADO);
-      const usuario = sesion.get();
-      if (usuario && usuario.rol !== "cliente") {
-        return response.untyped(
-          error(403, "sin_permiso", "Tu rol no tiene permiso para esta acción."),
-        );
-      }
-      if (!usuario && !encabezado) {
-        return response.untyped(error(401, "no_autenticado", "Inicia sesión para continuar."));
-      }
+      // Como `viajero_o_cliente`: el rol y el acceso se validan antes que el cuerpo (403 y 401
+      // antes que el 422); el 404 del tiquete, después.
+      const quien = identificar(request.headers.get(ENCABEZADO));
+      if (quien instanceof Response) return response.untyped(quien);
       const { numero_silla: numero } = await request.json();
-      if (!Number.isInteger(numero) || numero < 1 || numero > 250) {
-        return response.untyped(
-          invalido({
-            numero_silla:
-              numero < 1 ? "Debe ser mayor o igual que 1." : "Debe ser menor o igual que 250.",
-          }),
-        );
-      }
+      const falla = errorDeNumero(numero);
+      if (falla) return response.untyped(invalido({ numero_silla: falla }));
       // 404 → tiquete_con_checkin → checkin_cerrado → misma silla → cambio usado → otra clase → ocupada.
-      const fila = tiqueteDeSilla(Number(params.tiquete_id), encabezado);
+      const fila = tiqueteDeSilla(Number(params.tiquete_id), quien);
       if (fila instanceof Response) return response.untyped(fila);
       const { t, vuelo } = fila;
       if (tieneCheckin(t.id)) {
