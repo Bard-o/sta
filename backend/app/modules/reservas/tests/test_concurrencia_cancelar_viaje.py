@@ -248,3 +248,69 @@ def test_hu34_hu37_un_checkin_que_confirma_en_medio_impide_cancelar(
     with base_confirmada.sesion() as sesion:
         assert sesion.get_one(Tiquete, tiquete).estado == "comprado"
         assert _movimientos(sesion, cliente) == [("recarga", SALDO), ("compra", -PRECIO)]
+
+
+def _reserva_pagada_en_parte(sesion: Session, cliente: int, vuelo: Vuelo, base: str) -> tuple:
+    """Reserva de dos viajeros con el primero pagado. Devuelve (reserva, compra, tiquete del
+    primero, id del segundo viajero). Confirma."""
+    reserva = service.crear_reserva(
+        sesion,
+        cliente,
+        entrada([vuelo], [viajero(f"{base}1"), viajero(f"{base}2", nombres="Beto")]),
+        ahora=AHORA,
+    )
+    primero, segundo = (v.id for v in service.viaje_de(sesion, reserva).viajeros)
+    _, compra = service.pagar_reserva(sesion, cliente, reserva.id, [primero], ahora=AHORA)
+    sesion.commit()
+    tiquete = sesion.scalars(select(Tiquete.id).where(Tiquete.viajero_id == primero)).one()
+    return reserva.id, compra.id, tiquete, segundo
+
+
+def test_hu34_hu27_cancelar_y_pagar_la_compra_de_una_reserva_se_serializan(
+    base_confirmada: BaseConfirmada,
+) -> None:
+    """HU-34 · HU-27 · RNF-17: cancelar al viajero ya pagado y pagar al otro de la misma reserva
+
+    se serializan en cualquier orden y a la vez: ambas tienen éxito y la compra termina
+    `activa`, con un tiquete cancelado y reembolsado y otro comprado.
+    """
+    with base_confirmada.sesion() as sesion:
+        cliente = _cliente_con_saldo(sesion, "cancela_y_paga", saldo=5_000_000)
+        casos = [
+            _reserva_pagada_en_parte(
+                sesion,
+                cliente,
+                crear_vuelo(sesion, salida=SALIDA + timedelta(hours=i + 1)),
+                f"10205{i}0",
+            )
+            for i in range(3)
+        ]
+
+    def cancelar(caso: tuple) -> Operacion:
+        _, compra, tiquete, _ = caso
+        return _cancelar_compra(cliente, compra, tiquete)
+
+    def pagar(caso: tuple) -> Operacion:
+        reserva, _, _, segundo = caso
+        return lambda sesion: service.pagar_reserva(
+            sesion, cliente, reserva, [segundo], ahora=AHORA
+        )
+
+    assert _en_orden(base_confirmada, cancelar(casos[0]), pagar(casos[0])) is None
+    assert _en_orden(base_confirmada, pagar(casos[1]), cancelar(casos[1])) is None
+    codigos = base_confirmada.en_paralelo(
+        [
+            lambda sesion: _intentar(cancelar(casos[2]), sesion),
+            lambda sesion: _intentar(pagar(casos[2]), sesion),
+        ]
+    )
+    assert codigos == [None, None]
+
+    with base_confirmada.sesion() as sesion:
+        for reserva, compra, _, _ in casos:
+            compra_final = sesion.get_one(Transaccion, compra)
+            assert (compra_final.estado, compra_final.cancelada_en) == ("activa", None)
+            assert sesion.get_one(Transaccion, reserva).estado == "pagada"
+            assert sorted(_tiquetes_de_reserva(sesion, reserva)) == ["cancelado", "comprado"]
+        reembolsos = [m for m in _movimientos(sesion, cliente) if m[0] == "reembolso"]
+        assert reembolsos == [("reembolso", PRECIO)] * 3
