@@ -1,13 +1,301 @@
-import { Glass } from "@/components/ui/glass";
+import { useState } from "react";
+import { Link, useParams } from "react-router";
+import { ApiError } from "@/api/client";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { FlightPass } from "@/components/ui/flight-pass";
+import { Notice } from "@/components/ui/notice";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { duracion, fecha, hora } from "@/lib/format";
+import {
+  useCheckinCompra,
+  useHacerCheckinCompra,
+  useReenviarPasabordo,
+  type Pasabordo,
+  type VueloConTiquetes,
+} from "./check-in-compra/api";
 
-/** S25 Check-in desde la cuenta del cliente y reenvío del pasabordo (HU-38, HU-40, #191). */
+type Ventana = VueloConTiquetes["ventana"];
+
+const ESTADO_VENTANA = {
+  abierta: "Check-in abierto",
+  por_abrir: "Check-in por abrir",
+  cerrada: "Check-in cerrado",
+} as const;
+
+const momento = (iso: string, zona: string) => `${fecha(iso, zona)} a las ${hora(iso, zona)}`;
+
+/** «Cierra el 17/10/2026 a las 05:00», «Abre el …» o «Cerró el …», en la hora del origen. */
+function textoVentana(v: Ventana, zona: string) {
+  if (v.estado === "abierta") return `Cierra el ${momento(v.cierra_en, zona)}`;
+  if (v.estado === "por_abrir") return `Abre el ${momento(v.abre_en, zona)}`;
+  return `Cerró el ${momento(v.cierra_en, zona)}`;
+}
+
+/** S25 · Check-in desde la cuenta (HU-38, HU-40, RF-49, RF-51, RF-52): por cada vuelo de la
+ *  compra, la ventana, la tabla de viajeros con su silla y su estado, la selección de uno, varios
+ *  o todos y el check-in en una sola operación. «Cambiar silla» lleva a S26 y vuelve aquí;
+ *  «Reenviar pasabordo» solo sale en quien ya tiene check-in. */
 export function CheckInCompraPage() {
+  const compraId = Number(useParams().compraId);
+  const consulta = useCheckinCompra(compraId);
+
+  if (!Number.isInteger(compraId) || compraId <= 0) {
+    return <NoExiste />;
+  }
+  if (consulta.isPending) {
+    return (
+      <p role="status" className="body sta-muted">
+        Cargando los viajeros…
+      </p>
+    );
+  }
+  if (consulta.isError) {
+    return consulta.error instanceof ApiError && consulta.error.status === 404 ? (
+      <NoExiste />
+    ) : (
+      <Notice tone="danger">{consulta.error.message}</Notice>
+    );
+  }
+
+  const datos = consulta.data;
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="sta-h1">Check-in de tu compra</h1>
-      <Glass title="En construcción">
-        <p className="body sta-muted">Esta pantalla llega en la iteración 3.</p>
-      </Glass>
+      <div>
+        <h1 className="sta-h1">Check-in de tu compra {datos.codigo}</h1>
+        <p className="sta-sub">
+          Haz el check-in de todos a la vez o uno por uno. Cada viajero recibe su pasabordo en su
+          propio correo.
+        </p>
+      </div>
+      {datos.vuelos.length === 0 && (
+        <Notice tone="info">Esta compra no tiene tiquetes para hacer el check-in.</Notice>
+      )}
+      {datos.vuelos.map((g) => (
+        <VueloDeLaCompra key={g.vuelo.id} compraId={compraId} grupo={g} />
+      ))}
+      <div>
+        <Button variant="ghost" href="/mis-viajes">
+          Volver a mis viajes
+        </Button>
+      </div>
     </div>
+  );
+}
+
+function NoExiste() {
+  return (
+    <div className="flex flex-col items-start gap-4">
+      <Notice tone="danger">La compra no existe o no es tuya.</Notice>
+      <Button href="/mis-viajes">Ir a mis viajes</Button>
+    </div>
+  );
+}
+
+/** Un vuelo de la compra: su pase con el estado de la ventana y la tabla de viajeros. */
+function VueloDeLaCompra({ compraId, grupo: g }: { compraId: number; grupo: VueloConTiquetes }) {
+  const hacer = useHacerCheckinCompra(compraId);
+  const reenviar = useReenviarPasabordo();
+  const [elegidos, setElegidos] = useState<Set<number>>(new Set());
+  const [hechos, setHechos] = useState<Pasabordo[]>([]);
+  const [reenviado, setReenviado] = useState<string | null>(null);
+
+  const v = g.vuelo;
+  const zo = v.origen.zona_horaria;
+  const zd = v.destino.zona_horaria;
+  const abierta = g.ventana.estado === "abierta";
+  const pendientes = g.tiquetes.filter((t) => !t.checkin);
+  // Solo cuentan los que siguen pendientes: la tabla se vuelve a leer tras cada operación.
+  const seleccion = pendientes.filter((t) => elegidos.has(t.id)).map((t) => t.id);
+  const n = seleccion.length;
+  const todos = abierta && pendientes.length > 0 && n === pendientes.length;
+  const volver = `?volver=${encodeURIComponent(`/mis-viajes/compras/${compraId}/check-in`)}`;
+
+  function limpiarAvisos() {
+    hacer.reset();
+    reenviar.reset();
+    setHechos([]);
+    setReenviado(null);
+  }
+
+  function alternar(id: number) {
+    limpiarAvisos();
+    setElegidos((previos) => {
+      const siguiente = new Set(previos);
+      if (siguiente.has(id)) siguiente.delete(id);
+      else siguiente.add(id);
+      return siguiente;
+    });
+  }
+
+  function alternarTodos() {
+    limpiarAvisos();
+    setElegidos(todos ? new Set() : new Set(pendientes.map((t) => t.id)));
+  }
+
+  function hacerCheckin() {
+    limpiarAvisos();
+    hacer.mutate(seleccion, {
+      onSuccess: (r) => {
+        setHechos(r.pasabordos);
+        setElegidos(new Set());
+      },
+    });
+  }
+
+  function reenviarPasabordo(id: number, nombre: string) {
+    limpiarAvisos();
+    reenviar.mutate(id, {
+      onSuccess: (r) =>
+        setReenviado(`Reenviamos el pasabordo de ${nombre} a ${r.correo_enmascarado}.`),
+    });
+  }
+
+  const errorHacer =
+    hacer.error instanceof ApiError
+      ? [hacer.error.message, hacer.error.campos.tiquete_ids].filter(Boolean).join(" ")
+      : hacer.error?.message;
+
+  return (
+    <section aria-label={`Vuelo ${v.codigo}`} className="flex min-w-0 flex-col gap-4">
+      <FlightPass
+        code={v.codigo}
+        from={{ iata: v.origen.codigo, city: v.origen.nombre, time: hora(v.salida, zo) }}
+        to={{ iata: v.destino.codigo, city: v.destino.nombre, time: hora(v.llegada, zd) }}
+        duration={duracion(v.duracion_minutos)}
+        date={fecha(v.salida, zo)}
+        price={ESTADO_VENTANA[g.ventana.estado]}
+        priceNote={textoVentana(g.ventana, zo)}
+        state={abierta ? "selected" : "default"}
+      />
+
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>
+              <Checkbox
+                aria-label="Elegir a todos los pendientes"
+                checked={todos}
+                disabled={!abierta || pendientes.length === 0 || hacer.isPending}
+                onChange={alternarTodos}
+              />
+            </TableHead>
+            <TableHead>Viajero</TableHead>
+            <TableHead>Silla</TableHead>
+            <TableHead>Estado</TableHead>
+            <TableHead>
+              <span className="sr-only">Acciones</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {g.tiquetes.map((t) => {
+            const nombre = `${t.nombres} ${t.apellidos}`;
+            const elegido = !t.checkin && elegidos.has(t.id);
+            return (
+              <TableRow key={t.id} highlighted={elegido}>
+                <TableCell>
+                  <Checkbox
+                    aria-label={nombre}
+                    checked={elegido}
+                    disabled={!abierta || t.checkin || hacer.isPending}
+                    onChange={() => alternar(t.id)}
+                  />
+                </TableCell>
+                <TableCell>{nombre}</TableCell>
+                <TableCell>
+                  <span className="sta-flap">{t.silla}</span>
+                </TableCell>
+                <TableCell>
+                  {t.checkin ? (
+                    <Badge tone="success" icon="check">
+                      Check-in hecho
+                    </Badge>
+                  ) : (
+                    <Badge>Pendiente</Badge>
+                  )}
+                </TableCell>
+                <TableCell>
+                  {t.checkin ? (
+                    <button
+                      type="button"
+                      className="sta-link"
+                      aria-label={`Reenviar pasabordo de ${nombre}`}
+                      disabled={reenviar.isPending}
+                      onClick={() => reenviarPasabordo(t.id, nombre)}
+                    >
+                      Reenviar pasabordo
+                    </button>
+                  ) : (
+                    g.ventana.estado !== "cerrada" && (
+                      <Link
+                        className="sta-link"
+                        aria-label={`Cambiar silla de ${nombre}`}
+                        to={`/check-in/sillas/${t.id}${volver}`}
+                      >
+                        Cambiar silla
+                      </Link>
+                    )
+                  )}
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+
+      {hechos.length > 0 && (
+        <Notice tone="info">
+          <p>
+            Listo:{" "}
+            {hechos.length === 1
+              ? "hicimos el check-in de 1 viajero"
+              : `hicimos el check-in de ${hechos.length} viajeros`}
+            . Cada uno recibe su pasabordo en PDF en su correo:
+          </p>
+          <ul className="mt-1 list-disc pl-5">
+            {hechos.map((p) => (
+              <li key={p.tiquete_id}>
+                {p.nombres} {p.apellidos}, silla {p.silla}: {p.correo_enmascarado}
+              </li>
+            ))}
+          </ul>
+        </Notice>
+      )}
+      {reenviado && <Notice tone="info">{reenviado}</Notice>}
+      {reenviar.error && <Notice tone="danger">{reenviar.error.message}</Notice>}
+      {errorHacer && <Notice tone="danger">{errorHacer}</Notice>}
+
+      {pendientes.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            variant="primary"
+            disabled={!abierta || n === 0 || hacer.isPending}
+            onClick={hacerCheckin}
+          >
+            {hacer.isPending
+              ? "Haciendo el check-in…"
+              : n === 0
+                ? "Hacer check-in"
+                : `Hacer check-in de ${n} ${n === 1 ? "viajero" : "viajeros"}`}
+          </Button>
+          <span className="caption sta-muted">
+            {abierta
+              ? "Después no podrás cambiar la silla ni cancelar."
+              : g.ventana.estado === "por_abrir"
+                ? `El check-in abre el ${momento(g.ventana.abre_en, zo)} (hora de ${v.origen.nombre}).`
+                : `El check-in cerró el ${momento(g.ventana.cierra_en, zo)} (hora de ${v.origen.nombre}).`}
+          </span>
+        </div>
+      )}
+    </section>
   );
 }
