@@ -3,8 +3,10 @@
 Aquí viven las reglas de los viajeros (RF-31 a RF-35), la creación de una reserva (HU-24,
 RF-36, RF-41 y RF-42), la compra con el monedero (HU-25), el trayecto completo (HU-26), el pago
 de una reserva completa o por viajero (HU-27, RF-38), Mis viajes (HU-27, RF-45), el vencimiento
-automático (RF-37) y la anulación al cancelar un vuelo (HU-16), además de las consultas que
-usan vuelos, usuarios y carrito.
+automático (RF-37), la anulación al cancelar un vuelo (HU-16), el reembolso común de la fuerza
+mayor y de la cancelación de una compra (HU-32 a HU-34, RF-20, RF-24, RF-43 y RF-48), las
+funciones del check-in (HU-37 a HU-40, RF-49 a RF-54) y las consultas que usan vuelos, usuarios
+y carrito.
 
 Ninguna función hace commit: van en la transacción de quien llama.
 """
@@ -84,6 +86,10 @@ _INTENTOS_DE_ASIGNACION = 3
 # RF-39: índice único del código entre reservas y compras directas (la compra de una reserva,
 # HU-27, repite el de su reserva y queda fuera). Si dos peticiones eligen el mismo código, falla.
 _RESTRICCION_CODIGO = "uq_transacciones_codigo_sin_reserva"
+
+# RF-24, RF-48: estados que todavía tienen dinero pagado y se pueden reembolsar una sola vez.
+# La segunda llamada a `_reembolsar_tiquetes` los encuentra en un estado terminal y no acredita.
+_ESTADOS_REEMBOLSABLES: tuple[EstadoTiquete, ...] = ("comprado", "pendiente_decision")
 
 # HU-27: textos de `campos.viajero_ids` al pagar una reserva, tal como los fija el contrato.
 _VIAJEROS_NO_PAGABLES = "Elige viajeros de esta reserva que sigan sin pagar."
@@ -177,6 +183,26 @@ class BloqueoVencido(Conflicto):
     )
 
 
+class SillaOcupada(Conflicto):
+    """RF-42, RF-53: otra petición tomó la silla antes."""
+
+    codigo = "silla_ocupada"
+    mensaje = "Esa silla ya está ocupada. Elige otra."
+
+
+class SillaDeOtraClase(DatosInvalidos):
+    """RF-53: la silla elegida no pertenece a la clase del tiquete."""
+
+    codigo = "silla_de_otra_clase"
+    mensaje = "Elige una silla de la misma clase de tu tiquete."
+
+
+class TiqueteNoEncontrado(NoEncontrado):
+    """HU-37, RF-49: el tiquete no existe, no está pagado o su vuelo no está programado."""
+
+    mensaje = "El tiquete no existe."
+
+
 @dataclass(frozen=True)
 class ViajeroParaValidar:
     """Datos mínimos de un viajero para aplicar las reglas de RF-31 a RF-35.
@@ -228,6 +254,40 @@ class TiqueteActivo:
     origen: str
     destino: str
     salida: datetime
+
+
+@dataclass(frozen=True)
+class TiqueteDeViaje:
+    """Tiquete pagado de un vuelo programado, para el check-in (HU-37 a HU-40, RF-49 a RF-54).
+
+    Es el contrato de salida del service: `checkin` no importa los modelos ni los schemas de
+    reservas. Las fechas van en UTC; el check-in las pasa a la hora local con
+    `origen_zona_horaria` y `destino_zona_horaria`.
+    """
+
+    id: int
+    transaccion_id: int
+    codigo: str
+    estado: EstadoTiquete
+    vuelo_id: int
+    vuelo_codigo: str
+    origen: str
+    origen_zona_horaria: str
+    destino: str
+    destino_zona_horaria: str
+    salida: datetime
+    llegada: datetime
+    duracion_minutos: int
+    clase: Clase
+    numero_silla: int
+    silla: str
+    precio: int
+    tipo_documento: str
+    numero_documento: str
+    nombres: str
+    apellidos: str
+    email: str
+    telefono: str
 
 
 # ---------- Consultas públicas (HU-09, HU-15, HU-16, HU-18, HU-22) ----------
@@ -364,6 +424,107 @@ def anular_reservas_de_vuelo(db: Session, vuelo_id: int) -> int:
 
 
 # ---------- Reserva (HU-24, RF-36 a RF-42) ----------
+
+
+def _reembolsar_tiquetes(
+    db: Session,
+    tiquete_ids: Sequence[int],
+    *,
+    estado: EstadoTiquete = "reembolsado",
+    ahora: datetime | None = None,
+) -> int:
+    """Devuelve lo pagado por los tiquetes y los deja en `estado` (RF-24, RF-43, RF-48).
+
+    Es el reembolso común de la fuerza mayor (HU-32, HU-33) y de la cancelación de una compra
+    (HU-34). Solo procesa tiquetes `comprado` o `pendiente_decision`: los que ya están en un
+    estado terminal se omiten, así que repetir la llamada no acredita dos veces (SUP-04).
+
+    El valor es el precio congelado del tramo (`Tramo.precio`), que ya incluye el descuento de
+    la promoción (RF-24); no se recalcula. Registra `cancelado_en` y `valor_reembolsado` en
+    cada tiquete; el cambio de estado libera su silla y su documento.
+
+    Toma los locks en el orden del contrato: vuelos por id, transacciones por id y, al final,
+    el monedero del cliente dentro de `monedero.service.acreditar`. No hace commit.
+    """
+    from app.modules.monedero import service as monedero_service
+
+    momento = ahora or datetime.now(UTC)
+    ids = list(dict.fromkeys(tiquete_ids))
+    if not ids:
+        return 0
+
+    # 1) Vuelos, en orden de id, antes de bloquear las transacciones.
+    vuelo_ids = set(db.scalars(select(Tiquete.vuelo_id).where(Tiquete.id.in_(ids))))
+    _bloquear_vuelos(db, vuelo_ids)
+
+    # 2) Transacciones, en orden de id.
+    transaccion_ids = set(
+        db.scalars(
+            select(Tramo.transaccion_id)
+            .join(Tiquete, Tiquete.tramo_id == Tramo.id)
+            .where(Tiquete.id.in_(ids))
+        )
+    )
+    db.scalars(
+        select(Transaccion)
+        .where(Transaccion.id.in_(transaccion_ids))
+        .order_by(Transaccion.id)
+        .with_for_update()
+    ).all()
+
+    # 3) Tiquetes bloqueados y sus datos de cobro.
+    tiquetes = list(
+        db.scalars(
+            select(Tiquete).where(Tiquete.id.in_(ids)).order_by(Tiquete.id).with_for_update()
+        )
+    )
+    if not tiquetes:
+        return 0
+
+    datos = {
+        tiquete_id: (precio, cliente_id, codigo, transaccion_id)
+        for tiquete_id, precio, cliente_id, codigo, transaccion_id in db.execute(
+            select(
+                Tiquete.id,
+                Tramo.precio,
+                Transaccion.cliente_id,
+                Transaccion.codigo,
+                Transaccion.id,
+            )
+            .join(Tramo, Tiquete.tramo_id == Tramo.id)
+            .join(Transaccion, Tramo.transaccion_id == Transaccion.id)
+            .where(Tiquete.id.in_([tiquete.id for tiquete in tiquetes]))
+        )
+    }
+
+    totales: dict[int, dict[str, Any]] = {}
+    reembolsados = 0
+    for tiquete in tiquetes:
+        if tiquete.estado not in _ESTADOS_REEMBOLSABLES:
+            continue
+        precio, cliente_id, codigo, transaccion_id = datos[tiquete.id]
+        tiquete.estado = estado
+        tiquete.cancelado_en = momento
+        tiquete.valor_reembolsado = precio
+        reembolsados += 1
+        acumulado = totales.setdefault(
+            transaccion_id,
+            {"cliente_id": cliente_id, "codigo": codigo or "", "valor": 0},
+        )
+        acumulado["valor"] += precio
+
+    if not totales:
+        return 0
+
+    db.flush()
+    for acumulado in totales.values():
+        monedero_service.acreditar(
+            db,
+            acumulado["cliente_id"],
+            acumulado["valor"],
+            referencia=acumulado["codigo"],
+        )
+    return reembolsados
 
 
 def crear_reserva(
@@ -1280,6 +1441,193 @@ def tiquetes_activos_futuros_de_cliente(db: Session, usuario_id: int) -> list[Ti
 
     activos.sort(key=lambda tiquete: (tiquete.salida, tiquete.vuelo_id, tiquete.tipo))
     return activos
+
+
+# ---------- Check-in (HU-37 a HU-40, RF-49 a RF-54) ----------
+
+
+def tiquetes_por_codigo(db: Session, codigo: str) -> list[TiqueteDeViaje]:
+    """Tiquetes pagados de una reserva o compra, por su código (HU-37, RF-49).
+
+    Un código de una reserva pagada devuelve los tiquetes de su compra. Los tiquetes sin pagar,
+    cancelados, vencidos, reembolsados, reubicados o pendientes de decisión no salen, ni los de
+    vuelos cancelados o realizados.
+    """
+    return _tiquetes_pagados(db, func.upper(Transaccion.codigo) == _normalizar_documento(codigo))
+
+
+def tiquetes_por_documento(
+    db: Session, tipo_documento: str, numero_documento: str
+) -> list[TiqueteDeViaje]:
+    """Tiquetes pagados de un viajero, por su documento (HU-37, RF-49)."""
+    return _tiquetes_pagados(
+        db,
+        func.upper(Tiquete.tipo_documento) == _normalizar_documento(tipo_documento),
+        func.upper(Tiquete.numero_documento) == _normalizar_documento(numero_documento),
+    )
+
+
+def tiquetes_de_compra(db: Session, compra_id: int) -> list[TiqueteDeViaje]:
+    """Tiquetes pagados de una compra, para el check-in desde la cuenta (HU-37, RF-49)."""
+    return _tiquetes_pagados(db, Tramo.transaccion_id == compra_id)
+
+
+def obtener_tiquete(db: Session, tiquete_id: int) -> TiqueteDeViaje:
+    """Un tiquete pagado de un vuelo programado (HU-37, RF-49).
+
+    Lanza `TiqueteNoEncontrado` si no existe, si no está pagado o si su vuelo ya no está
+    programado. El endpoint decide si además pertenece al cliente que lo pide.
+    """
+    tiquetes = _tiquetes_pagados(db, Tiquete.id == tiquete_id)
+    if not tiquetes:
+        raise TiqueteNoEncontrado()
+    return tiquetes[0]
+
+
+def sillas_ocupadas(db: Session, vuelo_id: int) -> set[int]:
+    """Números internos de las sillas ocupadas del vuelo (HU-39, RF-54).
+
+    Incluye bloqueos y reservas, no solo ventas: una silla retenida tampoco se puede elegir.
+    Los estados terminales ya liberaron su silla.
+    """
+    return set(
+        db.scalars(
+            select(Tiquete.numero_silla).where(
+                Tiquete.vuelo_id == vuelo_id,
+                Tiquete.estado.in_(ESTADOS_TIQUETE_ACTIVOS),
+            )
+        )
+    )
+
+
+def cambiar_silla(
+    db: Session, tiquete_id: int, numero_silla: int, *, ahora: datetime | None = None
+) -> TiqueteDeViaje:
+    """Mueve un tiquete pagado a otra silla libre de su clase (RF-53, RF-54).
+
+    Solo tiquetes `comprado` de vuelos `programado`. Confirmar la misma silla no hace nada.
+    El lock de asesoría del vuelo serializa los cambios con las ventas; el índice único
+    `uq_tiquetes_vuelo_silla_activa` decide la carrera. Si otro tomó la silla, lanza
+    `SillaOcupada` y el savepoint deja el tiquete como estaba. No hace commit.
+    """
+    from app.modules.vuelos import service as vuelos_service
+
+    momento = ahora or datetime.now(UTC)
+    vuelo_id = db.scalar(select(Tiquete.vuelo_id).where(Tiquete.id == tiquete_id))
+    if vuelo_id is None:
+        raise TiqueteNoEncontrado()
+    _bloquear_vuelo(db, vuelo_id)
+
+    tiquete = db.scalar(select(Tiquete).where(Tiquete.id == tiquete_id).with_for_update())
+    if tiquete is None or tiquete.estado != "comprado":
+        raise TiqueteNoEncontrado()
+    tramo = db.get(Tramo, tiquete.tramo_id)
+    if tramo is None:
+        raise TiqueteNoEncontrado()
+    try:
+        detalle = vuelos_service.obtener_vuelo_detalle(db, vuelo_id, ahora=momento)
+    except NoEncontrado:
+        raise TiqueteNoEncontrado() from None
+    if detalle.vuelo.estado != "programado":
+        raise TiqueteNoEncontrado()
+    _validar_silla_de_la_clase(detalle.vuelo, tramo.clase, numero_silla)
+
+    if numero_silla != tiquete.numero_silla:
+        try:
+            with db.begin_nested():
+                tiquete.numero_silla = numero_silla
+                db.flush()
+        except IntegrityError as error:
+            if _restriccion_de(error) == "uq_tiquetes_vuelo_silla_activa":
+                raise SillaOcupada() from None
+            raise
+
+    return obtener_tiquete(db, tiquete_id)
+
+
+def _tiquetes_pagados(db: Session, *condiciones: Any) -> list[TiqueteDeViaje]:
+    """Tiquetes `comprado` de vuelos `programado` que cumplen las condiciones.
+
+    Las consultas del check-in no muestran reservas sin pagar, estados terminales ni vuelos
+    cancelados o realizados (HU-37, RF-49). El detalle de cada vuelo se consulta una vez.
+    """
+    from app.modules.vuelos import service as vuelos_service
+
+    filas = db.execute(
+        select(Tiquete, Tramo, Viajero, Transaccion)
+        .join(Tramo, Tiquete.tramo_id == Tramo.id)
+        .join(Viajero, Tiquete.viajero_id == Viajero.id)
+        .join(Transaccion, Tramo.transaccion_id == Transaccion.id)
+        .where(Tiquete.estado == "comprado", *condiciones)
+        .order_by(Tiquete.vuelo_id, Tiquete.numero_silla, Tiquete.id)
+    ).all()
+
+    detalles: dict[int, Any] = {}
+    tiquetes: list[TiqueteDeViaje] = []
+    for tiquete, tramo, viajero, transaccion in filas:
+        if tiquete.vuelo_id not in detalles:
+            try:
+                detalles[tiquete.vuelo_id] = vuelos_service.obtener_vuelo_detalle(
+                    db, tiquete.vuelo_id
+                )
+            except NoEncontrado:
+                detalles[tiquete.vuelo_id] = None
+        detalle = detalles[tiquete.vuelo_id]
+        if detalle is None or detalle.vuelo.estado != "programado":
+            continue
+        tiquetes.append(_a_tiquete_de_viaje(tiquete, tramo, viajero, transaccion, detalle))
+    return tiquetes
+
+
+def _a_tiquete_de_viaje(
+    tiquete: Tiquete,
+    tramo: Tramo,
+    viajero: Viajero,
+    transaccion: Transaccion,
+    detalle: Any,
+) -> TiqueteDeViaje:
+    """Forma pública del tiquete para el check-in, sin exponer los modelos."""
+    from app.modules.vuelos import service as vuelos_service
+
+    return TiqueteDeViaje(
+        id=tiquete.id,
+        transaccion_id=transaccion.id,
+        codigo=transaccion.codigo or "",
+        estado=tiquete.estado,
+        vuelo_id=tiquete.vuelo_id,
+        vuelo_codigo=detalle.vuelo.codigo,
+        origen=detalle.origen.nombre,
+        origen_zona_horaria=detalle.origen.zona_horaria,
+        destino=detalle.destino.nombre,
+        destino_zona_horaria=detalle.destino.zona_horaria,
+        salida=detalle.vuelo.salida,
+        llegada=detalle.vuelo.llegada,
+        duracion_minutos=detalle.vuelo.duracion_minutos,
+        clase=tramo.clase,
+        numero_silla=tiquete.numero_silla,
+        silla=vuelos_service.nombre_de_silla(detalle.vuelo.tipo, tramo.clase, tiquete.numero_silla),
+        precio=tramo.precio,
+        tipo_documento=viajero.tipo_documento,
+        numero_documento=viajero.numero_documento,
+        nombres=viajero.nombres,
+        apellidos=viajero.apellidos,
+        email=viajero.email,
+        telefono=viajero.telefono,
+    )
+
+
+def _validar_silla_de_la_clase(vuelo: Any, clase: Clase, numero_silla: int) -> None:
+    """RF-53: la silla nueva debe estar en la misma clase del tiquete (Apéndice A)."""
+    if clase == "primera":
+        valida = 1 <= numero_silla <= vuelo.capacidad_primera
+    else:
+        valida = (
+            vuelo.capacidad_primera
+            < numero_silla
+            <= vuelo.capacidad_primera + vuelo.capacidad_economica
+        )
+    if not valida:
+        raise SillaDeOtraClase()
 
 
 # ---------- Reglas de los viajeros (RF-31 a RF-35) ----------

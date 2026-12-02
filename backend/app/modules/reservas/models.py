@@ -6,8 +6,13 @@ clase y el precio; los `Viajero` de la transacción se vinculan a cada tramo med
 
 Las sillas y los documentos se protegen con índices únicos parciales: solo compiten los
 tiquetes activos (`bloqueado`, `reservado`, `comprado`). Así la base de datos hace cumplir
-RF-34 y RF-42 aunque dos peticiones lleguen al mismo tiempo, y un tiquete cancelado o vencido
-libera su silla y su documento.
+RF-34 y RF-42 aunque dos peticiones lleguen al mismo tiempo, y un tiquete cancelado, vencido,
+pendiente de decisión, reembolsado o reubicado libera su silla y su documento.
+
+La fuerza mayor (RF-20) deja los tiquetes vendidos en `pendiente_decision` con su plazo en
+`decidir_hasta`; al reembolsarlos o reubicarlos se guardan `cancelado_en` y
+`valor_reembolsado`, y el tiquete nuevo de una reubicación apunta al original con
+`tiquete_original_id`.
 
 Pagar una reserva (HU-27) crea una única compra (`Transaccion.reserva_id`) que repite el código
 de la reserva y recibe los tiquetes pagados: pasan al tramo copiado de la compra y conservan su
@@ -49,6 +54,7 @@ EstadoTiquete = Literal[
     "bloqueado",
     "reservado",
     "comprado",
+    "pendiente_decision",
     "cancelado",
     "vencido",
     "reembolsado",
@@ -131,6 +137,8 @@ class Transaccion(TimestampMixin, Base):
     bloqueo_hasta: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # HU-25, HU-27: hora del último pago de una compra; null mientras no se haya pagado.
     pagada_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # HU-34, HU-35, RF-45: cuándo se canceló la reserva o la compra; el histórico la muestra.
+    cancelada_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # HU-27: en la compra de una reserva, esa reserva. Única: los pagos se acumulan en una compra.
     reserva_id: Mapped[int | None] = mapped_column(ForeignKey("transacciones.id"), unique=True)
 
@@ -149,7 +157,11 @@ class Tramo(Base):
         CheckConstraint("orden BETWEEN 1 AND 2", name="orden_valido"),
         CheckConstraint("precio > 0", name="precio_positivo"),
         UniqueConstraint(
-            "transaccion_id", "orden", "clase", name="uq_tramos_transaccion_orden_clase"
+            "transaccion_id",
+            "orden",
+            "clase",
+            "vuelo_id",
+            name="uq_tramos_transaccion_orden_clase_vuelo",
         ),
     )
 
@@ -231,6 +243,8 @@ class Tiquete(TimestampMixin, Base):
         CheckConstraint("numero_silla > 0", name="silla_positiva"),
         UniqueConstraint("tramo_id", "viajero_id", name="uq_tiquetes_tramo_viajero"),
         Index("ix_tiquetes_vuelo_estado", "vuelo_id", "estado"),
+        # RF-20, RNF-18: la tarea de 48 h busca los pendientes de decisión por su plazo.
+        Index("ix_tiquetes_estado_decidir_hasta", "estado", "decidir_hasta"),
         Index(
             "uq_tiquetes_vuelo_silla_activa",
             "vuelo_id",
@@ -260,16 +274,27 @@ class Tiquete(TimestampMixin, Base):
             "bloqueado",
             "reservado",
             "comprado",
+            "pendiente_decision",
             "cancelado",
             "vencido",
             "reembolsado",
             "reubicado",
             name="estado_tiquete",
             native_enum=False,
-            length=11,
+            length=18,
             create_constraint=True,
         )
     )
     # Copia del documento del viajero, necesaria para el índice único parcial de RF-34.
     tipo_documento: Mapped[str] = mapped_column(String(2))
     numero_documento: Mapped[str] = mapped_column(String(20))
+    # RF-20, SUP-04: plazo de 48 h para decidir entre reembolso y reubicación.
+    decidir_hasta: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # RF-45: cuándo se canceló o reembolsó y cuánto se devolvió.
+    cancelado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    valor_reembolsado: Mapped[int | None] = mapped_column(Integer)
+    # HU-33: tiquete del vuelo alternativo que reemplaza a este. Único: una reubicación por
+    # tiquete original.
+    tiquete_original_id: Mapped[int | None] = mapped_column(
+        ForeignKey("tiquetes.id", ondelete="SET NULL"), unique=True
+    )

@@ -1,7 +1,7 @@
 """Restricciones de la base de datos del modelo de reservas (RF-34, RF-39, RF-42, HU-27)."""
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.security import Rol
-from app.modules.reservas.models import Tiquete, Tramo, Transaccion
+from app.modules.reservas.models import Tiquete, Tramo, Transaccion, Viajero
 from app.modules.reservas.tests.fabricas import (
     crear_compra,
     crear_tiquete,
@@ -101,6 +101,31 @@ def test_los_tiquetes_cancelados_liberan_la_silla_y_el_documento(
     )
 
 
+@pytest.mark.parametrize("estado", ["pendiente_decision", "reembolsado", "reubicado"])
+def test_rf20_los_estados_de_la_iteracion_3_liberan_silla_y_documento(
+    db: Session, crear_usuario: Callable[..., Any], estado: str
+) -> None:
+    """RF-20: pendiente de decisión, reembolsado y reubicado quedan fuera de los índices
+    únicos parciales, así que su silla y su documento pueden volver a usarse."""
+    cliente = crear_usuario(Rol.CLIENTE, nombre_usuario=f"libera_{estado[:4]}")
+    vuelo = crear_vuelo(db, salida=SALIDA)
+    compra_uno = crear_compra(db, cliente.id, vuelo, cantidad=1, numero_documento="123456")
+    tiquete_uno = _primer_tiquete(db, compra_uno.id)
+    tiquete_uno.estado = estado
+    db.flush()
+
+    compra_dos = crear_transaccion(db, cliente.id, tipo="compra", estado="pagada")
+    tramo_dos = crear_tramo(db, compra_dos, vuelo)
+    viajero = crear_viajero(db, compra_dos, numero_documento="123456")
+    crear_tiquete(
+        db,
+        tramo_dos,
+        viajero,
+        vuelo=vuelo,
+        numero_silla=tiquete_uno.numero_silla,
+    )
+
+
 def test_hu27_la_compra_de_una_reserva_comparte_su_codigo_y_es_unica(
     db: Session, crear_usuario: Callable[..., Any]
 ) -> None:
@@ -162,3 +187,50 @@ def test_hu27_la_compra_de_una_reserva_comparte_su_codigo_y_es_unica(
     with pytest.raises(IntegrityError), db.begin_nested():
         db.add(reserva_de_reserva)
         db.flush()
+
+
+def test_hu33_el_tiquete_reubicado_usa_otro_tramo_y_se_enlaza_al_original(
+    db: Session, crear_usuario: Callable[..., Any]
+) -> None:
+    """HU-33 · RF-20: el vuelo alternativo tiene su propio tramo en la misma compra y el
+    tiquete nuevo apunta al original; un original solo se reemplaza una vez."""
+    cliente = crear_usuario(Rol.CLIENTE, nombre_usuario="cliente_reubicacion")
+    original = crear_vuelo(db, salida=SALIDA)
+    alternativo = crear_vuelo(db, salida=SALIDA + timedelta(days=1))
+    compra = crear_compra(db, cliente.id, original, cantidad=1, codigo="AB23CD")
+    tiquete_original = _primer_tiquete(db, compra.id)
+    tramo_original = db.get(Tramo, tiquete_original.tramo_id)
+    assert tramo_original is not None
+
+    # Mismo orden y clase en otro vuelo: la unicidad de tramos ahora incluye el vuelo.
+    tramo_alternativo = crear_tramo(db, compra, alternativo, clase=tramo_original.clase)
+    viajero = db.get(Viajero, tiquete_original.viajero_id)
+    assert viajero is not None
+    tiquete_nuevo = crear_tiquete(
+        db,
+        tramo_alternativo,
+        viajero,
+        vuelo=alternativo,
+        tiquete_original_id=tiquete_original.id,
+    )
+    tiquete_original.estado = "reubicado"
+    db.flush()
+
+    assert tramo_alternativo.transaccion_id == compra.id
+    assert tramo_alternativo.orden == tramo_original.orden
+    assert tramo_alternativo.clase == tramo_original.clase
+    assert tiquete_nuevo.tramo_id != tiquete_original.tramo_id
+    assert tiquete_nuevo.tiquete_original_id == tiquete_original.id
+    assert compra.codigo == "AB23CD"
+
+    otro_vuelo = crear_vuelo(db, salida=SALIDA + timedelta(days=2))
+    tramo_otro = crear_tramo(db, compra, otro_vuelo, clase=tramo_original.clase)
+    otro_viajero = crear_viajero(db, compra)
+    with pytest.raises(IntegrityError), db.begin_nested():
+        crear_tiquete(
+            db,
+            tramo_otro,
+            otro_viajero,
+            vuelo=otro_vuelo,
+            tiquete_original_id=tiquete_original.id,
+        )
