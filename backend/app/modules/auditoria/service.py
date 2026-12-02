@@ -17,13 +17,15 @@ AccionAuditada = Literal[
     "vuelo.crear",
     "vuelo.editar",
     "vuelo.cancelar",
+    "vuelo.cancelar_fuerza_mayor",
     "promocion.crear",
     "administrador.crear",
     "administrador.reenviar_invitacion",
     "administrador.desactivar",
     "administrador.reactivar",
+    "muro.responder",
 ]
-EntidadAuditada = Literal["vuelo", "promocion", "usuario"]
+EntidadAuditada = Literal["vuelo", "promocion", "usuario", "mensaje_muro"]
 
 _ACCIONES_AUDITADAS = frozenset(get_args(AccionAuditada))
 _ENTIDADES_AUDITADAS = frozenset(get_args(EntidadAuditada))

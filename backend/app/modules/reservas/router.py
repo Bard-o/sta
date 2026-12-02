@@ -1,7 +1,11 @@
-"""Endpoints de reservas, compras y Mis viajes. Contrato: docs/api/iteracion-2.md (HU-24 a HU-27).
+"""Endpoints de reservas, compras y Mis viajes. Contrato: docs/api/iteracion-2.md (HU-24 a HU-27)
+y docs/api/iteracion-3.md (HU-33 a HU-36).
 
 Reservar (#118), comprar (#124), el trayecto completo (#130), pagar una reserva y Mis viajes
 (#131) ya están implementados: los endpoints validan la sesión y el rol, y delegan en el service.
+
+Los endpoints que responden NoImplementado (501) son stubs de la iteración 3: ya validan la sesión,
+el rol y el cuerpo, y su implementación llega con #181, #182, #183 y #195.
 """
 
 from datetime import date
@@ -11,10 +15,16 @@ from fastapi import APIRouter, Depends, Query, status
 
 from app.core.auth import UsuarioActual, require_role
 from app.core.db import DbSession
-from app.core.errors import respuestas_error
+from app.core.errors import NoImplementado, respuestas_error
 from app.core.security import Rol
 from app.modules.reservas import service
 from app.modules.reservas.schemas import (
+    CancelacionCompraEntrada,
+    CancelacionCompraSalida,
+    CancelacionCompraVistaPrevia,
+    DecisionCompra,
+    DecisionEntrada,
+    DecisionSalida,
     EstadoViaje,
     PaginaViajes,
     PagoReservaEntrada,
@@ -61,6 +71,22 @@ def pagar_reserva(
     return PagoReservaSalida(
         reserva=service.viaje_de(db, reserva), compra=service.viaje_de(db, compra)
     )
+
+
+@reservas.get("/{reserva_id}", response_model=Viaje, responses=respuestas_error(404))
+def obtener_reserva(reserva_id: int, usuario: Cliente, db: DbSession) -> Viaje:
+    """Detalle de una reserva del cliente, en cualquier estado (HU-36)."""
+    raise NoImplementado()
+
+
+@reservas.post(
+    "/{reserva_id}/cancelar",
+    response_model=Viaje,
+    responses=respuestas_error(404, 409),
+)
+def cancelar_reserva(reserva_id: int, usuario: Cliente, db: DbSession) -> Viaje:
+    """Cancela una reserva vigente y libera las sillas que siguen reservadas (HU-35)."""
+    raise NoImplementado()
 
 
 # ---------- Compras ----------
@@ -110,6 +136,50 @@ def soltar_compra(compra_id: int, usuario: Cliente, db: DbSession) -> None:
     """Suelta el bloqueo de una compra pendiente y libera sus sillas (HU-25)."""
     service.soltar_compra(db, usuario.id, compra_id)
     db.commit()
+
+
+@compras.get(
+    "/{compra_id}/decision", response_model=DecisionCompra, responses=respuestas_error(404)
+)
+def obtener_decision(compra_id: int, usuario: Cliente, db: DbSession) -> DecisionCompra:
+    """Tiquetes pendientes de decisión, con el motivo, el plazo y las alternativas (HU-33)."""
+    raise NoImplementado()
+
+
+@compras.post(
+    "/{compra_id}/decision",
+    response_model=DecisionSalida,
+    responses=respuestas_error(404, 409),
+)
+def decidir_reembolso_o_reubicacion(
+    compra_id: int, datos: DecisionEntrada, usuario: Cliente, db: DbSession
+) -> DecisionSalida:
+    """Reembolsa o reubica cada tiquete pendiente, todo o nada (HU-33, RF-21, RNF-17)."""
+    raise NoImplementado()
+
+
+@compras.get(
+    "/{compra_id}/cancelacion",
+    response_model=CancelacionCompraVistaPrevia,
+    responses=respuestas_error(404, 409),
+)
+def previsualizar_cancelacion_compra(
+    compra_id: int, usuario: Cliente, db: DbSession
+) -> CancelacionCompraVistaPrevia:
+    """Tiquetes cancelables de una compra pagada, el límite y el valor a reembolsar (HU-34)."""
+    raise NoImplementado()
+
+
+@compras.post(
+    "/{compra_id}/cancelar",
+    response_model=CancelacionCompraSalida,
+    responses=respuestas_error(404, 409),
+)
+def cancelar_compra(
+    compra_id: int, datos: CancelacionCompraEntrada, usuario: Cliente, db: DbSession
+) -> CancelacionCompraSalida:
+    """Cancela los tiquetes elegidos y reembolsa su valor, todo o nada (HU-34, RF-43, RNF-17)."""
+    raise NoImplementado()
 
 
 # ---------- Mis viajes ----------

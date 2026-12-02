@@ -39,3 +39,9 @@ export function fechasEntre(desde: string, hasta: string): string[] {
   }
   return fechas;
 }
+
+/** Instante en que cargan los mocks (iteración 3): los datos «relativos» se miden desde aquí. */
+export const CARGA = new Date();
+
+/** ISO 8601 a `minutos` de la carga de los mocks (negativo: antes). */
+export const desdeCarga = (minutos: number) => aIso(sumarMinutos(CARGA, minutos));

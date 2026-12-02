@@ -15,6 +15,8 @@ TipoVuelo = Literal["nacional", "internacional"]
 EstadoVuelo = Literal["programado", "realizado", "cancelado"]
 EstadoPromocion = Literal["programada", "vigente", "vencida", "agotada", "cancelada"]
 DiaSemana = Literal["lun", "mar", "mie", "jue", "vie", "sab", "dom"]
+# RF-20: catálogo del motivo de una cancelación por fuerza mayor (select del wireframe S10).
+MotivoFuerzaMayor = Literal["desastre_natural", "protesta", "huelga", "obstruccion_pista", "otro"]
 
 CodigoCiudad = Annotated[str, Field(pattern=r"^[A-Z]{3}$", description="Código de aeropuerto.")]
 Precio = Annotated[int, Field(gt=0, description="COP, entero.")]
@@ -205,6 +207,45 @@ class PasajerosVueloSalida(BaseModel):
     vuelo: Vuelo
     ocupacion: Ocupacion
     pasajeros: list[PasajeroVuelo]
+
+
+# ---------- Fuerza mayor (HU-32) ----------
+
+
+class FuerzaMayorEntrada(BaseModel):
+    """HU-32, RF-20. El detalle es obligatorio con el motivo «otro»."""
+
+    motivo: MotivoFuerzaMayor
+    detalle: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Texto para los pasajeros. Obligatorio con el motivo «otro».",
+    )
+
+
+class FuerzaMayorVistaPrevia(BaseModel):
+    """Lo que pasaría al cancelar por fuerza mayor, sin guardar nada (wireframe S10)."""
+
+    vuelo: Vuelo
+    tiquetes_afectados: int = Field(
+        description="Tiquetes comprados que pasan a «pendiente de decisión»."
+    )
+    reservas_anuladas: int = Field(
+        description="Reservas vigentes y compras sin pagar que se anulan."
+    )
+    plazo_horas: int = Field(
+        description="Plazo del cliente para decidir: 48 horas (RF-20, RNF-23)."
+    )
+    decidir_hasta: datetime = Field(description="UTC. Fin del plazo si se cancela ahora.")
+
+
+class FuerzaMayorSalida(BaseModel):
+    vuelo: VueloAdmin
+    motivo: MotivoFuerzaMayor
+    detalle: str | None
+    tiquetes_afectados: int
+    reservas_anuladas: int
+    decidir_hasta: datetime = Field(description="UTC. Cancelación más 48 horas (RF-20).")
 
 
 # ---------- Promociones (HU-17) ----------

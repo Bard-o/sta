@@ -17,6 +17,37 @@ export type SeleccionGuardada = {
   agregada_en: string;
 };
 
+/** Lo que no tiene un tiquete que nunca pasó por una cancelación ni un check-in (iteración 3). */
+export const SIN_HISTORIA_TIQUETE = {
+  decidir_hasta: null,
+  cancelado_en: null,
+  valor_reembolsado: null,
+  tiquete_original_id: null,
+  checkin: false,
+} satisfies Pick<
+  Schemas["TiqueteViaje"],
+  "decidir_hasta" | "cancelado_en" | "valor_reembolsado" | "tiquete_original_id" | "checkin"
+>;
+
+/** Ninguna acción disponible: `aViaje` (estado.ts) las recalcula en cada lectura (HU-36). */
+export const SIN_ACCIONES: Schemas["AccionesViaje"] = {
+  pagar: false,
+  cancelar: false,
+  cancelar_hasta: null,
+  decidir: false,
+  decidir_hasta: null,
+  checkin: false,
+  checkin_abre_en: null,
+  cambiar_silla: false,
+};
+
+/** Lo que no tiene un viaje que nunca se canceló ni se reembolsó (iteración 3). */
+export const SIN_HISTORIA_VIAJE = {
+  cancelada_en: null,
+  total_reembolsado: 0,
+  acciones: SIN_ACCIONES,
+} satisfies Pick<Schemas["Viaje"], "cancelada_en" | "total_reembolsado" | "acciones">;
+
 export const LAURA_ID = 12;
 const AHORA = new Date();
 const hace = (minutos: number) => aIso(sumarMinutos(AHORA, -minutos));
@@ -148,6 +179,7 @@ function armarViaje(d: {
     ...v.persona,
     id: v.id,
     tiquetes: v.sillas.map(([numero, silla], tramo) => ({
+      ...SIN_HISTORIA_TIQUETE,
       id: v.id * 10 + tramo,
       tramo,
       clase: d.clase,
@@ -172,7 +204,8 @@ function armarViaje(d: {
     pagada_en: d.pagada_en ?? null,
     total: tiquetes.reduce((s, t) => s + t.precio, 0),
     total_pendiente: pendientes.reduce((s, t) => s + t.precio, 0),
-    tramos: [{ vuelo: vueloViaje(vuelo) }],
+    ...structuredClone(SIN_HISTORIA_VIAJE),
+    tramos: [{ vuelo: vueloViaje(vuelo), orden: 0, reemplaza_tramo: null }],
     viajeros,
   };
 }

@@ -74,6 +74,11 @@ const viajero = (
     numero_silla: 1,
     precio,
     estado: "bloqueado" as const,
+    decidir_hasta: null,
+    cancelado_en: null,
+    valor_reembolsado: null,
+    tiquete_original_id: null,
+    checkin: false,
   })),
 });
 
@@ -93,7 +98,7 @@ const compra = (cambios: Partial<Compra> = {}): Compra =>
     pagada_en: null,
     total: 800_000,
     total_pendiente: 800_000,
-    tramos: [{ vuelo: VUELO_160 }],
+    tramos: [{ vuelo: VUELO_160, orden: 0, reemplaza_tramo: null }],
     viajeros: [
       viajero(1, "Laura", "Gómez", [[0, "18C", 400_000]]),
       viajero(2, "Marta", "Ríos", [[0, "18D", 400_000]]),
@@ -345,7 +350,10 @@ describe("S18 · Pago con monedero (HU-25, HU-26)", () => {
         body: compra({
           total: 3_400_000,
           total_pendiente: 3_400_000,
-          tramos: [{ vuelo: VUELO_101 }, { vuelo: VUELO_132 }],
+          tramos: [
+            { vuelo: VUELO_101, orden: 0, reemplaza_tramo: null },
+            { vuelo: VUELO_132, orden: 1, reemplaza_tramo: null },
+          ],
           viajeros: [
             viajero(1, "Laura", "Gómez", [
               [0, "12A", 1_650_000],

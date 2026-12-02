@@ -12,6 +12,7 @@ import {
   tipoDeRuta,
 } from "../datos";
 import {
+  comprasPagadas,
   conPromociones,
   db,
   error,
@@ -19,10 +20,13 @@ import {
   nuevoId,
   paginar,
   publicarNoticia,
+  recalcularEstado,
+  soltar,
   vueloBase,
   vueloDetalle,
 } from "../estado";
 import { http } from "../http";
+import { MOTIVOS_FUERZA_MAYOR, PLAZO_DECISION_H } from "../reglas";
 import { aIso, fechasEntre, localAUtc, sumarMinutos } from "../tiempo";
 
 type VueloEntrada = Schemas["VueloEntrada"];
@@ -39,6 +43,9 @@ const DIAS: Schemas["SerieVuelosEntrada"]["dias_semana"] = [
 ];
 
 const noEncontrado = () => error(404, "no_encontrado", "El vuelo no existe.");
+/** HU-32: solo se cancela por fuerza mayor un vuelo programado que todavía no salió. */
+const sinSalir = (v: Schemas["VueloAdmin"]) =>
+  v.estado === "programado" && Date.parse(v.salida) > Date.now();
 const cerrado = () =>
   error(409, "vuelo_cerrado", "El vuelo ya salió, se realizó o está cancelado.");
 
@@ -305,6 +312,113 @@ export const vuelosHandlers = [
       }
     }
     return response(200).json({ vuelo: conPromociones(vuelo), reservas_anuladas });
+  }),
+
+  // HU-32 (docs/api/iteracion-3.md). STA-00135 tiene 42 tiquetes y 1 reserva; STA-00012 y STA-00044
+  // responden vuelo_cerrado.
+  http.get("/api/v1/vuelos/{vuelo_id}/fuerza-mayor", ({ params, response }) => {
+    const bloqueo = exigirRol(["admin"]);
+    if (bloqueo) return response.untyped(bloqueo);
+    const vuelo = db.vuelos.find((v) => v.id === Number(params.vuelo_id));
+    if (!vuelo) return response.untyped(noEncontrado());
+    if (!sinSalir(vuelo)) return response.untyped(cerrado());
+    return response(200).json({
+      vuelo: vueloBase(vuelo),
+      tiquetes_afectados: vuelo.tiquetes_vendidos,
+      reservas_anuladas: vuelo.reservas_activas,
+      plazo_horas: PLAZO_DECISION_H,
+      decidir_hasta: aIso(sumarMinutos(new Date(), PLAZO_DECISION_H * 60)),
+    });
+  }),
+
+  http.post("/api/v1/vuelos/{vuelo_id}/fuerza-mayor", async ({ params, request, response }) => {
+    const bloqueo = exigirRol(["admin"]);
+    if (bloqueo) return response.untyped(bloqueo);
+    const datos = await request.json();
+    const motivo = datos.motivo as string | undefined;
+    if (!motivo || !(motivo in MOTIVOS_FUERZA_MAYOR)) {
+      return response.untyped(
+        error(422, "datos_invalidos", "Revisa los campos marcados.", {
+          motivo: motivo ? "No es una opción válida." : "Este campo es obligatorio.",
+        }),
+      );
+    }
+    const detalle = datos.detalle?.trim() ? datos.detalle : null;
+    if (detalle && detalle.length > 500) {
+      return response.untyped(
+        error(422, "datos_invalidos", "Revisa los campos marcados.", {
+          detalle: "Es demasiado largo.",
+        }),
+      );
+    }
+    const vuelo = db.vuelos.find((v) => v.id === Number(params.vuelo_id));
+    if (!vuelo) return response.untyped(noEncontrado());
+    if (!sinSalir(vuelo)) return response.untyped(cerrado());
+    if (motivo === "otro" && !detalle) {
+      return response.untyped(
+        error(422, "datos_invalidos", "Revisa los campos marcados.", {
+          detalle: "Describe el motivo para los pasajeros.",
+        }),
+      );
+    }
+
+    const ahora = new Date();
+    const decidir_hasta = aIso(sumarMinutos(ahora, PLAZO_DECISION_H * 60));
+    const tiquetes_afectados = vuelo.tiquetes_vendidos;
+    const reservas_anuladas = vuelo.reservas_activas;
+    // Los tiquetes comprados pasan a «pendiente de decisión»; el plazo corre desde ahora.
+    for (const compra of comprasPagadas()) {
+      for (const viajero of compra.viajeros) {
+        for (const t of viajero.tiquetes) {
+          if (t.estado === "comprado" && compra.tramos[t.tramo].vuelo.id === vuelo.id) {
+            Object.assign(t, { estado: "pendiente_decision", decidir_hasta });
+          }
+        }
+      }
+      recalcularEstado(compra);
+    }
+    // Las reservas vigentes y las compras sin pagar del vuelo se anulan.
+    for (const v of db.viajes) {
+      if (!v.tramos.some((t) => t.vuelo.id === vuelo.id)) continue;
+      if (v.tipo === "reserva" && v.estado === "vigente") {
+        soltar(v, "reservado", "cancelado", "cancelada");
+        v.cancelada_en = aIso(ahora);
+      }
+      if (v.tipo === "compra" && v.estado === "pendiente") {
+        soltar(v, "bloqueado", "cancelado", "cancelada");
+        v.cancelada_en = aIso(ahora);
+      }
+    }
+    db.fuerzaMayor[vuelo.id] = {
+      motivo: motivo as keyof typeof MOTIVOS_FUERZA_MAYOR,
+      detalle,
+      cancelado_en: aIso(ahora),
+    };
+    const { primera, economica } = vuelo.ocupacion;
+    Object.assign(vuelo, {
+      estado: "cancelado",
+      reservas_activas: 0,
+      editable: false,
+      cancelable: false,
+      motivo_no_editable: "El vuelo ya se realizó o está cancelado.",
+    });
+    for (const c of [primera, economica]) {
+      c.reservadas = 0;
+      c.disponibles = c.capacidad - c.vendidas;
+    }
+    for (const p of db.promociones) {
+      if (p.vuelo_id === vuelo.id && (p.estado === "vigente" || p.estado === "programada")) {
+        p.estado = "cancelada";
+      }
+    }
+    return response(200).json({
+      vuelo: conPromociones(vuelo),
+      motivo: db.fuerzaMayor[vuelo.id].motivo,
+      detalle,
+      tiquetes_afectados,
+      reservas_anuladas,
+      decidir_hasta,
+    });
   }),
 
   http.get("/api/v1/vuelos/{vuelo_id}/pasajeros", ({ params, response }) => {

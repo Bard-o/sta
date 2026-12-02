@@ -4,16 +4,28 @@ import { CONTRASENA_MOCK } from "./datos";
 import { db } from "./estado";
 
 /** Resuelve la petición con los handlers de MSW, sin red ni service worker. */
-async function api(metodo: string, ruta: string, cuerpo?: unknown) {
+async function api(
+  metodo: string,
+  ruta: string,
+  cuerpo?: unknown,
+  encabezados: Record<string, string> = {},
+) {
   const request = new Request(new URL(ruta, window.location.origin), {
     method: metodo,
-    headers: cuerpo === undefined ? {} : { "Content-Type": "application/json" },
+    headers: {
+      ...(cuerpo === undefined ? {} : { "Content-Type": "application/json" }),
+      ...encabezados,
+    },
     body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
   });
   const respuesta = await getResponse(handlers, request);
   if (!respuesta) throw new Error(`Sin handler: ${metodo} ${ruta}`);
   const texto = await respuesta.text();
-  return { status: respuesta.status, body: texto ? JSON.parse(texto) : undefined };
+  return {
+    status: respuesta.status,
+    headers: respuesta.headers,
+    body: texto ? JSON.parse(texto) : undefined,
+  };
 }
 
 const entrar = (usuario: string) =>
@@ -660,5 +672,736 @@ describe("API simulada de la iteración 2 (MSW)", () => {
       "/api/v1/monedero/movimientos?desde=2026-10-01&hasta=2026-09-01",
     );
     expect(body.error.codigo).toBe("rango_invalido");
+  });
+});
+
+// Iteración 3 (docs/api/iteracion-3.md). Los tests comparten el estado de los mocks y van en el
+// orden que no pisa los datos: cada uno usa sus propios viajes y compara saldos de forma relativa.
+const saldo = async () => (await api("GET", "/api/v1/monedero")).body.saldo as number;
+const CABECERA = "X-Acceso-Checkin";
+
+type MensajeItem = {
+  id: number;
+  estado: string;
+  texto: string;
+  respuestas: { administrador: { nombre: string } }[];
+  cliente: { id: number };
+};
+type VueloCheckin = {
+  vuelo: { id: number; codigo: string };
+  ventana: { estado: string };
+  tiquetes: {
+    id: number;
+    codigo_reserva: string | null;
+    documento_enmascarado: string;
+    checkin: boolean;
+  }[];
+};
+
+describe("API simulada de la iteración 3 (MSW)", () => {
+  it("el muro es del cliente y guarda el texto tal cual (HU-41)", async () => {
+    expect((await api("GET", "/api/v1/muro")).status).toBe(401);
+    await entrar("cruiz");
+    expect((await api("GET", "/api/v1/muro")).status).toBe(403);
+
+    await entrar("lauragomez");
+    const muro = await api("GET", "/api/v1/muro");
+    expect((muro.body.items as MensajeItem[]).map((m) => m.id)).toEqual([303, 302, 301]);
+    expect(muro.body.items[2]).toMatchObject({ estado: "respondido" });
+    expect(muro.body.items[2].respuestas).toHaveLength(2);
+    expect(muro.body.items[0].texto).toContain("<script>");
+
+    const vacio = await api("POST", "/api/v1/muro/mensajes", { tipo: "queja", texto: "   " });
+    expect(vacio.status).toBe(422);
+    expect(vacio.body.error.campos.texto).toBe("Este campo es obligatorio.");
+    const largo = await api("POST", "/api/v1/muro/mensajes", {
+      tipo: "queja",
+      texto: "a".repeat(2001),
+    });
+    expect(largo.body.error.campos.texto).toBe("Es demasiado largo.");
+    const sinTipo = await api("POST", "/api/v1/muro/mensajes", { texto: "Hola" });
+    expect(sinTipo.body.error.campos.tipo).toBe("Este campo es obligatorio.");
+
+    const texto = "  <b>Hola</b> & chao  ";
+    const nuevo = await api("POST", "/api/v1/muro/mensajes", { tipo: "peticion", texto });
+    expect(nuevo.status).toBe(201);
+    expect(nuevo.body).toMatchObject({ estado: "sin_responder", respuestas: [], texto });
+    expect((await api("GET", "/api/v1/muro")).body.items[0].id).toBe(nuevo.body.id);
+
+    await entrar("sofiamarin");
+    expect((await api("GET", "/api/v1/muro")).body).toMatchObject({ items: [], total: 0 });
+  });
+
+  it("la bandeja ordena los sin responder primero y filtra sin cambiar su conteo (HU-42)", async () => {
+    expect((await api("GET", "/api/v1/muros/mensajes")).status).toBe(401);
+    await entrar("lauragomez");
+    expect((await api("GET", "/api/v1/muros/mensajes")).status).toBe(403);
+    await entrar("root");
+    expect((await api("GET", "/api/v1/muros/mensajes")).status).toBe(403);
+
+    await entrar("cruiz");
+    const bandeja = await api("GET", "/api/v1/muros/mensajes?por_pagina=100");
+    const items = bandeja.body.items as MensajeItem[];
+    // 4 de los seed y el mensaje que acaba de escribir Laura.
+    expect(bandeja.body.sin_responder).toBe(5);
+    expect(items.slice(0, 5).every((m) => m.estado === "sin_responder")).toBe(true);
+    expect(items.slice(5).every((m) => m.estado === "respondido")).toBe(true);
+    expect(items.map((m) => m.id)).toEqual(expect.arrayContaining([301, 303, 304, 305, 306]));
+
+    const respondidos = await api("GET", "/api/v1/muros/mensajes?estado=respondido");
+    expect((respondidos.body.items as MensajeItem[]).map((m) => m.id)).toEqual([301, 306]);
+    expect(respondidos.body.sin_responder).toBe(5); // no depende de `estado`
+    const dePedro = await api("GET", "/api/v1/muros/mensajes?cliente_id=13");
+    expect((dePedro.body.items as MensajeItem[]).map((m) => m.id)).toEqual([304]);
+    expect(dePedro.body.sin_responder).toBe(1);
+    const unDia = await api("GET", "/api/v1/muros/mensajes?desde=2026-10-01&hasta=2026-10-01");
+    expect((unDia.body.items as MensajeItem[]).map((m) => m.id)).toEqual([303]);
+    const rango = await api("GET", "/api/v1/muros/mensajes?desde=2026-10-02&hasta=2026-10-01");
+    expect(rango.body.error).toMatchObject({ codigo: "rango_invalido" });
+    expect(rango.body.error.campos.hasta).toBeDefined();
+
+    const muro = await api("GET", "/api/v1/muros/clientes/12");
+    expect(muro.body.cliente).toMatchObject({ nombre_usuario: "lauragomez" });
+    expect((await api("GET", "/api/v1/muros/clientes/14")).body.items).toEqual([]);
+    expect((await api("GET", "/api/v1/muros/clientes/999")).status).toBe(404);
+  });
+
+  it("un administrador responde y un mensaje respondido recibe otra respuesta (HU-43)", async () => {
+    await entrar("cruiz");
+    const vacia = await api("POST", "/api/v1/muros/mensajes/304/respuestas", { texto: "  " });
+    expect(vacia.body.error.campos.texto).toBe("Este campo es obligatorio.");
+    expect(
+      (await api("POST", "/api/v1/muros/mensajes/9999/respuestas", { texto: "Hola" })).status,
+    ).toBe(404);
+
+    const primera = await api("POST", "/api/v1/muros/mensajes/304/respuestas", {
+      texto: "Con una autorización de los padres puede viajar solo.",
+    });
+    expect(primera.status).toBe(201);
+    expect(primera.body).toMatchObject({ estado: "respondido" });
+    expect(primera.body.respuestas[0].administrador).toMatchObject({
+      id: 3,
+      nombre: "Carlos Ruiz",
+    });
+
+    // Responder uno ya respondido agrega otra respuesta; no hay endpoint para editar ni borrar.
+    const otra = await api("POST", "/api/v1/muros/mensajes/301/respuestas", { texto: "Gracias." });
+    expect(otra.body.respuestas).toHaveLength(3);
+    const bandeja = await api("GET", "/api/v1/muros/mensajes");
+    expect(bandeja.body.sin_responder).toBe(4);
+
+    await entrar("lauragomez");
+    const muro = (await api("GET", "/api/v1/muro")).body.items as MensajeItem[];
+    expect(muro.find((m) => m.id === 301)?.respuestas).toHaveLength(3);
+  });
+
+  it("un cliente que se registra y escribe aparece con su nombre en la bandeja (HU-41, HU-42)", async () => {
+    const registro = await api("POST", "/api/v1/usuarios/registro", {
+      tipo_documento: "CC",
+      numero_documento: "1088777000",
+      nombres: "Valentina",
+      apellidos: "Soto Peña",
+      fecha_nacimiento: "1999-02-03",
+      lugar_nacimiento: { pais: "CO", municipio: "66001", ciudad: null },
+      direccion_facturacion: "Calle 1 # 2-3",
+      genero: "femenino",
+      email: "valentina.soto@correo.co",
+      telefono: "3101234567",
+      nombre_usuario: "valentinasoto",
+      contrasena: "Clave1234",
+      acepta_politica: true,
+    });
+    expect(registro.status).toBe(201);
+    // El registro ya inicia la sesión de la cliente nueva.
+    const mensaje = await api("POST", "/api/v1/muro/mensajes", { tipo: "queja", texto: "Hola" });
+    expect(mensaje.status).toBe(201);
+
+    await entrar("cruiz");
+    const id = registro.body.id as number;
+    const bandeja = await api("GET", `/api/v1/muros/mensajes?cliente_id=${id}`);
+    expect(bandeja.body.items[0].cliente).toEqual({
+      id,
+      nombre: "Valentina Soto Peña",
+      nombre_usuario: "valentinasoto",
+    });
+    const muro = await api("GET", `/api/v1/muros/clientes/${id}`);
+    expect(muro.body.cliente.nombre).toBe("Valentina Soto Peña");
+    expect(muro.body.items).toHaveLength(1);
+  });
+
+  it("consulta el check-in sin sesión, con código o con documento, sin exponer más de la cuenta (HU-37)", async () => {
+    const consultar = (cuerpo: unknown) => api("POST", "/api/v1/checkin/consultas", cuerpo);
+
+    const abierta = await consultar({ codigo: "t3k9we" });
+    expect(abierta.status).toBe(200);
+    expect(abierta.body.acceso).toMatch(/^acceso-\d+$/);
+    const vuelo = (abierta.body.vuelos as VueloCheckin[])[0];
+    expect(vuelo.vuelo.codigo).toBe("STA-00213");
+    expect(vuelo.ventana.estado).toBe("abierta");
+    expect(vuelo.tiquetes).toHaveLength(5);
+    expect(vuelo.tiquetes[0]).toMatchObject({
+      id: 91610,
+      codigo_reserva: "T3K9WE",
+      documento_enmascarado: "****5921",
+    });
+    // Nunca el documento completo, el correo, el teléfono ni la fecha de nacimiento.
+    const texto = JSON.stringify(abierta.body);
+    for (const privado of ["1088345921", "laura.gomez", "310 555", "1995-03-14"]) {
+      expect(texto).not.toContain(privado);
+    }
+
+    const estados = async (codigo: string) =>
+      ((await consultar({ codigo })).body.vuelos as VueloCheckin[]).map((v) => v.ventana.estado);
+    expect(await estados("M2Z6RD")).toEqual(["por_abrir", "por_abrir"]);
+    expect(await estados("V6N4JA")).toEqual(["por_abrir"]);
+    expect(await estados("Q4W8ZT")).toEqual(["cerrada"]);
+
+    // Por documento, solo los tiquetes con la ventana abierta (RF-50).
+    for (const numero of ["1088345921", "42118907"]) {
+      const porDocumento = await consultar({ tipo_documento: "CC", numero_documento: numero });
+      const vuelos = (porDocumento.body.vuelos as VueloCheckin[]).map((v) => v.vuelo.id);
+      expect(vuelos).toContain(213);
+      // RNF-11: por documento no se devuelve el código de reserva de la compra.
+      const codigos = (porDocumento.body.vuelos as VueloCheckin[]).flatMap((v) =>
+        v.tiquetes.map((t) => t.codigo_reserva),
+      );
+      expect(codigos.every((codigo) => codigo === null)).toBe(true);
+      expect(
+        (porDocumento.body.vuelos as VueloCheckin[]).every((v) => v.ventana.estado === "abierta"),
+      ).toBe(true);
+    }
+
+    // Código inexistente y documento sin tiquetes: la misma respuesta.
+    const sinCodigo = await consultar({ codigo: "ZZZZZZ" });
+    const sinDocumento = await consultar({ tipo_documento: "CC", numero_documento: "1088765432" });
+    expect(sinCodigo.status).toBe(404);
+    expect(sinCodigo.body.error.codigo).toBe("sin_tiquetes_para_checkin");
+    expect(sinDocumento.body).toEqual(sinCodigo.body);
+
+    const ambos = await consultar({
+      codigo: "T3K9WE",
+      tipo_documento: "CC",
+      numero_documento: "1",
+    });
+    expect(ambos.body.error.campos.codigo).toBeDefined();
+    expect((await consultar({})).status).toBe(422);
+
+    // Apéndice B: administrador y root no hacen check-in rápido.
+    await entrar("cruiz");
+    expect((await consultar({ codigo: "T3K9WE" })).status).toBe(403);
+    await entrar("root");
+    expect((await consultar({ codigo: "T3K9WE" })).status).toBe(403);
+  });
+
+  it("confirma el check-in con el acceso de la consulta y devuelve el pasabordo (HU-37)", async () => {
+    const consulta = await api("POST", "/api/v1/checkin/consultas", { codigo: "T3K9WE" });
+    const acceso = { [CABECERA]: consulta.body.acceso as string };
+    const confirmar = (ids: number[], encabezados: Record<string, string> = acceso) =>
+      api("POST", "/api/v1/checkin/confirmaciones", { tiquete_ids: ids }, encabezados);
+
+    expect((await confirmar([91630], {})).status).toBe(422);
+    const vencido = await confirmar([91630], { [CABECERA]: "vencido" });
+    expect(vencido.status).toBe(403);
+    expect(vencido.body.error.codigo).toBe("acceso_vencido");
+    expect((await confirmar([91310])).body.error.campos.tiquete_ids).toBe(
+      "Elige viajeros de tu consulta con el check-in pendiente.",
+    );
+    expect((await confirmar([91610])).body.error.codigo).toBe("tiquete_con_checkin");
+
+    const hecho = await confirmar([91630]);
+    expect(hecho.status).toBe(200);
+    expect(hecho.body.pasabordos[0]).toMatchObject({
+      tiquete_id: 91630,
+      numero_documento: "1088902114",
+      correo_enmascarado: "l****@correo.co",
+      qr: "T3K9WE|TI|1088902114|STA-00213",
+    });
+    expect(hecho.body.pasabordos[0].qr_imagen).toMatch(/^data:image\//);
+    expect((await confirmar([91630])).body.error.codigo).toBe("tiquete_con_checkin");
+
+    // Ventana por abrir y ventana cerrada: el mensaje dice cuándo abre o cuándo cerró.
+    const porAbrir = await api("POST", "/api/v1/checkin/consultas", { codigo: "V6N4JA" });
+    const cerrado = await api("POST", "/api/v1/checkin/consultas", { codigo: "Q4W8ZT" });
+    const abre = await confirmar([92110], { [CABECERA]: porAbrir.body.acceso });
+    expect(abre.body.error).toMatchObject({ codigo: "checkin_cerrado" });
+    expect(abre.body.error.mensaje).toMatch(
+      /^El check-in de STA-00214 abre el \d{2}\/\d{2}\/\d{4} a las \d{2}:\d{2}\.$/,
+    );
+    const cerro = await confirmar([91510], { [CABECERA]: cerrado.body.acceso });
+    expect(cerro.body.error.mensaje).toMatch(/^El check-in de STA-00210 cerró el /);
+  });
+
+  it("limita las consultas fallidas por IP y bloquea con Retry-After (RNF-13)", async () => {
+    db.consultasFallidas.length = 0;
+    const bloqueada = await api("POST", "/api/v1/checkin/consultas", { codigo: "BLQ429" });
+    expect(bloqueada.status).toBe(429);
+    expect(bloqueada.body.error.codigo).toBe("demasiados_intentos");
+    expect(bloqueada.headers.get("Retry-After")).toBe("600");
+
+    for (let i = 0; i < 10; i++) {
+      expect((await api("POST", "/api/v1/checkin/consultas", { codigo: "ZZZZZZ" })).status).toBe(
+        404,
+      );
+    }
+    const onceava = await api("POST", "/api/v1/checkin/consultas", { codigo: "T3K9WE" });
+    expect(onceava.status).toBe(429);
+    expect(Number(onceava.headers.get("Retry-After"))).toBeGreaterThan(0);
+    db.consultasFallidas.length = 0;
+  });
+
+  it("hace el check-in desde la cuenta y reenvía el pasabordo solo si ya lo hay (HU-38, HU-40)", async () => {
+    expect((await api("GET", "/api/v1/checkin/compras/916")).status).toBe(401);
+    await entrar("sofiamarin");
+    expect((await api("GET", "/api/v1/checkin/compras/916")).status).toBe(404);
+
+    await entrar("lauragomez");
+    const compra = await api("GET", "/api/v1/checkin/compras/916");
+    expect(compra.body).toMatchObject({ compra_id: 916, codigo: "T3K9WE" });
+    const tiquetes = (compra.body.vuelos as VueloCheckin[])[0].tiquetes;
+    expect(tiquetes.find((t) => t.id === 91610)?.checkin).toBe(true);
+    expect(tiquetes[0].codigo_reserva).toBe("T3K9WE");
+    expect(tiquetes.find((t) => t.id === 91620)?.checkin).toBe(false);
+    expect((await api("GET", "/api/v1/checkin/compras/902")).status).toBe(404); // sin pagar
+
+    const reenvio = await api("POST", "/api/v1/checkin/tiquetes/91610/reenviar");
+    expect(reenvio.body).toEqual({ tiquete_id: 91610, correo_enmascarado: "l****@correo.co" });
+    const sinCheckin = await api("POST", "/api/v1/checkin/tiquetes/91640/reenviar");
+    expect(sinCheckin.status).toBe(409);
+    expect(sinCheckin.body.error.codigo).toBe("sin_checkin");
+    expect((await api("POST", "/api/v1/checkin/tiquetes/1/reenviar")).status).toBe(404);
+
+    const lucia = await api("POST", "/api/v1/checkin/compras/916", { tiquete_ids: [91650] });
+    expect(lucia.status).toBe(200);
+    expect(lucia.body.pasabordos[0]).toMatchObject({ tiquete_id: 91650, silla: "19D" });
+    const repetido = await api("POST", "/api/v1/checkin/compras/916", { tiquete_ids: [91650] });
+    expect(repetido.body.error.codigo).toBe("tiquete_con_checkin");
+    const cerrada = await api("POST", "/api/v1/checkin/compras/921", { tiquete_ids: [92110] });
+    expect(cerrada.status).toBe(409);
+    expect(cerrada.body.error.codigo).toBe("checkin_cerrado");
+  });
+
+  it("muestra el mapa y cambia la silla una sola vez; confirmar no gasta el cambio (HU-39)", async () => {
+    const mapa = "/api/v1/checkin/tiquetes/91620/sillas";
+    expect((await api("GET", mapa)).status).toBe(401);
+    expect((await api("GET", mapa, undefined, { [CABECERA]: "vencido" })).body.error.codigo).toBe(
+      "acceso_vencido",
+    );
+    await entrar("cruiz");
+    expect((await api("GET", mapa, undefined, { [CABECERA]: "acceso-1" })).status).toBe(403);
+    sessionStorage.clear();
+
+    // El visitante con el acceso de su consulta ve el mapa de su tiquete, y solo el suyo.
+    const consulta = await api("POST", "/api/v1/checkin/consultas", { codigo: "T3K9WE" });
+    const acceso = { [CABECERA]: consulta.body.acceso as string };
+    const vista = await api("GET", mapa, undefined, acceso);
+    expect(vista.body).toMatchObject({
+      tiquete_id: 91620,
+      clase: "economica",
+      silla_actual: { silla: "18D", numero_silla: 89 },
+      cambio_disponible: true,
+      checkin: false,
+    });
+    const ocupadas = (vista.body.ocupadas as { numero_silla: number }[]).map((s) => s.numero_silla);
+    expect(ocupadas).toEqual(expect.arrayContaining([1, 26, 88, 90]));
+    expect(ocupadas).not.toContain(89); // la actual no sale
+    expect(ocupadas).not.toContain(41); // la disputada se ve libre
+    expect(
+      (await api("GET", "/api/v1/checkin/tiquetes/92110/sillas", undefined, acceso)).status,
+    ).toBe(404);
+
+    // La 41 (9A) se la lleva otro viajero mientras se elige.
+    const silla = "/api/v1/checkin/tiquetes/91620/silla";
+    const tomada = await api("POST", silla, { numero_silla: 41 }, acceso);
+    expect(tomada.status).toBe(409);
+    expect(tomada.body.error.codigo).toBe("silla_ocupada");
+    const despues = await api("GET", mapa, undefined, acceso);
+    expect(
+      (despues.body.ocupadas as { numero_silla: number }[]).map((s) => s.numero_silla),
+    ).toContain(41);
+
+    await entrar("lauragomez");
+    const otraClase = await api("POST", silla, { numero_silla: 3 });
+    expect(otraClase.status).toBe(422);
+    expect(otraClase.body.error.codigo).toBe("silla_de_otra_clase");
+    const confirmada = await api("POST", silla, { numero_silla: 89 });
+    expect(confirmada.body).toMatchObject({ cambiada: false, cambio_disponible: true });
+    // El acceso se valida antes que el cuerpo: vencido con un cuerpo inválido es 403, no 422.
+    const vencidoConCuerpoMalo = await api(
+      "POST",
+      silla,
+      { numero_silla: 999 },
+      { [CABECERA]: "vencido" },
+    );
+    expect(vencidoConCuerpoMalo.status).toBe(403);
+    expect(vencidoConCuerpoMalo.body.error.codigo).toBe("acceso_vencido");
+    expect((await api("POST", silla, { numero_silla: 45.5 })).body.error.campos.numero_silla).toBe(
+      "Debe ser un número entero.",
+    );
+    expect((await api("POST", silla, { numero_silla: 251 })).body.error.campos.numero_silla).toBe(
+      "Debe ser menor o igual que 250.",
+    );
+    const cambio = await api("POST", silla, { numero_silla: 45 });
+    expect(cambio.status).toBe(200);
+    expect(cambio.body).toMatchObject({
+      cambiada: true,
+      cambio_disponible: false,
+      silla: { silla: "9E", numero_silla: 45 },
+    });
+    expect((await api("POST", silla, { numero_silla: 46 })).body.error.codigo).toBe(
+      "cambio_de_silla_usado",
+    );
+    // Confirmar la silla actual no gasta nada y responde 200 aunque el cambio ya se usó.
+    expect((await api("POST", silla, { numero_silla: 45 })).body).toMatchObject({
+      cambiada: false,
+    });
+    expect((await api("GET", mapa)).body.silla_actual.silla).toBe("9E");
+
+    // Jorge (91640) ya usó el cambio; Laura (91610) ya hizo el check-in.
+    const jorge = "/api/v1/checkin/tiquetes/91640/silla";
+    expect((await api("POST", jorge, { numero_silla: 100 })).body.error.codigo).toBe(
+      "cambio_de_silla_usado",
+    );
+    expect((await api("POST", jorge, { numero_silla: 93 })).body).toMatchObject({
+      cambiada: false,
+    });
+    expect(
+      (await api("POST", "/api/v1/checkin/tiquetes/91610/silla", { numero_silla: 100 })).body.error
+        .codigo,
+    ).toBe("tiquete_con_checkin");
+    expect(
+      (await api("POST", silla, { numero_silla: 0 })).body.error.campos.numero_silla,
+    ).toBeDefined();
+  });
+
+  it("cancela una reserva vigente sin tocar su compra (HU-35)", async () => {
+    await entrar("lauragomez");
+    const cancelada = await api("POST", "/api/v1/reservas/41/cancelar");
+    expect(cancelada.status).toBe(200);
+    expect(cancelada.body).toMatchObject({ estado: "cancelada", total_pendiente: 0 });
+    expect(cancelada.body.cancelada_en).not.toBeNull();
+    expect(cancelada.body.acciones).toMatchObject({ pagar: false, cancelar: false });
+
+    // La 44 está pagada en parte: solo se anula Marta y la compra 917 sigue igual.
+    const parcial = await api("POST", "/api/v1/reservas/44/cancelar");
+    const estados = parcial.body.viajeros.map(
+      (v: { tiquetes: { estado: string }[] }) => v.tiquetes[0].estado,
+    );
+    expect(estados).toEqual(["comprado", "cancelado"]);
+    expect(parcial.body.estado).toBe("cancelada");
+    const compra = await api("GET", "/api/v1/compras/917");
+    expect(compra.body).toMatchObject({ estado: "activa", total: 240_000 });
+    expect(compra.body.viajeros).toHaveLength(1);
+
+    for (const id of [46, 42, 45]) {
+      const respuesta = await api("POST", `/api/v1/reservas/${id}/cancelar`);
+      expect(respuesta.status).toBe(409);
+      expect(respuesta.body.error.codigo).toBe("reserva_no_vigente");
+    }
+    expect((await api("POST", "/api/v1/reservas/9999/cancelar")).status).toBe(404);
+    const pagada = await api("GET", "/api/v1/reservas/45");
+    expect(pagada.body).toMatchObject({ estado: "pagada", compra_id: 922 });
+  });
+
+  it("cancela tiquetes de una compra con sus regresos, menores y plazos (HU-34)", async () => {
+    await entrar("lauragomez");
+    const vista = await api("GET", "/api/v1/compras/914/cancelacion");
+    expect(vista.body.tiquetes).toHaveLength(6);
+    const laura = vista.body.tiquetes.find((t: { tiquete_id: number }) => t.tiquete_id === 91410);
+    expect(laura).toMatchObject({
+      tramo: 0,
+      valor: 2_450_000,
+      cancelable: true,
+      arrastra: [91411],
+    });
+    expect(
+      vista.body.tiquetes.find((t: { tiquete_id: number }) => t.tiquete_id === 91430).menor,
+    ).toBe(true);
+    expect(vista.body.cancelar_hasta).not.toBeNull();
+
+    const solo = await api("POST", "/api/v1/compras/914/cancelar", { tiquete_ids: [91410, 91420] });
+    expect(solo.status).toBe(422);
+    expect(solo.body.error.codigo).toBe("menor_sin_adulto");
+    expect(solo.body.error.campos.tiquete_ids).toBe(
+      "Cancela también a los menores o deja a un adulto en el vuelo.",
+    );
+
+    const antes = await saldo();
+    const hecho = await api("POST", "/api/v1/compras/914/cancelar", {
+      tiquete_ids: [91410, 91430],
+    });
+    expect(hecho.status).toBe(200);
+    expect(hecho.body).toMatchObject({
+      reembolsado: 8_400_000,
+      tiquetes_cancelados: [91410, 91411, 91430, 91431],
+    });
+    expect(hecho.body.compra).toMatchObject({ estado: "activa", total_reembolsado: 8_400_000 });
+    expect(await saldo()).toBe(antes + 8_400_000);
+    const movimiento = (await api("GET", "/api/v1/monedero/movimientos?tipo=reembolso")).body
+      .items[0];
+    expect(movimiento).toMatchObject({ valor: 8_400_000, referencia: "M2Z6RD" });
+
+    const tarde = await api("POST", "/api/v1/compras/915/cancelar", { tiquete_ids: [91510] });
+    expect(tarde.status).toBe(409);
+    expect(tarde.body.error.codigo).toBe("fuera_de_plazo");
+    expect(tarde.body.error.mensaje).toMatch(
+      /^La cancelación de STA-00210 cerró el \d{2}\/\d{2}\/\d{4} a las \d{2}:\d{2}: se cancela hasta 1 hora antes de la salida \(3 horas si es internacional\)\.$/,
+    );
+    const motivo = (await api("GET", "/api/v1/compras/915/cancelacion")).body.tiquetes[0];
+    expect(motivo).toMatchObject({ cancelable: false, motivo_no_cancelable: "fuera_de_plazo" });
+    expect(
+      (await api("POST", "/api/v1/compras/916/cancelar", { tiquete_ids: [91610] })).body.error
+        .codigo,
+    ).toBe("tiquete_con_checkin");
+
+    const ajeno = await api("POST", "/api/v1/compras/911/cancelar", { tiquete_ids: [91110] });
+    expect(ajeno.body.error.campos.tiquete_ids).toBe("Elige tiquetes vigentes de esta compra.");
+    expect((await api("POST", "/api/v1/compras/914/cancelar", { tiquete_ids: [1] })).status).toBe(
+      422,
+    );
+    expect(
+      (await api("POST", "/api/v1/compras/902/cancelar", { tiquete_ids: [9021] })).body.error
+        .mensaje,
+    ).toBe("Solo se cancela una compra pagada.");
+    expect((await api("GET", "/api/v1/compras/9999/cancelacion")).status).toBe(404);
+  });
+
+  it("decide entre reembolso y reubicación, con regreso, sin alternativas y fuera de plazo (HU-33)", async () => {
+    await entrar("lauragomez");
+    const decision = await api("GET", "/api/v1/compras/911/decision");
+    const tiquete = decision.body.tiquetes[0];
+    expect(tiquete).toMatchObject({
+      tiquete_id: 91110,
+      valor_pagado: 6_900_000,
+      fuerza_mayor: { motivo: "protesta" },
+      regreso: { tiquete_id: 91111, valor_pagado: 3_900_000 },
+    });
+    expect(tiquete.alternativas.map((a: { vuelo: { id: number } }) => a.vuelo.id)).toEqual([
+      202, 203, 205,
+    ]);
+    expect(
+      tiquete.alternativas.map(
+        (a: { compatible_con_regreso: boolean }) => a.compatible_con_regreso,
+      ),
+    ).toEqual([true, true, false]);
+    expect(
+      (await api("GET", "/api/v1/compras/912/decision")).body.tiquetes[0].alternativas,
+    ).toEqual([]);
+    expect((await api("GET", "/api/v1/compras/913/decision")).body.tiquetes).toEqual([]);
+
+    const decidir = (compra: number, decisiones: unknown[]) =>
+      api("POST", `/api/v1/compras/${compra}/decision`, { decisiones });
+    const ajeno = await decidir(911, [{ tiquete_id: 1, opcion: "reembolso" }]);
+    expect(ajeno.body.error.campos["decisiones.0.tiquete_id"]).toBe(
+      "Elige un tiquete de esta compra afectado por la cancelación.",
+    );
+    const repetido = await decidir(911, [
+      { tiquete_id: 91110, opcion: "reembolso", conservar_regreso: true },
+      { tiquete_id: 91110, opcion: "reembolso", conservar_regreso: true },
+    ]);
+    expect(repetido.body.error.campos["decisiones.1.tiquete_id"]).toBe(
+      "Este tiquete ya está en la lista.",
+    );
+    const vencido = await decidir(913, [{ tiquete_id: 91310, opcion: "reembolso" }]);
+    expect(vencido.status).toBe(409);
+    expect(vencido.body.error).toMatchObject({
+      codigo: "plazo_vencido",
+      mensaje: "Pasó el plazo de 48 horas para decidir: reembolsamos el tiquete a tu monedero.",
+    });
+
+    const incompleta = await decidir(911, [{ tiquete_id: 91110, opcion: "reubicacion" }]);
+    expect(incompleta.body.error.campos).toEqual({
+      "decisiones.0.vuelo_id": "Elige el vuelo de la reubicación.",
+      "decisiones.0.conservar_regreso": "Indica si conservas el regreso.",
+    });
+    const noOfrecido = await decidir(911, [
+      { tiquete_id: 91110, opcion: "reubicacion", vuelo_id: 131, conservar_regreso: false },
+    ]);
+    expect(noOfrecido.status).toBe(422);
+    expect(noOfrecido.body.error.codigo).toBe("alternativa_invalida");
+    const tarde = await decidir(911, [
+      { tiquete_id: 91110, opcion: "reubicacion", vuelo_id: 205, conservar_regreso: true },
+    ]);
+    expect(tarde.body.error.campos["decisiones.0.vuelo_id"]).toBe(
+      "Este vuelo llega después de la salida de tu regreso.",
+    );
+
+    // Reubicar sin reembolso: el tiquete nuevo conserva el precio y el vuelo va al final de tramos.
+    const antes = await saldo();
+    const reubicada = await decidir(911, [
+      { tiquete_id: 91110, opcion: "reubicacion", vuelo_id: 203, conservar_regreso: true },
+    ]);
+    expect(reubicada.status).toBe(200);
+    expect(reubicada.body.reembolsado).toBe(0);
+    expect(await saldo()).toBe(antes);
+    const compra = reubicada.body.compra;
+    expect(compra.estado).toBe("reubicada");
+    expect(compra.tramos.map((t: { reemplaza_tramo: number | null }) => t.reemplaza_tramo)).toEqual(
+      [null, null, 0],
+    );
+    const [original, regreso, nuevo] = compra.viajeros[0].tiquetes;
+    expect(original).toMatchObject({ id: 91110, estado: "reubicado" });
+    expect(regreso).toMatchObject({ id: 91111, estado: "comprado" });
+    expect(nuevo).toMatchObject({
+      tramo: 2,
+      precio: 6_900_000,
+      tiquete_original_id: 91110,
+      estado: "comprado",
+    });
+    expect(
+      (await decidir(911, [{ tiquete_id: 91110, opcion: "reembolso", conservar_regreso: true }]))
+        .body.error.codigo,
+    ).toBe("decision_tomada");
+    // El plazo de 92010 ya venció, pero lo decidió el cliente: no es `plazo_vencido` sino
+    // `decision_tomada`. Solo vence el plazo de lo pendiente o de lo que reembolsó la tarea (913).
+    const yaReubicado = await decidir(920, [{ tiquete_id: 92010, opcion: "reembolso" }]);
+    expect(yaReubicado.status).toBe(409);
+    expect(yaReubicado.body.error.codigo).toBe("decision_tomada");
+
+    // `total` no cuenta dos veces el tiquete reubicado: pagó $ 10.800.000 y sigue siendo eso.
+    expect(compra.total).toBe(10_800_000);
+    expect((await api("GET", "/api/v1/compras/920")).body.total).toBe(320_000);
+    // La ida es el tramo de `orden` 0, también el alternativo: arrastra el regreso (SUP-14).
+    expect(compra.tramos.map((t: { orden: number }) => t.orden)).toEqual([0, 1, 0]);
+    const cancelable = (await api("GET", "/api/v1/compras/911/cancelacion")).body.tiquetes;
+    expect(cancelable.map((t: { tiquete_id: number }) => t.tiquete_id)).toEqual([91111, nuevo.id]);
+    expect(cancelable[1]).toMatchObject({ tramo: 2, arrastra: [91111] });
+
+    // Reembolso: un movimiento con el código de la reserva.
+    const reembolso = await decidir(912, [{ tiquete_id: 91210, opcion: "reembolso" }]);
+    expect(reembolso.body.reembolsado).toBe(480_000);
+    expect(reembolso.body.compra).toMatchObject({
+      estado: "reembolsada",
+      total_reembolsado: 480_000,
+    });
+    expect(await saldo()).toBe(antes + 480_000);
+    const ultimo = (await api("GET", "/api/v1/monedero/movimientos?tipo=reembolso")).body.items[0];
+    expect(ultimo).toMatchObject({ valor: 480_000, referencia: "G8T3VW" });
+  });
+
+  it("el histórico trae cada estado y las acciones disponibles de cada viaje (HU-36)", async () => {
+    await entrar("lauragomez");
+    const compras = async (estado: string) =>
+      (
+        (await api("GET", `/api/v1/mis-viajes?tipo=compra&estado=${estado}&por_pagina=100`)).body
+          .items as { codigo: string }[]
+      ).map((v) => v.codigo);
+    expect(await compras("activa")).toEqual(expect.arrayContaining(["K7Q2MX", "P3X7KD"]));
+    expect(await compras("cancelada")).toContain("Q8W2RT");
+    expect(await compras("realizada")).toContain("R7L2DQ");
+    expect(await compras("reembolsada")).toEqual(expect.arrayContaining(["H9K5PN", "G8T3VW"]));
+    expect(await compras("reubicada")).toEqual(expect.arrayContaining(["U2B6KM", "F7M4YR"]));
+    const reservas = async (estado: string) =>
+      (
+        (await api("GET", `/api/v1/mis-viajes?tipo=reserva&estado=${estado}&por_pagina=100`)).body
+          .items as { codigo: string }[]
+      ).map((v) => v.codigo);
+    expect(await reservas("vigente")).toContain("R5T2LM");
+    expect(await reservas("pagada")).toContain("N4D8HC");
+    expect(await reservas("vencida")).toContain("B3M9TA");
+    expect(await reservas("cancelada")).toEqual(expect.arrayContaining(["X5C7RN", "J6V3XB"]));
+
+    const acciones = async (codigo: string) => {
+      const todas = (await api("GET", "/api/v1/mis-viajes?tipo=compra&por_pagina=100")).body
+        .items as { codigo: string; acciones: Record<string, unknown> }[];
+      return todas.find((v) => v.codigo === codigo)!.acciones;
+    };
+    // Q4W8ZT sale en 40 minutos: ya no se cancela y el check-in cerró.
+    expect(await acciones("Q4W8ZT")).toEqual({
+      pagar: false,
+      cancelar: false,
+      cancelar_hasta: null,
+      decidir: false,
+      decidir_hasta: null,
+      checkin: false,
+      checkin_abre_en: null,
+      cambiar_silla: false,
+    });
+    // T3K9WE: check-in abierto; Marta y Jorge ya usaron o gastaron el cambio de silla.
+    expect(await acciones("T3K9WE")).toMatchObject({
+      cancelar: true,
+      checkin: true,
+      cambiar_silla: false,
+    });
+    // V6N4JA: el check-in todavía no abre.
+    const porAbrir = await acciones("V6N4JA");
+    expect(porAbrir).toMatchObject({ cancelar: true, checkin: false, cambiar_silla: true });
+    expect(porAbrir.checkin_abre_en).not.toBeNull();
+    // F7M4YR ya decidió; G8T3VW también.
+    expect(await acciones("F7M4YR")).toMatchObject({ decidir: false });
+  });
+
+  it("cancela un vuelo con tiquetes por fuerza mayor y deja los tiquetes pendientes de decisión (HU-32)", async () => {
+    const vistaPrevia = (id: number) => api("GET", `/api/v1/vuelos/${id}/fuerza-mayor`);
+    expect((await vistaPrevia(135)).status).toBe(401);
+    await entrar("lauragomez");
+    expect((await vistaPrevia(135)).status).toBe(403);
+    await entrar("root");
+    expect((await vistaPrevia(135)).status).toBe(403);
+
+    await entrar("cruiz");
+    const previa = await vistaPrevia(135);
+    expect(previa.body).toMatchObject({
+      tiquetes_afectados: 42,
+      reservas_anuladas: 1,
+      plazo_horas: 48,
+      vuelo: { codigo: "STA-00135" },
+    });
+    expect(Date.parse(previa.body.decidir_hasta) - Date.now()).toBeGreaterThan(47 * 3_600_000);
+    for (const cerrado of [12, 44]) {
+      const respuesta = await vistaPrevia(cerrado);
+      expect(respuesta.status).toBe(409);
+      expect(respuesta.body.error.codigo).toBe("vuelo_cerrado");
+    }
+    expect((await vistaPrevia(9999)).status).toBe(404);
+
+    const cancelar = (cuerpo: unknown) => api("POST", "/api/v1/vuelos/135/fuerza-mayor", cuerpo);
+    expect((await cancelar({})).body.error.campos.motivo).toBeDefined();
+    expect((await cancelar({ motivo: "otro" })).body.error.campos.detalle).toBe(
+      "Describe el motivo para los pasajeros.",
+    );
+    expect((await cancelar({ motivo: "otro", detalle: "   " })).status).toBe(422);
+
+    const hecha = await cancelar({ motivo: "huelga", detalle: "Paro de controladores aéreos." });
+    expect(hecha.status).toBe(200);
+    expect(hecha.body).toMatchObject({
+      motivo: "huelga",
+      detalle: "Paro de controladores aéreos.",
+      tiquetes_afectados: 42,
+      reservas_anuladas: 1,
+      vuelo: { estado: "cancelado", cancelable: false },
+    });
+    expect((await cancelar({ motivo: "huelga" })).body.error.codigo).toBe("vuelo_cerrado");
+
+    await entrar("lauragomez");
+    // P3X7KD queda pendiente de decisión con la alternativa STA-00160 y R5T2LM se anula.
+    const decision = await api("GET", "/api/v1/compras/904/decision");
+    expect(decision.body.tiquetes).toHaveLength(3);
+    expect(decision.body.tiquetes[0]).toMatchObject({
+      fuerza_mayor: { motivo: "huelga", detalle: "Paro de controladores aéreos." },
+      regreso: null,
+    });
+    expect(
+      decision.body.tiquetes[0].alternativas.map(
+        (a: { vuelo: { codigo: string } }) => a.vuelo.codigo,
+      ),
+    ).toEqual(["STA-00160"]);
+    expect((await api("GET", "/api/v1/reservas/43")).body.estado).toBe("cancelada");
+    const compra = (await api("GET", "/api/v1/compras/904")).body;
+    expect(compra.acciones).toMatchObject({ decidir: true, cancelar: false });
+    expect(compra.viajeros[0].tiquetes[0].estado).toBe("pendiente_decision");
+
+    // Sin regreso que conservar, «conservar_regreso» no hace incompatible a la alternativa.
+    const sinRegreso = await api("POST", "/api/v1/compras/904/decision", {
+      decisiones: [
+        { tiquete_id: 90410, opcion: "reubicacion", vuelo_id: 160, conservar_regreso: true },
+      ],
+    });
+    expect(sinRegreso.status).toBe(200);
+    const fueraDeLista = await api("POST", "/api/v1/compras/904/decision", {
+      decisiones: [{ tiquete_id: 90420, opcion: "reubicacion", vuelo_id: 131 }],
+    });
+    expect(fueraDeLista.body.error.campos["decisiones.0.vuelo_id"]).toBe(
+      "Elige uno de los vuelos alternativos que te ofrecemos.",
+    );
   });
 });

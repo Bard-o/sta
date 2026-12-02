@@ -1,8 +1,8 @@
 """RNF-10: cada endpoint del módulo responde 401 o 403 a los roles que no lo tienen permitido.
 
-Matriz del contrato en docs/api/iteracion-2.md. Al rol permitido, cada endpoint responde el
-error de negocio o de validación que corresponda a la petición vacía (por ejemplo, 404 al pagar
-una reserva que no existe).
+Matriz del contrato en docs/api/iteracion-2.md y docs/api/iteracion-3.md. Al rol permitido, cada
+endpoint responde el error de negocio, de validación o 501 (stub de la iteración 3) que corresponda
+a la petición vacía (por ejemplo, 404 al pagar una reserva que no existe).
 """
 
 from collections.abc import Callable
@@ -27,6 +27,12 @@ ENDPOINTS: list[tuple[str, str, tuple[Rol, ...]]] = [
     ("POST", "/api/v1/compras/1/confirmar", CLIENTE),
     ("DELETE", "/api/v1/compras/1", CLIENTE),
     ("GET", "/api/v1/mis-viajes?tipo=reserva", CLIENTE),
+    ("GET", "/api/v1/reservas/1", CLIENTE),
+    ("POST", "/api/v1/reservas/1/cancelar", CLIENTE),
+    ("GET", "/api/v1/compras/1/decision", CLIENTE),
+    ("POST", "/api/v1/compras/1/decision", CLIENTE),
+    ("GET", "/api/v1/compras/1/cancelacion", CLIENTE),
+    ("POST", "/api/v1/compras/1/cancelar", CLIENTE),
 ]
 
 

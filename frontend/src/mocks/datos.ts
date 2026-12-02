@@ -11,8 +11,12 @@
 //   bloqueado   cualquier contraseña responde 429 (HU-03, 5 intentos fallidos)
 // Iteración 2: los datos de carrito, viajes y monedero están en datos-viajes.ts y
 // datos-monedero.ts; los valores de prueba, en docs/api/iteracion-2.md («Mocks para el frontend»).
+// Iteración 3: los vuelos 201 a 216 y los viajes de lauragomez están aquí y en datos-viajes-3.ts;
+// el check-in, en datos-checkin.ts y el muro, en datos-muro.ts. Los valores de prueba, en
+// docs/api/iteracion-3.md («Mocks para el frontend»). Los vuelos 210, 213 y 214 y varios viajes se
+// miden desde que cargan los mocks (`desdeCarga`).
 import type { Schemas } from "@/api/client";
-import { aIso, sumarMinutos } from "./tiempo";
+import { aIso, desdeCarga, sumarMinutos } from "./tiempo";
 
 type Ciudad = Schemas["Ciudad"];
 type CiudadResumen = Schemas["CiudadResumen"];
@@ -291,7 +295,9 @@ export const VUELOS: VueloAdmin[] = [
     [240_000, 690_000],
     "programado",
     {
-      vendidas: [25, 40], // primera agotada
+      vendidas: [25, 41], // primera agotada; incluye a Laura de la reserva J6V3XB
+      reservadas: [0, 1], // Marta, de la reserva J6V3XB
+      reservas_activas: 1,
     },
   ),
   armarVuelo(
@@ -378,6 +384,141 @@ export const VUELOS: VueloAdmin[] = [
     "programado",
     {
       vendidas: [8, 120],
+    },
+  ),
+
+  // Iteración 3 (fuerza mayor, cancelaciones, check-in), en abril de 2027 salvo los relativos a la
+  // carga de los mocks. Ver docs/api/iteracion-3.md, «Mocks para el frontend».
+  armarVuelo(201, "BOG", "MAD", "2027-04-10T03:00:00Z", 600, [2_450_000, 6_900_000], "cancelado", {
+    vendidas: [1, 0], // la ida de F7M4YR
+  }),
+  armarVuelo(202, "BOG", "MAD", "2027-04-11T03:00:00Z", 600, [2_450_000, 6_900_000], "programado", {
+    vendidas: [44, 120], // 6 sillas libres en primera
+  }),
+  armarVuelo(203, "BOG", "MAD", "2027-04-13T03:00:00Z", 600, [2_450_000, 6_900_000], "programado", {
+    vendidas: [29, 100], // incluye a Ana de la reserva N4D8HC
+  }),
+  armarVuelo(
+    204,
+    "MAD",
+    "CTG",
+    "2027-04-17T15:00:00Z",
+    dur("MAD", "CTG"),
+    [1_750_000, 3_900_000],
+    "programado",
+    {
+      vendidas: [10, 90], // el regreso de F7M4YR
+    },
+  ),
+  armarVuelo(205, "BOG", "MAD", "2027-04-18T03:00:00Z", 600, [2_450_000, 6_900_000], "programado", {
+    vendidas: [10, 50], // llega después de la salida del regreso 204
+  }),
+  armarVuelo(
+    206,
+    "PEI",
+    "LET",
+    "2027-04-12T14:00:00Z",
+    dur("PEI", "LET"),
+    [480_000, 1_100_000],
+    "cancelado",
+    {
+      vendidas: [0, 1], // sin vuelos alternativos
+    },
+  ),
+  armarVuelo(
+    207,
+    "PEI",
+    "SMR",
+    "2027-04-14T13:00:00Z",
+    dur("PEI", "SMR"),
+    [350_000, 820_000],
+    "cancelado",
+  ),
+  armarVuelo(208, "BOG", "MAD", "2027-04-24T03:00:00Z", 600, [2_450_000, 6_900_000], "programado", {
+    vendidas: [20, 150], // la ida de M2Z6RD
+  }),
+  armarVuelo(
+    209,
+    "MAD",
+    "CTG",
+    "2027-05-01T15:00:00Z",
+    dur("MAD", "CTG"),
+    [1_750_000, 3_900_000],
+    "programado",
+    {
+      vendidas: [5, 60], // el regreso de M2Z6RD
+    },
+  ),
+  // Salen 40 minutos después de cargar los mocks: la venta y el check-in ya cerraron.
+  armarVuelo(
+    210,
+    "PEI",
+    "BOG",
+    desdeCarga(40),
+    dur("PEI", "BOG"),
+    [280_000, 750_000],
+    "programado",
+    {
+      vendidas: [3, 60],
+    },
+  ),
+  armarVuelo(
+    211,
+    "PEI",
+    "CTG",
+    "2026-11-25T14:00:00Z",
+    dur("PEI", "CTG"),
+    [320_000, 890_000],
+    "cancelado",
+  ),
+  armarVuelo(
+    212,
+    "PEI",
+    "CTG",
+    "2027-04-16T14:00:00Z",
+    dur("PEI", "CTG"),
+    [320_000, 890_000],
+    "programado",
+    {
+      vendidas: [2, 40], // el vuelo nuevo de la reubicación de U2B6KM
+    },
+  ),
+  // Salen 10 horas después de cargar los mocks: el check-in está abierto.
+  armarVuelo(
+    213,
+    "PEI",
+    "BOG",
+    desdeCarga(10 * 60),
+    dur("PEI", "BOG"),
+    [280_000, 750_000],
+    "programado",
+    {
+      vendidas: [6, 22],
+    },
+  ),
+  // Salen 3 días después de cargar los mocks: el check-in todavía no abre.
+  armarVuelo(
+    214,
+    "PEI",
+    "MDE",
+    desdeCarga(3 * 24 * 60),
+    dur("PEI", "MDE"),
+    [240_000, 690_000],
+    "programado",
+    {
+      vendidas: [4, 30],
+    },
+  ),
+  armarVuelo(
+    216,
+    "PEI",
+    "MDE",
+    "2026-10-02T12:40:00Z",
+    dur("PEI", "MDE"),
+    [185_000, 520_000],
+    "realizado",
+    {
+      vendidas: [1, 12],
     },
   ),
 ];

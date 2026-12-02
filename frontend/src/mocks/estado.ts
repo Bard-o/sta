@@ -11,9 +11,18 @@ import {
   TOKEN_INVITACION_MOCK,
   VUELOS,
 } from "./datos";
+import {
+  CAMBIOS_SILLA,
+  CHECKINS,
+  SILLAS_DISPUTADAS,
+  type AccesoGuardado,
+  type SillaGuardada,
+} from "./datos-checkin";
 import { MOVIMIENTOS, TARJETAS, type MovimientoGuardado } from "./datos-monedero";
-import { SELECCIONES, VIAJES, type ViajeGuardado } from "./datos-viajes";
-import { aLaVenta } from "./reglas";
+import { MENSAJES } from "./datos-muro";
+import { SELECCIONES, SIN_ACCIONES, VIAJES, type ViajeGuardado } from "./datos-viajes";
+import { FUERZA_MAYOR, VIAJES_3 } from "./datos-viajes-3";
+import { aLaVenta, estadoVentana, limiteDeVenta, ventanaDeCheckin } from "./reglas";
 import { aIso } from "./tiempo";
 
 type Usuario = Schemas["UsuarioSalida"];
@@ -82,9 +91,24 @@ export const db = {
     { id: 10, tipo: "vuelo", vuelo_id: 92, publicada_en: "2026-10-19T21:40:00Z" },
   ] as NoticiaGuardada[],
   selecciones: structuredClone(SELECCIONES),
-  viajes: structuredClone(VIAJES),
+  viajes: structuredClone([...VIAJES, ...VIAJES_3]),
   tarjetas: structuredClone(TARJETAS),
   movimientos: structuredClone(MOVIMIENTOS),
+  // Iteración 3 (docs/api/iteracion-3.md):
+  /** Motivo de cada vuelo cancelado por fuerza mayor, por `vuelo_id` (RF-20). */
+  fuerzaMayor: structuredClone(FUERZA_MAYOR),
+  checkins: structuredClone(CHECKINS),
+  /** Tiquetes que ya usaron el único cambio de silla (RF-53). */
+  cambiosSilla: [...CAMBIOS_SILLA],
+  /** Accesos del check-in rápido que entregó `POST /checkin/consultas`. */
+  accesos: [] as AccesoGuardado[],
+  /** Marcas de tiempo (ms) de las consultas fallidas de la IP (RNF-13). */
+  consultasFallidas: [] as number[],
+  /** Sillas que otro viajero toma mientras se elige (primer POST: `silla_ocupada`). */
+  sillasDisputadas: structuredClone(SILLAS_DISPUTADAS),
+  /** Las disputadas que ya se tomaron: desde ahí salen ocupadas. */
+  sillasTomadas: [] as SillaGuardada[],
+  mensajes: structuredClone(MENSAJES),
 };
 
 let siguienteId = 1000;
@@ -295,7 +319,7 @@ function activo(viaje: ViajeGuardado, estado: EstadoTiquete): boolean {
     : estado === "comprado" || estado === "bloqueado";
 }
 
-function tiquetesActivosDe(viajes: ViajeGuardado[], vueloId: number) {
+export function tiquetesActivosDe(viajes: ViajeGuardado[], vueloId: number) {
   return viajes.flatMap((viaje) =>
     viaje.viajeros.flatMap((viajero) =>
       viajero.tiquetes
@@ -418,10 +442,169 @@ export function registrarMovimiento(
   return movimiento;
 }
 
-/** Quita el dueño antes de responder: la API no lo expone. */
+// ---------- Iteración 3: estado efectivo, acciones y reembolsos ----------
+
+export const tieneCheckin = (tiqueteId: number) =>
+  db.checkins.some((c) => c.tiquete_id === tiqueteId);
+
+/** Las compras pagadas: son las únicas que guardan la verdad de los tiquetes comprados (la reserva
+ *  pagada en parte conserva una copia de los de sus viajeros pagados). */
+export const comprasPagadas = () =>
+  db.viajes.filter((v) => v.tipo === "compra" && v.pagada_en !== null);
+
+const tiquetesDe = (viaje: ViajeGuardado) => viaje.viajeros.flatMap((v) => v.tiquetes);
+
+export type ViajeroGuardado = ViajeGuardado["viajeros"][number];
+export type TiqueteGuardado = ViajeroGuardado["tiquetes"][number];
+export type FilaTiquete = {
+  compra: ViajeGuardado;
+  viajero: ViajeroGuardado;
+  t: TiqueteGuardado;
+  /** El vuelo del tramo del tiquete. */
+  vuelo: Schemas["VueloViaje"];
+};
+
+/** Un tiquete por fila, con su viajero y su vuelo. */
+export function filasDe(compra: ViajeGuardado): FilaTiquete[] {
+  return compra.viajeros.flatMap((viajero) =>
+    viajero.tiquetes.map((t) => ({ compra, viajero, t, vuelo: compra.tramos[t.tramo].vuelo })),
+  );
+}
+
+/** El tiquete de una compra pagada de cualquier cliente. Las reservas pagadas en parte guardan una
+ *  copia de los tiquetes pagados, así que solo se busca en las compras. */
+export function buscarTiquete(id: number): FilaTiquete | undefined {
+  return comprasPagadas()
+    .flatMap(filasDe)
+    .find((f) => f.t.id === id);
+}
+
+/** Pendiente de decisión, o comprado en un vuelo que todavía no llega (decisión 5). */
+function vigente(
+  viaje: ViajeGuardado,
+  t: ViajeGuardado["viajeros"][number]["tiquetes"][number],
+  ahora: number,
+) {
+  return (
+    t.estado === "pendiente_decision" ||
+    (t.estado === "comprado" && Date.parse(viaje.tramos[t.tramo].vuelo.llegada) > ahora)
+  );
+}
+
+/** `realizada` se calcula al leer (igual que `vencida`): no hay tarea que la guarde. */
+export function estadoEfectivo(viaje: ViajeGuardado, ahora = Date.now()): ViajeGuardado["estado"] {
+  if (viaje.tipo !== "compra" || (viaje.estado !== "activa" && viaje.estado !== "reubicada")) {
+    return viaje.estado;
+  }
+  const tiquetes = tiquetesDe(viaje);
+  if (tiquetes.some((t) => vigente(viaje, t, ahora))) return viaje.estado;
+  return tiquetes.some((t) => t.estado === "comprado") ? "realizada" : viaje.estado;
+}
+
+/** Guarda `cancelada`, `reembolsada` o `reubicada` según los tiquetes (decisión 5). Lo llama cada
+ *  acción que cambia un tiquete de la compra. */
+export function recalcularEstado(compra: ViajeGuardado, ahora = Date.now()) {
+  const tiquetes = tiquetesDe(compra);
+  if (tiquetes.some((t) => vigente(compra, t, ahora))) {
+    compra.estado = tiquetes.some((t) => t.estado === "reubicado") ? "reubicada" : "activa";
+  } else if (!tiquetes.some((t) => t.estado === "comprado")) {
+    compra.estado = tiquetes.every((t) => t.estado === "reembolsado") ? "reembolsada" : "cancelada";
+    compra.cancelada_en ??= aIso(new Date(ahora));
+  }
+}
+
+/** Lo que el cliente puede hacer ahora con el viaje (HU-36). Las reglas viven aquí, no en la
+ *  interfaz. */
+export function accionesDe(viaje: ViajeGuardado, ahora = Date.now()): Schemas["AccionesViaje"] {
+  const acciones = { ...SIN_ACCIONES };
+  if (viaje.tipo === "reserva") {
+    if (viaje.estado === "vigente") {
+      acciones.pagar = viaje.total_pendiente > 0;
+      acciones.cancelar = true;
+      acciones.cancelar_hasta = viaje.vence_en;
+    }
+    return acciones;
+  }
+  if (viaje.pagada_en === null) return acciones;
+
+  const tiquetes = tiquetesDe(viaje);
+  const comprados = tiquetes.filter((t) => t.estado === "comprado" && !tieneCheckin(t.id));
+  const menor = (fechas: number[]) => (fechas.length ? aIso(new Date(Math.min(...fechas))) : null);
+
+  const limites = comprados
+    .map((t) => limiteDeVenta(viaje.tramos[t.tramo].vuelo))
+    .filter((limite) => ahora < limite);
+  acciones.cancelar = limites.length > 0;
+  acciones.cancelar_hasta = menor(limites);
+
+  const plazos = tiquetes
+    .filter((t) => t.estado === "pendiente_decision" && t.decidir_hasta)
+    .map((t) => Date.parse(t.decidir_hasta!))
+    .filter((plazo) => ahora < plazo);
+  acciones.decidir = plazos.length > 0;
+  acciones.decidir_hasta = menor(plazos);
+
+  const ventanas = comprados.map((t) => {
+    const vuelo = viaje.tramos[t.tramo].vuelo;
+    return {
+      estado: estadoVentana(vuelo.salida, ahora),
+      abre: Date.parse(ventanaDeCheckin(vuelo.salida).abre_en),
+      id: t.id,
+    };
+  });
+  acciones.checkin = ventanas.some((w) => w.estado === "abierta");
+  if (!acciones.checkin) {
+    acciones.checkin_abre_en = menor(
+      ventanas.filter((w) => w.estado === "por_abrir").map((w) => w.abre),
+    );
+  }
+  acciones.cambiar_silla = ventanas.some(
+    (w) => w.estado !== "cerrada" && !db.cambiosSilla.includes(w.id),
+  );
+  return acciones;
+}
+
+/** Lo que hace la tarea `reservas.reembolsar_sin_decision` (RF-20): pasadas las 48 horas sin decidir
+ *  se reembolsa a cada tiquete pendiente, con un movimiento por compra. Solo la llaman los
+ *  handlers de la decisión y de la cancelación, no `procesarVencimientos`. */
+export function procesarReembolsosSinDecision(ahora = Date.now()) {
+  for (const compra of comprasPagadas()) {
+    let total = 0;
+    for (const t of tiquetesDe(compra)) {
+      if (t.estado !== "pendiente_decision" || !t.decidir_hasta) continue;
+      if (Date.parse(t.decidir_hasta) > ahora) continue;
+      Object.assign(t, {
+        estado: "reembolsado",
+        cancelado_en: aIso(new Date(ahora)),
+        valor_reembolsado: t.precio,
+      });
+      total += t.precio;
+    }
+    if (total === 0) continue;
+    registrarMovimiento(compra.usuario_id, "reembolso", total, compra.codigo);
+    recalcularEstado(compra, ahora);
+  }
+}
+
+/** Quita el dueño antes de responder: la API no lo expone. Recalcula lo que cambia con el tiempo:
+ *  el estado efectivo, las acciones, el check-in y el total reembolsado (HU-36). */
 export function aViaje({ usuario_id, ...viaje }: ViajeGuardado): Schemas["Viaje"] {
   void usuario_id;
-  return viaje;
+  const ahora = Date.now();
+  const viajeros = viaje.viajeros.map((v) => ({
+    ...v,
+    tiquetes: v.tiquetes.map((t) => ({ ...t, checkin: tieneCheckin(t.id) })),
+  }));
+  const todos = viajeros.flatMap((v) => v.tiquetes);
+  return {
+    ...viaje,
+    // El valor de un tiquete reubicado pasa al tiquete nuevo: no se cuenta dos veces.
+    total: todos.filter((t) => t.estado !== "reubicado").reduce((suma, t) => suma + t.precio, 0),
+    estado: estadoEfectivo({ ...viaje, usuario_id }, ahora),
+    total_reembolsado: todos.reduce((suma, t) => suma + (t.valor_reembolsado ?? 0), 0),
+    acciones: accionesDe({ ...viaje, usuario_id }, ahora),
+    viajeros,
+  };
 }
 
 export function aMovimiento({ usuario_id, ...m }: MovimientoGuardado): Schemas["Movimiento"] {

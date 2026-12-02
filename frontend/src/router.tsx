@@ -2,18 +2,24 @@ import { createBrowserRouter } from "react-router";
 import { RequireRole, SoloVisitantes } from "@/auth/require-role";
 import { AppLayout } from "@/layouts/app-layout";
 import { AdministradoresPage } from "@/pages/administradores";
+import { BandejaMurosPage } from "@/pages/bandeja-muros";
 import { BuscarPage } from "@/pages/buscar";
 import { BuscarIdaYRegresoPage } from "@/pages/buscar-ida-y-regreso";
+import { CambioSillaPage } from "@/pages/cambio-silla";
 import { CarritoPage } from "@/pages/carrito";
+import { CheckInPage } from "@/pages/check-in";
+import { CheckInCompraPage } from "@/pages/check-in-compra";
 import { CompletarRegistroPage } from "@/pages/completar-registro";
 import { CompraPagoPage } from "@/pages/compra-pago";
 import { CompraViajerosPage } from "@/pages/compra-viajeros";
+import { DecisionFuerzaMayorPage } from "@/pages/decision-fuerza-mayor";
 import { EditarVueloPage } from "@/pages/editar-vuelo";
 import { InicioPage } from "@/pages/inicio";
 import { InicioRolPage } from "@/pages/inicio-rol";
 import { LoginPage } from "@/pages/login";
 import { MisViajesPage } from "@/pages/mis-viajes";
 import { MonederoPage } from "@/pages/monedero";
+import { MuroPage } from "@/pages/muro";
 import { NoEncontradaPage } from "@/pages/no-encontrada";
 import { NoticiasPage } from "@/pages/noticias";
 import { BajaNoticiasPage } from "@/pages/noticias-baja";
@@ -42,6 +48,10 @@ export const router = createBrowserRouter([
       // HU-20, HU-21: la búsqueda es pública (Apéndice B); agregar al carrito pide sesión.
       { path: "/buscar", element: <BuscarPage /> },
       { path: "/buscar/ida-y-regreso", element: <BuscarIdaYRegresoPage /> },
+      // HU-37, HU-39: el check-in rápido es del visitante y del cliente (Apéndice B). El cambio de
+      // silla (S26) sirve con el acceso de ese check-in o con la sesión del cliente.
+      { path: "/check-in", element: <CheckInPage /> },
+      { path: "/check-in/sillas/:tiqueteId", element: <CambioSillaPage /> },
       { path: "/verificar-correo", element: <VerificarCorreoPage /> },
       { path: "/restablecer-contrasena", element: <RestablecerContrasenaPage /> },
       // HU-10 y HU-12: el enlace de la invitación llega sin sesión.
@@ -67,6 +77,13 @@ export const router = createBrowserRouter([
           { path: "/monedero", element: <MonederoPage /> },
           { path: "/monedero/tarjetas/nueva", element: <NuevaTarjetaPage /> },
           { path: "/monedero/recargar", element: <RecargarMonederoPage /> },
+          // Iteración 3 (docs/api/iteracion-3.md, «Rutas del frontend»).
+          {
+            path: "/mis-viajes/compras/:compraId/decision",
+            element: <DecisionFuerzaMayorPage />,
+          },
+          { path: "/mis-viajes/compras/:compraId/check-in", element: <CheckInCompraPage /> },
+          { path: "/muro", element: <MuroPage /> },
         ],
       },
       {
@@ -83,6 +100,7 @@ export const router = createBrowserRouter([
           { path: "/admin/vuelos/:vueloId/promocion", element: <NuevaPromocionPage /> },
           { path: "/admin/promociones", element: <PromocionesPage /> },
           { path: "/admin/vuelos-realizados", element: <VuelosRealizadosPage /> },
+          { path: "/admin/muros", element: <BandejaMurosPage /> },
         ],
       },
       {

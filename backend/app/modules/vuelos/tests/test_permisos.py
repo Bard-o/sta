@@ -26,6 +26,8 @@ ENDPOINTS: list[tuple[str, str, tuple[Rol, ...] | None]] = [
     ("GET", "/api/v1/vuelos/1/gestion", ADMIN),
     ("PUT", "/api/v1/vuelos/1", ADMIN),
     ("POST", "/api/v1/vuelos/1/cancelar", ADMIN),
+    ("GET", "/api/v1/vuelos/1/fuerza-mayor", ADMIN),
+    ("POST", "/api/v1/vuelos/1/fuerza-mayor", ADMIN),
     ("GET", "/api/v1/vuelos/1/pasajeros", ADMIN),
     ("POST", "/api/v1/vuelos/1/promociones", ADMIN),
     ("GET", "/api/v1/promociones", ADMIN),
@@ -214,3 +216,36 @@ def test_vuelos_realizados_solo_para_administradores(
 
     assert respuesta.status_code == 403
     assert respuesta.json()["error"]["codigo"] == "sin_permiso"
+
+
+def test_fuerza_mayor_valida_el_cuerpo_del_administrador(client_como: Callable[[Rol], TestClient]):
+    """HU-32: el administrador que envía un cuerpo vacío recibe 422 con `campos.motivo`."""
+    respuesta = client_como(Rol.ADMIN).post("/api/v1/vuelos/1/fuerza-mayor", json={})
+
+    assert respuesta.status_code == 422
+    assert "motivo" in respuesta.json()["error"]["campos"]
+
+
+@pytest.mark.parametrize("detalle", [None, "", "   "])
+def test_fuerza_mayor_otro_exige_el_detalle(
+    client_como: Callable[[Rol], TestClient], detalle: str | None
+):
+    """HU-32 · RF-20: con el motivo «otro» el detalle es obligatorio y no puede ser solo espacios:
+    422 con `campos.detalle`."""
+    respuesta = client_como(Rol.ADMIN).post(
+        "/api/v1/vuelos/1/fuerza-mayor", json={"motivo": "otro", "detalle": detalle}
+    )
+
+    assert respuesta.status_code == 422
+    assert respuesta.json()["error"]["campos"] == {
+        "detalle": "Describe el motivo para los pasajeros."
+    }
+
+
+def test_fuerza_mayor_con_otro_y_detalle_llega_al_stub(client_como: Callable[[Rol], TestClient]):
+    """HU-32: con el detalle escrito, el cuerpo es válido y el stub responde 501."""
+    respuesta = client_como(Rol.ADMIN).post(
+        "/api/v1/vuelos/1/fuerza-mayor", json={"motivo": "otro", "detalle": "Paro de pilotos."}
+    )
+
+    assert respuesta.status_code == 501
