@@ -13,7 +13,14 @@ frontend/src/lib/persona.ts (RF-03, RF-31).
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 from pydantic_core import PydanticCustomError
 
 TipoDocumento = Literal["CC", "TI", "RC", "CE", "PA"]
@@ -159,11 +166,17 @@ class TramoViaje(BaseModel):
     model_config = ConfigDict(json_schema_serialization_defaults_required=True)
 
     vuelo: VueloViaje
+    orden: int = Field(
+        default=0,
+        description="0 es la ida y 1 el regreso (RF-40). El vuelo alternativo de una reubicación "
+        "hereda el `orden` del tramo que reemplaza (HU-33). Un `Viaje` armado sin `orden` lo "
+        "completa con el índice del tramo.",
+    )
     reemplaza_tramo: int | None = Field(
         default=None,
         description="Reubicación (HU-33, RF-21): índice del tramo cancelado que este vuelo "
-        "alternativo reemplaza. El alternativo va al final de `tramos`, así que `tramos[0]` "
-        "sigue siendo la ida. null en los demás tramos.",
+        "alternativo reemplaza. El alternativo va al final de `tramos`: para saber si un tramo "
+        "es la ida o el regreso se usa `orden`, no su posición. null en los demás tramos.",
     )
 
 
@@ -171,7 +184,9 @@ class TiqueteViaje(BaseModel):
     model_config = ConfigDict(json_schema_serialization_defaults_required=True)
 
     id: int
-    tramo: int = Field(description="Índice en `tramos`: 0 ida, 1 regreso.")
+    tramo: int = Field(
+        description="Índice en `tramos`; ver `TramoViaje.orden` y `reemplaza_tramo`."
+    )
     clase: Clase
     silla: str = Field(description="Fila y letra, p. ej. 18C (SUP-26).")
     numero_silla: int
@@ -276,7 +291,11 @@ class Viaje(BaseModel):
         "de 15 minutos. Compra pagada: null."
     )
     pagada_en: datetime | None = Field(description="Último pago de una compra.")
-    total: int = Field(description="Suma de los precios congelados de todos los tiquetes.")
+    total: int = Field(
+        description="Suma de los precios congelados de los tiquetes que no están `reubicado`: el "
+        "valor de un tiquete reubicado pasa al tiquete nuevo y no se cuenta dos veces. Los "
+        "cancelados y reembolsados sí cuentan: es lo que se cobró."
+    )
     total_pendiente: int = Field(
         description="Lo que falta pagar: tiquetes reservados o bloqueados."
     )
@@ -290,6 +309,20 @@ class Viaje(BaseModel):
     acciones: AccionesViaje = Field(default_factory=AccionesViaje)
     tramos: list[TramoViaje]
     viajeros: list[ViajeroViaje]
+
+    @model_validator(mode="after")
+    def _completar_orden_de_los_tramos(self) -> "Viaje":
+        # Quien arma un `Viaje` sin `orden` (viaje_de, hasta que #183 lo llene) recibe el índice
+        # del tramo; el alternativo de una reubicación hereda el orden del tramo que reemplaza.
+        for indice, tramo in enumerate(self.tramos):
+            if "orden" in tramo.model_fields_set:
+                continue
+            reemplazado = tramo.reemplaza_tramo
+            if reemplazado is not None and 0 <= reemplazado < indice:
+                tramo.orden = self.tramos[reemplazado].orden
+            else:
+                tramo.orden = indice
+        return self
 
 
 class PaginaViajes(BaseModel):
@@ -390,7 +423,9 @@ class TiqueteCancelable(BaseModel):
     nombres: str
     apellidos: str
     menor: bool = Field(description="Menor de 18 años a la salida de su vuelo (RF-35).")
-    tramo: int = Field(description="Índice en `tramos`: 0 ida, 1 regreso.")
+    tramo: int = Field(
+        description="Índice en `tramos`; ver `TramoViaje.orden` y `reemplaza_tramo`."
+    )
     clase: Clase
     silla: str
     valor: int = Field(description="COP: lo que se reembolsa, el precio congelado (RF-43).")
