@@ -14,11 +14,12 @@ export type EstadoViaje = EstadoReserva | EstadoCompra;
 export const POR_PAGINA = 20;
 export const MIS_VIAJES_KEY = ["mis-viajes"] as const;
 
-/** Las reservas o las compras del cliente (S19), de la más reciente a la más antigua. El mes
+/** Las reservas o las compras del cliente (S19), de la más reciente a la más antigua, con filtro
+ *  por estado (HU-36) y por mes. El mes
  *  filtra por el día de salida del primer tramo, en hora de Colombia. */
 export function useMisViajes(p: {
   tipo: TipoViaje;
-  estado: EstadoReserva | "";
+  estado: EstadoViaje | "";
   mes: string;
   pagina: number;
 }) {

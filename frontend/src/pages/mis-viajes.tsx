@@ -9,6 +9,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { useSaldo } from "./compra-pago/api";
 import { POR_PAGINA, useMisViajes, type EstadoReserva, type TipoViaje } from "./mis-viajes/api";
 import {
+  ESTADOS_COMPRA,
   ESTADOS_RESERVA,
   leerEstado,
   leerMes,
@@ -30,12 +31,12 @@ const TIPOS: { value: TipoViaje; label: string }[] = [
 export function MisViajesPage() {
   const [params, setParams] = useSearchParams();
   const tipo = leerTipo(params);
-  const estado = leerEstado(params);
+  const estado = leerEstado(params, tipo);
   const mes = leerMes(params);
   const pagina = leerPagina(params);
   const reservaAPagar = Number(params.get("pagar")) || null;
 
-  const viajes = useMisViajes({ tipo, estado: tipo === "reserva" ? estado : "", mes, pagina });
+  const viajes = useMisViajes({ tipo, estado, mes, pagina });
   const saldo = useSaldo();
   const meses = useMemo(() => opcionesDeMes(mes), [mes]);
 
@@ -64,7 +65,7 @@ export function MisViajesPage() {
         <p className="sta-sub">
           {tipo === "reserva"
             ? "Las reservas congelan el precio y las sillas hasta que vencen. Paga a todos los viajeros o solo a algunos."
-            : "Tus compras pagadas, con sus sillas y el código de reserva."}
+            : "Tus compras con su estado, sus sillas y el código de reserva. Desde aquí cancelas tiquetes, haces el check-in o cambias de silla."}
         </p>
       </div>
 
@@ -77,12 +78,20 @@ export function MisViajesPage() {
             escribir({ tipo: valor === "reserva" ? "" : valor, estado: "", pagina: "", pagar: "" })
           }
         />
-        {tipo === "reserva" && (
+        {tipo === "reserva" ? (
           <Segmented<EstadoReserva | "">
             label="Estado de la reserva"
             options={ESTADOS_RESERVA}
-            value={estado}
+            value={estado as EstadoReserva | ""}
             onChange={(valor) => escribir({ estado: valor, pagina: "", pagar: "" })}
+          />
+        ) : (
+          // Seis opciones no caben en un Segmented (máximo cinco): un selector.
+          <Field
+            label="Estado de la compra"
+            options={ESTADOS_COMPRA}
+            value={estado}
+            onChange={(e) => escribir({ estado: e.target.value, pagina: "", pagar: "" })}
           />
         )}
         <Field
