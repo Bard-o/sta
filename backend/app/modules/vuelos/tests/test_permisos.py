@@ -26,6 +26,8 @@ ENDPOINTS: list[tuple[str, str, tuple[Rol, ...] | None]] = [
     ("GET", "/api/v1/vuelos/1/gestion", ADMIN),
     ("PUT", "/api/v1/vuelos/1", ADMIN),
     ("POST", "/api/v1/vuelos/1/cancelar", ADMIN),
+    ("GET", "/api/v1/vuelos/1/fuerza-mayor", ADMIN),
+    ("POST", "/api/v1/vuelos/1/fuerza-mayor", ADMIN),
     ("GET", "/api/v1/vuelos/1/pasajeros", ADMIN),
     ("POST", "/api/v1/vuelos/1/promociones", ADMIN),
     ("GET", "/api/v1/promociones", ADMIN),
@@ -214,3 +216,11 @@ def test_vuelos_realizados_solo_para_administradores(
 
     assert respuesta.status_code == 403
     assert respuesta.json()["error"]["codigo"] == "sin_permiso"
+
+
+def test_fuerza_mayor_valida_el_cuerpo_del_administrador(client_como: Callable[[Rol], TestClient]):
+    """HU-32: el administrador que envía un cuerpo vacío recibe 422 con `campos.motivo`."""
+    respuesta = client_como(Rol.ADMIN).post("/api/v1/vuelos/1/fuerza-mayor", json={})
+
+    assert respuesta.status_code == 422
+    assert "motivo" in respuesta.json()["error"]["campos"]

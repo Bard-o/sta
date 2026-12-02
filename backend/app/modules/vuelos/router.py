@@ -1,4 +1,8 @@
-"""Endpoints del módulo vuelos. Contrato: docs/api/iteracion-1.md (HU-13 a HU-19)."""
+"""Endpoints del módulo vuelos. Contrato: docs/api/iteracion-1.md (HU-13 a HU-19).
+
+La cancelación por fuerza mayor (HU-32, docs/api/iteracion-3.md) es un stub: valida la sesión, el
+rol y el cuerpo, y responde NoImplementado (501) hasta el issue #180.
+"""
 
 from datetime import date
 from typing import Annotated
@@ -7,7 +11,7 @@ from fastapi import APIRouter, Depends, Query, status
 
 from app.core.auth import UsuarioActual, require_role
 from app.core.db import DbSession
-from app.core.errors import respuestas_error
+from app.core.errors import NoImplementado, respuestas_error
 from app.core.security import Rol
 from app.modules.reservas import service as reservas_service
 from app.modules.vuelos import service
@@ -22,6 +26,9 @@ from app.modules.vuelos.schemas import (
     EstadoPromocion,
     EstadoVuelo,
     FechaOmitida,
+    FuerzaMayorEntrada,
+    FuerzaMayorSalida,
+    FuerzaMayorVistaPrevia,
     Ocupacion,
     OcupacionClase,
     PaginaPromociones,
@@ -357,6 +364,30 @@ def _a_pasajeros(gestion: service.PasajerosVueloGestion) -> PasajerosVueloSalida
             for pasajero in gestion.pasajeros
         ],
     )
+
+
+@vuelos.get(
+    "/{vuelo_id}/fuerza-mayor",
+    response_model=FuerzaMayorVistaPrevia,
+    responses=respuestas_error(404, 409),
+)
+def previsualizar_fuerza_mayor(
+    vuelo_id: int, usuario: Admin, db: DbSession
+) -> FuerzaMayorVistaPrevia:
+    """Cuántos tiquetes y reservas afectaría cancelar por fuerza mayor, sin guardar (HU-32)."""
+    raise NoImplementado()
+
+
+@vuelos.post(
+    "/{vuelo_id}/fuerza-mayor",
+    response_model=FuerzaMayorSalida,
+    responses=respuestas_error(404, 409),
+)
+def cancelar_por_fuerza_mayor(
+    vuelo_id: int, datos: FuerzaMayorEntrada, usuario: Admin, db: DbSession
+) -> FuerzaMayorSalida:
+    """Cancela un vuelo con tiquetes vendidos: pasan a pendiente de decisión (HU-32, RF-20)."""
+    raise NoImplementado()
 
 
 @vuelos.post(
