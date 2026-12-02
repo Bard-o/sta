@@ -946,8 +946,7 @@ class TiqueteDeViaje:
     apellidos: str
     email: str
     telefono: str
-    # Prerequisito de #184 y #185 (lo agrega el dueño de reservas, @jesusvillami):
-    cliente_id: int              # el cliente que compró; sin él no hay chequeo de propiedad sin locks
+    cliente_id: int              # el cliente que compró; chequeo de propiedad sin locks (#184, #185)
 
 
 def tiquetes_por_codigo(db: Session, codigo: str) -> list[TiqueteDeViaje]:
@@ -997,7 +996,7 @@ def cambiar_silla(
 
 Notas:
 
-- **El dueño del tiquete.** `TiqueteDeViaje` no trae el cliente. `checkin` **no** usa `reservas.service.obtener_compra` como chequeo de propiedad: esa función toma `FOR UPDATE` sobre la compra y, mezclada con `cambiar_silla` y `_reembolsar_tiquetes` (que bloquean vuelo, transacciones y tiquetes), puede causar un interbloqueo. En su lugar, el dueño de reservas (@jesusvillami) agrega `cliente_id` a `TiqueteDeViaje` como **prerequisito de #184 y #185**, y `checkin` compara `tiquete.cliente_id` con el usuario **sin locks**. Es el chequeo de propiedad de HU-38, HU-39 y HU-40.
+- **El dueño del tiquete.** `TiqueteDeViaje.cliente_id` es el cliente que compró (el de la compra; en una reserva pagada es el mismo cliente de la reserva). `checkin` **no** usa `reservas.service.obtener_compra` como chequeo de propiedad: esa función toma `FOR UPDATE` sobre la compra y, mezclada con `cambiar_silla` y `_reembolsar_tiquetes` (que bloquean vuelo, transacciones y tiquetes), puede causar un interbloqueo. En su lugar compara `tiquete.cliente_id` con el usuario **sin locks**. Es el chequeo de propiedad de HU-38, HU-39 y HU-40.
 - **Mensajes y `campos` del contrato.** Las excepciones de reservas traen su propio mensaje. #185 captura `SillaOcupada` y `SillaDeOtraClase` y las relanza con el mensaje y los `campos` de este contrato (`silla_ocupada`: «La silla 9A acaba de ser ocupada por otro viajero. Elige otra.»; `silla_de_otra_clase`: `campos.numero_silla`: «Elige una silla de tu clase.»).
 - **`_reembolsar_tiquetes` es privada.** Acredita **un movimiento por compra y por llamada**, con la referencia igual al código, y pone `cancelado_en` y `valor_reembolsado`. Solo procesa tiquetes `comprado` o `pendiente_decision`, así que repetir la llamada no acredita dos veces (SUP-04). Al pasar un tiquete a `pendiente_decision` no se pone `cancelado_en`: la hora de la fuerza mayor vive en `vuelos`. #180, #182 y #195 la llaman desde el propio `reservas.service`.
 - **`pendiente_decision` no retiene la silla.** No está en `ESTADOS_TIQUETE_ACTIVOS`: la silla y el documento quedan libres desde la cancelación, y por eso `sillas_ocupadas` no los cuenta.
@@ -1152,11 +1151,28 @@ Notas:
 ### `checkin.pasabordo` · dueño: Líder (#176) · la llama `checkin.service`
 
 ```python
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class DatosPasabordo:
-    """Lo que lleva el pasabordo (RF-52): código, nombres y apellidos, tipo y número de
-    documento, código del vuelo, códigos y nombres de origen y destino, salida con la zona de
-    origen, llegada con la zona de destino, duración, clase y silla."""
+    """Lo que lleva el pasabordo (RF-52). Se arma siempre con nombres de campo."""
+
+    codigo_reserva: str
+    nombres: str
+    apellidos: str
+    tipo_documento: str  # CC, TI, RC, CE o PA
+    numero_documento: str
+    vuelo_codigo: str  # STA-00213
+    origen_codigo: str  # PEI
+    origen_nombre: str  # Pereira
+    origen_zona_horaria: str  # IANA, para la hora local de salida
+    destino_codigo: str
+    destino_nombre: str
+    destino_zona_horaria: str  # IANA, para la hora local de llegada
+    salida: datetime  # UTC, con zona
+    llegada: datetime  # UTC, con zona
+    duracion_minutos: int
+    clase: Literal["economica", "primera"]
+    silla: str  # fila y letra, p. ej. 18C (SUP-26)
+    checkin_en: datetime  # UTC, con zona
 
 
 def contenido_qr(
@@ -1174,6 +1190,24 @@ def generar_pasabordo(datos: DatosPasabordo) -> bytes:
 ```
 
 `imagen_qr` es la única función que no estaba en el issue #176: se agrega porque S24 muestra el QR en pantalla (decisión 3). `segno` se agrega con `uv add`.
+
+**De dónde sale cada campo de `DatosPasabordo`** (para #184; `t` es el `reservas.service.TiqueteDeViaje` del tiquete y `checkin` su fila de `Checkin`):
+
+| Campo | Origen |
+|---|---|
+| `codigo_reserva` | `t.codigo` |
+| `nombres`, `apellidos`, `tipo_documento`, `numero_documento` | `t.nombres`, `t.apellidos`, `t.tipo_documento`, `t.numero_documento` |
+| `vuelo_codigo` | `t.vuelo_codigo` |
+| `origen_codigo`, `destino_codigo` | `t.origen`, `t.destino` (códigos de ciudad; `TiqueteDeViaje` no usa el sufijo `_codigo`) |
+| `origen_nombre`, `destino_nombre` | `vuelos.service.obtener_ciudad(db, t.origen).nombre` y `obtener_ciudad(db, t.destino).nombre`: `TiqueteDeViaje` no trae el nombre de la ciudad |
+| `origen_zona_horaria`, `destino_zona_horaria` | `t.origen_zona_horaria`, `t.destino_zona_horaria` |
+| `salida`, `llegada`, `duracion_minutos` | `t.salida`, `t.llegada`, `t.duracion_minutos` |
+| `clase`, `silla` | `t.clase`, `t.silla` (fila y letra, SUP-26; no `t.numero_silla`) |
+| `checkin_en` | `Checkin.realizado_en` (la hora del check-in, UTC). No estaba en el docstring original: es la fecha del documento PDF, así el mismo check-in da siempre los mismos bytes (HU-40) y el PDF no depende del reloj |
+
+- `kw_only=True`: son 18 campos y varios del mismo tipo; `checkin.service` los pasa siempre por nombre.
+- `generar_pasabordo` lanza `ValueError` si `salida`, `llegada` o `checkin_en` no traen zona horaria, si la `llegada` no es posterior a la `salida`, si `duracion_minutos` no es exactamente `llegada - salida` (así llegan de `vuelos.service`) o si un dato del QR queda vacío o lleva «|».
+- El texto del PDF usa Helvetica (Windows-1252): lo que no cabe se reduce a su letra base o a «?», para que un nombre raro nunca haga fallar el check-in (RNF-17).
 
 ### `core` · dueño: Líder (#175)
 
