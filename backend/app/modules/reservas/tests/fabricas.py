@@ -37,6 +37,7 @@ def crear_transaccion(
     vence_en: datetime | None = None,
     bloqueo_hasta: datetime | None = None,
     cancelada_en: datetime | None = None,
+    pagada_en: datetime | None = None,
 ) -> Transaccion:
     """Crea una Reserva o compra del cliente; por defecto una reserva vigente de 24 horas."""
     if estado is None:
@@ -52,6 +53,7 @@ def crear_transaccion(
         vence_en=vence_en,
         bloqueo_hasta=bloqueo_hasta,
         cancelada_en=cancelada_en,
+        pagada_en=pagada_en,
     )
     db.add(transaccion)
     db.flush()
@@ -191,6 +193,8 @@ def crear_compra(
     bloqueo_hasta: datetime | None = None,
     estado_tiquete: EstadoTiquete = "comprado",
     precio: int | None = None,
+    pagada_en: datetime | None = None,
+    cancelada_en: datetime | None = None,
     **datos_viajero: Any,
 ) -> Transaccion:
     """Compra de `cantidad` viajeros en un vuelo, con sus sillas asignadas."""
@@ -201,6 +205,8 @@ def crear_compra(
         estado=estado,
         codigo=codigo,
         bloqueo_hasta=bloqueo_hasta,
+        pagada_en=pagada_en,
+        cancelada_en=cancelada_en,
     )
     tramo = crear_tramo(db, transaccion, vuelo, clase=clase, precio=precio)
     for _ in range(cantidad):

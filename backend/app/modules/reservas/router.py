@@ -6,7 +6,7 @@ Reservar (#118), comprar (#124), el trayecto completo (#130), pagar una reserva 
 validan la sesión y el rol, y delegan en el service.
 
 Los endpoints que responden NoImplementado (501) son stubs de la iteración 3: ya validan la sesión,
-el rol y el cuerpo, y su implementación llega con #183 y #195.
+el rol y el cuerpo, y su implementación llega con #195.
 """
 
 from datetime import date
@@ -77,7 +77,9 @@ def pagar_reserva(
 @reservas.get("/{reserva_id}", response_model=Viaje, responses=respuestas_error(404))
 def obtener_reserva(reserva_id: int, usuario: Cliente, db: DbSession) -> Viaje:
     """Detalle de una reserva del cliente, en cualquier estado (HU-36)."""
-    raise NoImplementado()
+    reserva = service.obtener_reserva(db, usuario.id, reserva_id)
+    db.commit()
+    return service.viaje_de(db, reserva)
 
 
 @reservas.post(
