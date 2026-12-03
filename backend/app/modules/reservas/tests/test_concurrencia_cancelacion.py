@@ -31,7 +31,7 @@ from app.modules.reservas.tests.apoyo import AHORA, SALIDA, cliente_verificado, 
 from app.modules.usuarios import service as usuarios_service
 from app.modules.vuelos import service as vuelos_service
 from app.modules.vuelos.models import Vuelo
-from app.modules.vuelos.schemas import VueloEntrada
+from app.modules.vuelos.schemas import FuerzaMayorEntrada, VueloEntrada
 from app.modules.vuelos.tests.fabricas import crear_vuelo
 
 ESPERA = 10  # s máximos para que la segunda operación llegue a esperar un lock o termine
@@ -329,3 +329,59 @@ def test_hu16_no_cobra_una_venta_abierta_de_un_vuelo_ya_cancelado(
 
     assert monedero_service.saldo_de(db, cliente.id) == SALDO
     assert _movimientos(db, cliente.id) == [("recarga", SALDO)]
+
+
+def _fuerza_mayor(vuelo_id: int, admin_id: int) -> Operacion:
+    return lambda sesion: vuelos_service.cancelar_por_fuerza_mayor(
+        sesion,
+        vuelo_id,
+        FuerzaMayorEntrada(motivo="huelga"),
+        usuario_id=admin_id,
+        ahora=AHORA,
+    )
+
+
+def test_rnf17_la_fuerza_mayor_primero_no_deja_cobrar_la_compra(
+    base_confirmada: BaseConfirmada,
+) -> None:
+    """HU-32 · RNF-17: si la cancelación por fuerza mayor va primero, la confirmación que espera
+    ve la compra anulada, no cobra y no queda ningún tiquete activo en el vuelo cancelado."""
+    with base_confirmada.sesion() as sesion:
+        vuelo, cliente, admin = _escenario(sesion, "fm_antes")
+        compra = service.crear_compra(sesion, cliente, entrada([vuelo]), ahora=AHORA)
+        sesion.commit()
+
+    codigo = _en_orden(
+        base_confirmada, _fuerza_mayor(vuelo.id, admin), _pagar("compra", cliente, compra.id)
+    )
+
+    assert codigo == "bloqueo_vencido"
+    with base_confirmada.sesion() as sesion:
+        assert sesion.get_one(Vuelo, vuelo.id).estado == "cancelado"
+        assert _tiquetes_activos(sesion, vuelo.id) == 0
+        assert _movimientos(sesion, cliente) == [("recarga", SALDO)]
+
+
+def test_rnf17_la_compra_confirmada_primero_queda_pendiente_de_decision(
+    base_confirmada: BaseConfirmada,
+) -> None:
+    """HU-32 · RNF-17: si la compra se confirma primero, la fuerza mayor espera y deja su tiquete
+    pendiente de decisión: nunca queda activo en un vuelo cancelado."""
+    with base_confirmada.sesion() as sesion:
+        vuelo, cliente, admin = _escenario(sesion, "fm_despues")
+        compra = service.crear_compra(sesion, cliente, entrada([vuelo]), ahora=AHORA)
+        sesion.commit()
+
+    codigo = _en_orden(
+        base_confirmada, _pagar("compra", cliente, compra.id), _fuerza_mayor(vuelo.id, admin)
+    )
+
+    assert codigo is None
+    with base_confirmada.sesion() as sesion:
+        assert sesion.get_one(Vuelo, vuelo.id).estado == "cancelado"
+        transaccion = sesion.get_one(Transaccion, compra.id)
+        assert transaccion.estado == "activa"
+        assert [tiquete.estado for tiquete in tiquetes_de(sesion, transaccion)] == [
+            "pendiente_decision"
+        ]
+        assert _tiquetes_activos(sesion, vuelo.id) == 0

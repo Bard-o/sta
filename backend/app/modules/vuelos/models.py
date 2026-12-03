@@ -73,6 +73,12 @@ class Vuelo(TimestampMixin, Base):
             name="capacidades_positivas",
         ),
         CheckConstraint("llegada > salida", name="llegada_posterior"),
+        # RF-20: el motivo de una cancelación por fuerza mayor sale de un catálogo cerrado.
+        CheckConstraint(
+            "motivo_cancelacion IS NULL OR motivo_cancelacion IN "
+            "('desastre_natural', 'protesta', 'huelga', 'obstruccion_pista', 'otro')",
+            name="motivo_cancelacion_del_catalogo",
+        ),
         # RF-16: solo un vuelo programado por ruta y salida. Los cancelados no bloquean.
         Index(
             "uq_vuelos_ruta_salida_programado",
@@ -120,6 +126,12 @@ class Vuelo(TimestampMixin, Base):
         ),
         server_default=text("'programado'"),
     )
+    # HU-32, RF-20: motivo y detalle de la cancelación por fuerza mayor. Solo los tiene un vuelo
+    # cancelado por esa vía; `motivo_cancelacion` sale del catálogo de `schemas`.
+    motivo_cancelacion: Mapped[str | None] = mapped_column(String(20))
+    detalle_cancelacion: Mapped[str | None] = mapped_column(String(500))
+    # HU-32, RF-20: hora de la cancelación; desde ahí corren las 48 horas para decidir (SUP-04).
+    cancelado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Promocion(Base):
