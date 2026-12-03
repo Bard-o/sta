@@ -78,6 +78,8 @@ constantes_desde_configuracion(
 NOMBRE_TAREA_VENCER = "reservas.vencer_reservas"
 # SUP-15, RNF-18: nombre de la tarea programada que libera los bloqueos de las compras.
 NOMBRE_TAREA_LIBERAR = "reservas.liberar_bloqueos"
+# RF-20, SUP-04, RNF-18: nombre de la tarea que reembolsa lo que nadie decidió en 48 horas.
+NOMBRE_TAREA_REEMBOLSAR = "reservas.reembolsar_sin_decision"
 
 # RF-42, HU-16: las ventas de un vuelo (reservar, comprar, confirmar, pagar) se serializan entre
 # sí y con su cancelación y su edición con un lock de asesoría por vuelo. Es la primera clave del
@@ -265,6 +267,15 @@ class PasajeroVuelo:
     apellidos: str
     clase: Literal["economica", "primera"]
     numero_silla: int
+
+
+@dataclass(frozen=True)
+class FuerzaMayorAplicada:
+    """Lo que dejó una cancelación por fuerza mayor en el módulo reservas (HU-32, RF-20)."""
+
+    tiquetes_afectados: int
+    reservas_anuladas: int
+    decidir_hasta: datetime
 
 
 @dataclass(frozen=True)
@@ -551,6 +562,227 @@ def _reembolsar_tiquetes(
             referencia=acumulado["codigo"],
         )
     return reembolsados
+
+
+# ---------- Fuerza mayor (HU-32, RF-20, SUP-04) ----------
+
+
+def cancelar_por_fuerza_mayor(
+    db: Session,
+    vuelo_id: int,
+    *,
+    motivo: str,
+    detalle: str | None,
+    ahora: datetime | None = None,
+) -> FuerzaMayorAplicada:
+    """Cancela el vuelo en el lado de los tiquetes y avisa a cada afectado (HU-32, RF-20).
+
+    Pasa los tiquetes `comprado` del vuelo a `pendiente_decision` con
+    `decidir_hasta = ahora + 48 h` (sin `cancelado_en`: la hora de la cancelación vive en
+    `vuelos`), anula sus reservas vigentes y sus compras sin pagar (les liberan las sillas) y
+    encola el aviso al cliente comprador de cada compra y a cada viajero con correo. `motivo` es
+    el texto legible del catálogo («Huelga»), para el correo.
+
+    Lo llama `vuelos.service` con la fila del vuelo ya bloqueada y el lock de ventas tomado: así
+    ninguna compra se confirma a mitad de camino (RNF-17). No hace commit.
+    """
+    momento = ahora or datetime.now(UTC)
+    reservas_anuladas = anular_reservas_de_vuelo(db, vuelo_id)
+    # RF-20, RNF-23: el plazo sale de la configuración, como las demás reglas.
+    decidir_hasta = momento + get_settings().plazo_decision_fuerza_mayor
+
+    tiquetes = list(
+        db.scalars(
+            select(Tiquete)
+            .where(Tiquete.vuelo_id == vuelo_id, Tiquete.estado == "comprado")
+            .order_by(Tiquete.id)
+            .with_for_update()
+        )
+    )
+    for tiquete in tiquetes:
+        tiquete.estado = "pendiente_decision"
+        tiquete.decidir_hasta = decidir_hasta
+    db.flush()
+
+    if tiquetes:
+        _avisar_fuerza_mayor(
+            db,
+            [tiquete.id for tiquete in tiquetes],
+            vuelo_id=vuelo_id,
+            motivo=motivo,
+            detalle=detalle,
+            decidir_hasta=decidir_hasta,
+        )
+    return FuerzaMayorAplicada(
+        tiquetes_afectados=len(tiquetes),
+        reservas_anuladas=reservas_anuladas,
+        decidir_hasta=decidir_hasta,
+    )
+
+
+def reembolsar_sin_decision(db: Session, ahora: datetime) -> int:
+    """Tarea `reservas.reembolsar_sin_decision`: reembolsa los plazos vencidos (RF-20, SUP-04).
+
+    Toma los tiquetes `pendiente_decision` con `decidir_hasta ≤ ahora`, los reembolsa con el
+    reembolso común (un movimiento por compra, por el precio congelado con su promoción), avisa
+    al comprador y guarda el estado de la compra cuando ya no le queda ningún tiquete vigente.
+    Es idempotente: la segunda corrida no encuentra tiquetes por reembolsar. Devuelve cuántos
+    reembolsó. No hace commit: el planificador confirma o deshace.
+    """
+    ids = list(
+        db.scalars(
+            select(Tiquete.id)
+            .where(Tiquete.estado == "pendiente_decision", Tiquete.decidir_hasta <= ahora)
+            .order_by(Tiquete.id)
+        )
+    )
+    if not ids:
+        return 0
+
+    reembolsados = _reembolsar_tiquetes(db, ids, ahora=ahora)
+    if not reembolsados:
+        return 0
+
+    # Un movimiento por compra: el reembolso común ya juntó los tiquetes de cada una.
+    filas = db.execute(
+        select(
+            Transaccion.id,
+            Transaccion.codigo,
+            Transaccion.cliente_id,
+            func.sum(Tiquete.valor_reembolsado),
+        )
+        .select_from(Tiquete)
+        .join(Tramo, Tiquete.tramo_id == Tramo.id)
+        .join(Transaccion, Tramo.transaccion_id == Transaccion.id)
+        .where(Tiquete.id.in_(ids), Tiquete.estado == "reembolsado")
+        .group_by(Transaccion.id, Transaccion.codigo, Transaccion.cliente_id)
+        .order_by(Transaccion.id)
+    ).all()
+    for transaccion_id, codigo, cliente_id, valor in filas:
+        compra = db.get(Transaccion, transaccion_id)
+        if compra is not None:
+            _recalcular_estado_de_compra(db, compra, ahora)
+        correo = _correo_del_cliente(db, cliente_id)
+        if correo is None:
+            continue
+        referencia = f" {codigo}" if codigo else ""
+        encolar_correo(
+            db,
+            correo,
+            f"Reembolsamos tu compra{referencia}",
+            f"Pasaron las 48 horas para decidir sobre tu compra{referencia}. "
+            f"Reembolsamos {_pesos(valor or 0)} a tu monedero; el tiquete quedó reembolsado.",
+        )
+    return reembolsados
+
+
+def _avisar_fuerza_mayor(
+    db: Session,
+    tiquete_ids: Sequence[int],
+    *,
+    vuelo_id: int,
+    motivo: str,
+    detalle: str | None,
+    decidir_hasta: datetime,
+) -> None:
+    """Encola el aviso de cancelación al comprador de cada compra y a cada viajero (RF-20).
+
+    Usa el correo de la cuenta del comprador y el de cada viajero del tiquete, con un aviso por
+    compra y por dirección: ni el comprador ni un viajero reciben dos veces el aviso de la misma
+    compra. No hace commit.
+    """
+    from app.modules.usuarios import service as usuarios_service
+    from app.modules.vuelos import service as vuelos_service
+
+    datos_vuelo = vuelos_service.obtener_vuelo_detalle(db, vuelo_id)
+    ruta = f"{datos_vuelo.origen.nombre} → {datos_vuelo.destino.nombre}"
+    salida = _fecha_local(datos_vuelo.vuelo.salida, datos_vuelo.origen.zona_horaria)
+    # Un aviso por compra y por dirección: el comprador y un viajero con su mismo correo reciben
+    # uno solo; dos compras afectadas del mismo cliente reciben uno por cada una.
+    enviados: set[tuple[str, int]] = set()
+
+    filas = db.execute(
+        select(
+            Transaccion.id,
+            Transaccion.cliente_id,
+            Viajero.nombres,
+            Viajero.email,
+        )
+        .select_from(Tiquete)
+        .join(Tramo, Tiquete.tramo_id == Tramo.id)
+        .join(Transaccion, Tramo.transaccion_id == Transaccion.id)
+        .join(Viajero, Tiquete.viajero_id == Viajero.id)
+        .where(Tiquete.id.in_(tiquete_ids))
+        .order_by(Tiquete.id)
+    ).all()
+
+    def enviar(destinatario: str | None, nombre: str, compra_id: int) -> None:
+        if not destinatario or (destinatario, compra_id) in enviados:
+            return
+        enviados.add((destinatario, compra_id))
+        encolar_correo(
+            db,
+            destinatario,
+            f"Tu vuelo {datos_vuelo.vuelo.codigo} se canceló por fuerza mayor",
+            _texto_fuerza_mayor(
+                nombre=nombre,
+                vuelo_codigo=datos_vuelo.vuelo.codigo,
+                ruta=ruta,
+                salida=salida,
+                motivo=motivo,
+                detalle=detalle,
+                decidir_hasta=decidir_hasta,
+                compra_id=compra_id,
+            ),
+        )
+
+    compradores: dict[int, Any] = {}
+    for compra_id, cliente_id, nombres, email in filas:
+        if cliente_id not in compradores:
+            try:
+                compradores[cliente_id] = usuarios_service.obtener_perfil(db, cliente_id)
+            except (NoAutenticado, NoEncontrado):
+                compradores[cliente_id] = None
+        comprador = compradores[cliente_id]
+        if comprador is not None:
+            enviar(comprador.email, comprador.nombres, compra_id)
+        enviar(email, nombres, compra_id)
+
+
+def _texto_fuerza_mayor(
+    *,
+    nombre: str,
+    vuelo_codigo: str,
+    ruta: str,
+    salida: str,
+    motivo: str,
+    detalle: str | None,
+    decidir_hasta: datetime,
+    compra_id: int,
+) -> str:
+    """Cuerpo del aviso de fuerza mayor: motivo, plazo y enlace a la decisión (RF-20)."""
+    base = get_settings().frontend_url.rstrip("/")
+    lineas = [
+        f"Hola {nombre}, el vuelo {vuelo_codigo} de {ruta} del {salida} "
+        "se canceló por fuerza mayor.",
+        "",
+        f"Motivo: {motivo}.",
+    ]
+    if detalle:
+        lineas.append(detalle)
+    lineas += [
+        "",
+        "Puedes elegir entre el reembolso total y la reubicación en otro vuelo. Tienes hasta el "
+        f"{_fecha_local(decidir_hasta, _ZONA_NEGOCIO.key)} (hora de Colombia).",
+        f"Decide en {base}/mis-viajes/compras/{compra_id}/decision",
+        "Si no decides a tiempo, te reembolsamos el 100 % de lo pagado a tu monedero.",
+    ]
+    return "\n".join(lineas)
+
+
+def _pesos(valor: int) -> str:
+    """Formato de dinero del correo: COP con punto de miles (IU-06)."""
+    return f"$ {valor:,}".replace(",", ".")
 
 
 def crear_reserva(
@@ -2790,3 +3022,6 @@ registrar_tarea(NOMBRE_TAREA_VENCER, vencer_reservas, cada=timedelta(minutes=1))
 
 # SUP-15, RNF-18: libera los bloqueos de las compras cada minuto, también al arrancar.
 registrar_tarea(NOMBRE_TAREA_LIBERAR, liberar_bloqueos, cada=timedelta(minutes=1))
+
+# RF-20, SUP-04, RNF-18: reembolsa lo que nadie decidió a tiempo, cada minuto desde el arranque.
+registrar_tarea(NOMBRE_TAREA_REEMBOLSAR, reembolsar_sin_decision, cada=timedelta(minutes=1))

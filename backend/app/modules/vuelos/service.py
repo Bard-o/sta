@@ -34,7 +34,12 @@ from app.modules.vuelos.models import (
     TipoVuelo,
     Vuelo,
 )
-from app.modules.vuelos.schemas import PromocionEntrada, SerieVuelosEntrada, VueloEntrada
+from app.modules.vuelos.schemas import (
+    FuerzaMayorEntrada,
+    PromocionEntrada,
+    SerieVuelosEntrada,
+    VueloEntrada,
+)
 
 # RF-13: nacional 25 + 125; internacional 50 + 200.
 _CAPACIDADES: dict[TipoVuelo, tuple[int, int]] = {
@@ -162,6 +167,51 @@ class VueloGestion:
     editable: bool
     motivo_no_editable: str | None
     cancelable: bool
+
+
+# HU-32, RF-20: catálogo del motivo de fuerza mayor (select del wireframe S10). Mientras #175
+# no lleve las reglas a `core/config.py`, el módulo las declara con nombre (RNF-23).
+MotivoFuerzaMayor = Literal["desastre_natural", "protesta", "huelga", "obstruccion_pista", "otro"]
+NOMBRE_MOTIVO: dict[str, str] = {
+    "desastre_natural": "Desastre natural",
+    "protesta": "Protesta",
+    "huelga": "Huelga",
+    "obstruccion_pista": "Obstrucción de pista",
+    "otro": "Otro",
+}
+
+
+@dataclass(frozen=True)
+class FuerzaMayor:
+    """Motivo, detalle y hora de una cancelación por fuerza mayor (HU-32; HU-33 los muestra)."""
+
+    motivo: MotivoFuerzaMayor
+    detalle: str | None
+    cancelado_en: datetime
+
+
+@dataclass(frozen=True)
+class VistaPreviaFuerzaMayor:
+    """Lo que pasaría al cancelar por fuerza mayor, sin guardar nada (wireframe S10)."""
+
+    vuelo: Vuelo
+    origen: Ciudad
+    destino: Ciudad
+    tiquetes_afectados: int
+    reservas_anuladas: int
+    decidir_hasta: datetime
+
+
+@dataclass(frozen=True)
+class CancelacionFuerzaMayor:
+    """Vuelo cancelado por fuerza mayor y lo que quedó afectado (HU-32, RF-20)."""
+
+    vuelo: VueloGestion
+    motivo: MotivoFuerzaMayor
+    detalle: str | None
+    tiquetes_afectados: int
+    reservas_anuladas: int
+    decidir_hasta: datetime
 
 
 @dataclass(frozen=True)
@@ -770,6 +820,136 @@ def cancelar_vuelo(
         ),
         reservas_anuladas=reservas_anuladas,
     )
+
+
+def vista_previa_de_fuerza_mayor(
+    db: Session, vuelo_id: int, *, ahora: datetime | None = None
+) -> VistaPreviaFuerzaMayor:
+    """Vista previa de la cancelación por fuerza mayor, sin guardar nada (HU-32, S10).
+
+    Cuenta los tiquetes vendidos que pasarían a «pendiente de decisión» y las reservas vigentes
+    y compras sin pagar que se anularían, con la misma consulta que usa la cancelación para que
+    la vista previa nunca diga algo distinto de lo que pasa.
+    """
+    momento = ahora or datetime.now(UTC)
+    vuelo = _vuelo_o_no_encontrado(db, vuelo_id)
+    _exigir_fuerza_mayor(vuelo, momento)
+    ocupacion = reservas_service.ocupacion_de_vuelos(db, [vuelo.id]).get(
+        vuelo.id, reservas_service.OcupacionVuelo()
+    )
+    origen, destino = _obtener_ciudades(db, vuelo.origen_codigo, vuelo.destino_codigo)
+    return VistaPreviaFuerzaMayor(
+        vuelo=vuelo,
+        origen=origen,
+        destino=destino,
+        tiquetes_afectados=ocupacion.tiquetes_vendidos,
+        reservas_anuladas=ocupacion.reservas_activas,
+        decidir_hasta=momento + get_settings().plazo_decision_fuerza_mayor,
+    )
+
+
+def cancelar_por_fuerza_mayor(
+    db: Session,
+    vuelo_id: int,
+    datos: FuerzaMayorEntrada,
+    *,
+    usuario_id: int,
+    ahora: datetime | None = None,
+) -> CancelacionFuerzaMayor:
+    """Cancela un vuelo con tiquetes vendidos por fuerza mayor (HU-32, RF-20).
+
+    En una sola transacción (RNF-17): cierra el vuelo con su motivo, deja los tiquetes vendidos
+    en «pendiente de decisión» con el plazo de 48 horas, anula las reservas vigentes y las
+    compras sin pagar, cierra las promociones y las noticias del vuelo, encola los avisos y lo
+    audita con `vuelo.cancelar_fuerza_mayor`. No hace commit: el commit y el rollback son de
+    quien llama.
+
+    Toma el lock de ventas antes de la fila del vuelo, en el orden global de reservas.service:
+    una compra que se confirme al mismo tiempo queda vendida y pendiente de decisión, o anulada,
+    pero nunca activa en un vuelo cancelado (RNF-17).
+    """
+    momento = ahora or datetime.now(UTC)
+    reservas_service.bloquear_ventas_de_vuelo(db, vuelo_id)
+    vuelo = _vuelo_bloqueado(db, vuelo_id)
+    # El contrato pide el orden 404, 409 y 422: el detalle se revisa con el vuelo ya validado.
+    _exigir_fuerza_mayor(vuelo, momento)
+    detalle = (datos.detalle or "").strip() or None
+    if datos.motivo == "otro" and detalle is None:
+        raise DatosInvalidos(campos={"detalle": "Describe el motivo para los pasajeros."})
+
+    vuelo.estado = "cancelado"
+    vuelo.motivo_cancelacion = datos.motivo
+    vuelo.detalle_cancelacion = detalle
+    vuelo.cancelado_en = momento
+    aplicada = reservas_service.cancelar_por_fuerza_mayor(
+        db,
+        vuelo.id,
+        motivo=NOMBRE_MOTIVO[datos.motivo],
+        detalle=detalle,
+        ahora=momento,
+    )
+    promociones_canceladas = _cancelar_promociones_de_vuelo(db, vuelo.id, ahora=momento)
+    noticias_service.retirar_noticias_de_vuelo(db, vuelo.id)
+    auditoria_service.registrar(
+        db,
+        usuario_id=usuario_id,
+        accion="vuelo.cancelar_fuerza_mayor",
+        entidad="vuelo",
+        entidad_id=vuelo.id,
+        antes={"estado": "programado"},
+        despues={
+            "estado": "cancelado",
+            "motivo": datos.motivo,
+            "detalle": detalle,
+            "tiquetes_afectados": aplicada.tiquetes_afectados,
+            "reservas_anuladas": aplicada.reservas_anuladas,
+            "promociones_canceladas": promociones_canceladas,
+            "decidir_hasta": aplicada.decidir_hasta.isoformat(),
+        },
+    )
+    origen, destino = _obtener_ciudades(db, vuelo.origen_codigo, vuelo.destino_codigo)
+    return CancelacionFuerzaMayor(
+        vuelo=_armar_gestion(
+            vuelo, origen, destino, reservas_service.OcupacionVuelo(), ahora=momento
+        ),
+        motivo=datos.motivo,
+        detalle=detalle,
+        tiquetes_afectados=aplicada.tiquetes_afectados,
+        reservas_anuladas=aplicada.reservas_anuladas,
+        decidir_hasta=aplicada.decidir_hasta,
+    )
+
+
+def fuerza_mayor_de(db: Session, vuelo_ids: Sequence[int]) -> dict[int, FuerzaMayor]:
+    """Motivo, detalle y hora de la fuerza mayor de cada vuelo (HU-32, HU-33 los muestra).
+
+    Un vuelo que no se canceló por esa vía no aparece en el resultado.
+    """
+    if not vuelo_ids:
+        return {}
+    filas = db.execute(
+        select(
+            Vuelo.id,
+            Vuelo.motivo_cancelacion,
+            Vuelo.detalle_cancelacion,
+            Vuelo.cancelado_en,
+        ).where(Vuelo.id.in_(vuelo_ids), Vuelo.motivo_cancelacion.is_not(None))
+    )
+    return {
+        vuelo_id: FuerzaMayor(
+            motivo=motivo,
+            detalle=detalle,
+            cancelado_en=cancelado_en,
+        )
+        for vuelo_id, motivo, detalle, cancelado_en in filas
+        if cancelado_en is not None
+    }
+
+
+def _exigir_fuerza_mayor(vuelo: Vuelo, momento: datetime) -> None:
+    """RF-20: la fuerza mayor aplica a un vuelo programado que todavía no ha salido."""
+    if vuelo.estado != "programado" or vuelo.salida <= momento:
+        raise VueloCerrado()
 
 
 def evaluar_gestion(

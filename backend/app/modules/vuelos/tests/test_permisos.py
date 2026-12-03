@@ -224,28 +224,3 @@ def test_fuerza_mayor_valida_el_cuerpo_del_administrador(client_como: Callable[[
 
     assert respuesta.status_code == 422
     assert "motivo" in respuesta.json()["error"]["campos"]
-
-
-@pytest.mark.parametrize("detalle", [None, "", "   "])
-def test_fuerza_mayor_otro_exige_el_detalle(
-    client_como: Callable[[Rol], TestClient], detalle: str | None
-):
-    """HU-32 · RF-20: con el motivo «otro» el detalle es obligatorio y no puede ser solo espacios:
-    422 con `campos.detalle`."""
-    respuesta = client_como(Rol.ADMIN).post(
-        "/api/v1/vuelos/1/fuerza-mayor", json={"motivo": "otro", "detalle": detalle}
-    )
-
-    assert respuesta.status_code == 422
-    assert respuesta.json()["error"]["campos"] == {
-        "detalle": "Describe el motivo para los pasajeros."
-    }
-
-
-def test_fuerza_mayor_con_otro_y_detalle_llega_al_stub(client_como: Callable[[Rol], TestClient]):
-    """HU-32: con el detalle escrito, el cuerpo es válido y el stub responde 501."""
-    respuesta = client_como(Rol.ADMIN).post(
-        "/api/v1/vuelos/1/fuerza-mayor", json={"motivo": "otro", "detalle": "Paro de pilotos."}
-    )
-
-    assert respuesta.status_code == 501
