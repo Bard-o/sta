@@ -1,7 +1,6 @@
 """Endpoints del módulo vuelos. Contrato: docs/api/iteracion-1.md (HU-13 a HU-19).
 
-La cancelación por fuerza mayor (HU-32, docs/api/iteracion-3.md) es un stub: valida la sesión, el
-rol y el cuerpo, y responde NoImplementado (501) hasta el issue #180.
+La cancelación por fuerza mayor de HU-32 está en `docs/api/iteracion-3.md`.
 """
 
 from datetime import date
@@ -10,8 +9,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, status
 
 from app.core.auth import UsuarioActual, require_role
+from app.core.config import get_settings
 from app.core.db import DbSession
-from app.core.errors import DatosInvalidos, NoImplementado, respuestas_error
+from app.core.errors import respuestas_error
 from app.core.security import Rol
 from app.modules.reservas import service as reservas_service
 from app.modules.vuelos import service
@@ -375,7 +375,14 @@ def previsualizar_fuerza_mayor(
     vuelo_id: int, usuario: Admin, db: DbSession
 ) -> FuerzaMayorVistaPrevia:
     """Cuántos tiquetes y reservas afectaría cancelar por fuerza mayor, sin guardar (HU-32)."""
-    raise NoImplementado()
+    vista = service.vista_previa_de_fuerza_mayor(db, vuelo_id)
+    return FuerzaMayorVistaPrevia(
+        vuelo=_a_vuelo(vista.vuelo, vista.origen, vista.destino),
+        tiquetes_afectados=vista.tiquetes_afectados,
+        reservas_anuladas=vista.reservas_anuladas,
+        plazo_horas=get_settings().plazo_decision_fuerza_mayor_horas,
+        decidir_hasta=vista.decidir_hasta,
+    )
 
 
 @vuelos.post(
@@ -387,9 +394,21 @@ def cancelar_por_fuerza_mayor(
     vuelo_id: int, datos: FuerzaMayorEntrada, usuario: Admin, db: DbSession
 ) -> FuerzaMayorSalida:
     """Cancela un vuelo con tiquetes vendidos: pasan a pendiente de decisión (HU-32, RF-20)."""
-    if datos.motivo == "otro" and not (datos.detalle or "").strip():
-        raise DatosInvalidos(campos={"detalle": "Describe el motivo para los pasajeros."})
-    raise NoImplementado()
+    try:
+        cancelada = service.cancelar_por_fuerza_mayor(db, vuelo_id, datos, usuario_id=usuario.id)
+        db.commit()
+    except Exception:
+        # RNF-17: si falla un aviso, la anulación o la auditoría no queda nada del cambio.
+        db.rollback()
+        raise
+    return FuerzaMayorSalida(
+        vuelo=_a_vuelo_admin(cancelada.vuelo),
+        motivo=cancelada.motivo,
+        detalle=cancelada.detalle,
+        tiquetes_afectados=cancelada.tiquetes_afectados,
+        reservas_anuladas=cancelada.reservas_anuladas,
+        decidir_hasta=cancelada.decidir_hasta,
+    )
 
 
 @vuelos.post(
