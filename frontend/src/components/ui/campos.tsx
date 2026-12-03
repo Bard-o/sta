@@ -4,6 +4,7 @@ import { FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessa
 import { cop, pesos } from "@/lib/format";
 import { Input } from "./input";
 import { Select } from "./select";
+import { Textarea } from "./textarea";
 
 type TextoProps<T extends FieldValues> = {
   name: Path<T>;
@@ -32,6 +33,41 @@ export function CampoTexto<T extends FieldValues>({
           <FormLabel>{label}</FormLabel>
           <FormControl>
             <Input {...props} {...field} value={String(field.value ?? "")} />
+          </FormControl>
+          {ayuda && <FormDescription>{ayuda}</FormDescription>}
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  );
+}
+
+type AreaProps<T extends FieldValues> = {
+  name: Path<T>;
+  label: string;
+  className?: string;
+  /** Ayuda bajo el campo; si hay error, se muestra el error en su lugar. */
+  ayuda?: ReactNode;
+} & Omit<ComponentProps<typeof Textarea>, "name">;
+
+/** Etiqueta + área de texto + ayuda/error, conectada al formulario de react-hook-form. */
+export function CampoArea<T extends FieldValues>({
+  name,
+  label,
+  className,
+  ayuda,
+  ...props
+}: AreaProps<T>) {
+  const { control } = useFormContext<T>();
+  return (
+    <FormField
+      control={control}
+      name={name}
+      render={({ field }) => (
+        <FormItem className={className}>
+          <FormLabel>{label}</FormLabel>
+          <FormControl>
+            <Textarea {...props} {...field} value={String(field.value ?? "")} />
           </FormControl>
           {ayuda && <FormDescription>{ayuda}</FormDescription>}
           <FormMessage />
