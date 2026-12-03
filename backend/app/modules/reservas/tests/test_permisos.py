@@ -1,7 +1,7 @@
 """RNF-10: cada endpoint del módulo responde 401 o 403 a los roles que no lo tienen permitido.
 
 Matriz del contrato en docs/api/iteracion-2.md y docs/api/iteracion-3.md. Al rol permitido, cada
-endpoint responde el error de negocio, de validación o 501 (stub de la iteración 3) que corresponda
+endpoint responde el error de negocio, de validación o 501 (stub pendiente de #195) que corresponda
 a la petición vacía (por ejemplo, 404 al pagar una reserva que no existe).
 """
 
@@ -68,6 +68,7 @@ def test_rnf10_las_cancelaciones_ya_no_son_stubs(
 
     cliente = client_como(Rol.CLIENTE)
     peticiones = [
+        ("GET", "/api/v1/reservas/999999", None),
         ("POST", "/api/v1/reservas/999999/cancelar", None),
         ("GET", "/api/v1/compras/999999/cancelacion", None),
         ("POST", "/api/v1/compras/999999/cancelar", {"tiquete_ids": [1]}),

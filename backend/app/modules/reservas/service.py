@@ -45,6 +45,7 @@ from app.modules.reservas.models import (
     Viajero,
 )
 from app.modules.reservas.schemas import (
+    AccionesViaje,
     CancelacionCompraVistaPrevia,
     CiudadViaje,
     EstadoViaje,
@@ -639,26 +640,42 @@ def _crear_viaje(
     )
 
 
-def viaje_de(db: Session, transaccion: Transaccion) -> Viaje:
-    """Forma pública de una reserva o compra (HU-24 a HU-27).
+def viaje_de(db: Session, transaccion: Transaccion, *, ahora: datetime | None = None) -> Viaje:
+    """Forma pública de una reserva o compra (HU-24 a HU-27, HU-36).
 
-    La usan los endpoints de reservar, comprar y pagar para responder siempre la misma forma.
+    La usan los endpoints de reservar, comprar, pagar y el histórico para responder siempre la
+    misma forma. `ahora` decide las acciones y el estado efectivo (`realizada`).
     """
-    return _viaje_de(db, transaccion, {})
+    return _viaje_de(db, transaccion, {}, ahora=ahora)
 
 
-def _viaje_de(db: Session, transaccion: Transaccion, detalles_por_vuelo: dict[int, Any]) -> Viaje:
+def _viaje_de(
+    db: Session,
+    transaccion: Transaccion,
+    detalles_por_vuelo: dict[int, Any],
+    *,
+    ahora: datetime | None = None,
+    estado_efectivo: EstadoViaje | None = None,
+) -> Viaje:
     """Arma el `Viaje`; `detalles_por_vuelo` es un caché del detalle de cada vuelo.
 
     Una reserva pagada en parte (HU-27) tiene sus tiquetes repartidos: los que siguen
     reservados viven en sus propios tramos y los pagados, en los de su compra, pero todos
     apuntan a los viajeros de la reserva. Por eso se buscan por tramo propio o por viajero
     propio, y la compra de una reserva muestra los viajeros ajenos cuyos tiquetes tiene.
+
+    Una reubicación (HU-33) deja el tiquete original en `reubicado` y crea un tiquete nuevo en
+    otro tramo, con `tiquete_original_id`. El vuelo alternativo va **al final** de `tramos` y
+    hereda el `orden` del tramo que reemplaza (HU-36); el `tramo` de cada tiquete es el índice
+    de su vuelo, no la posición del tramo que lo contiene.
     """
+    from app.modules.checkin import service as checkin_service
     from app.modules.vuelos import service as vuelos_service
 
     if transaccion.creado_en is None:
         db.refresh(transaccion)
+
+    momento = ahora or datetime.now(UTC)
 
     def detalle_de(vuelo_id: int) -> Any:
         return _detalle_de_vuelo(db, vuelo_id, detalles_por_vuelo)
@@ -700,24 +717,58 @@ def _viaje_de(db: Session, transaccion: Transaccion, detalles_por_vuelo: dict[in
         viajeros += db.scalars(select(Viajero).where(Viajero.id.in_(faltan_viajeros)))
     viajeros.sort(key=lambda viajero: viajero.id)
 
-    # Un tramo de la respuesta por vuelo (ida y regreso), aunque haya dos clases en el mismo.
-    por_orden: dict[int, Tramo] = {}
-    for tramo in tramos:
-        por_orden.setdefault(tramo.orden, tramo)
-    ordenes = sorted(por_orden)
-    detalles = {orden: detalle_de(por_orden[orden].vuelo_id) for orden in ordenes}
-    indice_de_vuelo = {detalles[orden].vuelo.id: indice for indice, orden in enumerate(ordenes)}
+    # Un tramo de la respuesta por vuelo, aunque haya dos clases en el mismo. Los alternativos
+    # de una reubicación van al final y el `orden` del reemplazado es el que cuenta (HU-36).
+    alternativos = {
+        tiquete.tramo_id for tiquete in tiquetes if tiquete.tiquete_original_id is not None
+    }
+    tramos_ordenados = sorted(
+        tramos_por_id.values(),
+        key=lambda tramo: (
+            tramo.id in alternativos,
+            tramo.orden,
+            tramo.clase,
+            tramo.id,
+        ),
+    )
+    por_vuelo: dict[int, Tramo] = {}
+    for tramo in tramos_ordenados:
+        por_vuelo.setdefault(tramo.vuelo_id, tramo)
+    tramos_respuesta = list(por_vuelo.values())
+    indice_de_vuelo = {tramo.vuelo_id: indice for indice, tramo in enumerate(tramos_respuesta)}
+    orden_de_vuelo = {tramo.vuelo_id: tramo.orden - 1 for tramo in tramos_respuesta}
+    reemplaza_de_vuelo: dict[int, int] = {}
+    tiquetes_por_id = {tiquete.id: tiquete for tiquete in tiquetes}
+    for tiquete in tiquetes:
+        if tiquete.tiquete_original_id is None:
+            continue
+        original = tiquetes_por_id.get(tiquete.tiquete_original_id)
+        tramo_alternativo = tramos_por_id.get(tiquete.tramo_id)
+        if original is None or tramo_alternativo is None:
+            continue
+        tramo_original = tramos_por_id.get(original.tramo_id)
+        if tramo_original is None:
+            continue
+        indice = indice_de_vuelo.get(tramo_original.vuelo_id)
+        if indice is None:
+            continue
+        reemplaza_de_vuelo[tramo_alternativo.vuelo_id] = indice
+        orden_de_vuelo[tramo_alternativo.vuelo_id] = orden_de_vuelo[tramo_original.vuelo_id]
+
+    detalles = {vuelo_id: detalle_de(vuelo_id) for vuelo_id in indice_de_vuelo}
+    con_checkin = checkin_service.tiquetes_con_checkin(db, [tiquete.id for tiquete in tiquetes])
 
     tiquetes_por_viajero: dict[int, list[TiqueteViaje]] = {viajero.id: [] for viajero in viajeros}
     for tiquete in tiquetes:
         tramo = tramos_por_id[tiquete.tramo_id]
+        detalle = detalles[tiquete.vuelo_id]
         tiquetes_por_viajero[tiquete.viajero_id].append(
             TiqueteViaje(
                 id=tiquete.id,
                 tramo=indice_de_vuelo[tiquete.vuelo_id],
                 clase=tramo.clase,
                 silla=vuelos_service.nombre_de_silla(
-                    detalle_de(tiquete.vuelo_id).vuelo.tipo, tramo.clase, tiquete.numero_silla
+                    detalle.vuelo.tipo, tramo.clase, tiquete.numero_silla
                 ),
                 numero_silla=tiquete.numero_silla,
                 precio=tramo.precio,
@@ -726,12 +777,18 @@ def _viaje_de(db: Session, transaccion: Transaccion, detalles_por_vuelo: dict[in
                 cancelado_en=tiquete.cancelado_en,
                 valor_reembolsado=tiquete.valor_reembolsado,
                 tiquete_original_id=tiquete.tiquete_original_id,
+                checkin=tiquete.id in con_checkin,
             )
         )
     for lista in tiquetes_por_viajero.values():
         lista.sort(key=lambda tiquete: tiquete.tramo)
 
-    total = sum(tramos_por_id[tiquete.tramo_id].precio for tiquete in tiquetes)
+    # B1: el valor de un tiquete reubicado pasa al tiquete nuevo y no se cuenta dos veces.
+    total = sum(
+        tramos_por_id[tiquete.tramo_id].precio
+        for tiquete in tiquetes
+        if tiquete.estado != "reubicado"
+    )
     total_reembolsado = sum(
         tiquete.valor_reembolsado or 0 for tiquete in tiquetes if tiquete.tramo_id in ids_propios_t
     )
@@ -757,11 +814,30 @@ def _viaje_de(db: Session, transaccion: Transaccion, detalles_por_vuelo: dict[in
         else None
     )
 
+    if estado_efectivo is None:
+        estado_efectivo = _estado_efectivo_de_compra(
+            db,
+            transaccion,
+            [(tiquete.estado, tiquete.vuelo_id) for tiquete in tiquetes],
+            momento,
+            detalles_por_vuelo,
+        )
+    acciones = _acciones_de(
+        db,
+        transaccion,
+        [tiquete for tiquete in tiquetes if tiquete.tramo_id in ids_propios_t],
+        total_pendiente=total_pendiente,
+        vence_en=vence_en,
+        con_checkin=con_checkin,
+        ahora=momento,
+        detalles=detalles_por_vuelo,
+    )
+
     return Viaje(
         id=transaccion.id,
         tipo=transaccion.tipo,
         codigo=transaccion.codigo or "",
-        estado=transaccion.estado,
+        estado=estado_efectivo,
         reserva_id=transaccion.reserva_id,
         compra_id=compra_id,
         creada_en=transaccion.creado_en,
@@ -771,7 +847,15 @@ def _viaje_de(db: Session, transaccion: Transaccion, detalles_por_vuelo: dict[in
         total=total,
         total_pendiente=total_pendiente,
         total_reembolsado=total_reembolsado,
-        tramos=[TramoViaje(vuelo=_vuelo_viaje(detalles[orden])) for orden in ordenes],
+        acciones=acciones,
+        tramos=[
+            TramoViaje(
+                vuelo=_vuelo_viaje(detalles[tramo.vuelo_id]),
+                orden=orden_de_vuelo[tramo.vuelo_id],
+                reemplaza_tramo=reemplaza_de_vuelo.get(tramo.vuelo_id),
+            )
+            for tramo in tramos_respuesta
+        ],
         viajeros=[
             ViajeroViaje(
                 id=viajero.id,
@@ -790,6 +874,138 @@ def _viaje_de(db: Session, transaccion: Transaccion, detalles_por_vuelo: dict[in
             for viajero in viajeros
         ],
     )
+
+
+def _estado_efectivo_de_compra(
+    db: Session,
+    transaccion: Transaccion,
+    tiquetes: Sequence[tuple[EstadoTiquete, int]],
+    ahora: datetime,
+    detalles: dict[int, Any],
+) -> EstadoViaje:
+    """Estado de una compra pagada con `realizada` calculada al leer (HU-36, RF-21).
+
+    Una compra guardada como `activa` o `reubicada` sigue vigente mientras tenga tiquetes
+    `pendiente_decision` o `comprado` cuyo vuelo no ha llegado. Cuando ya no queda ninguno y
+    todos los `comprado` son de vuelos que llegaron, el estado efectivo es `realizada`; no se
+    guarda, para no sumar una tarea programada más (contrato de la iteración 3).
+    """
+    if (
+        transaccion.tipo != "compra"
+        or transaccion.pagada_en is None
+        or transaccion.estado not in ("activa", "reubicada")
+    ):
+        return transaccion.estado
+
+    hay_vigente = False
+    llego_alguna = False
+    for estado, vuelo_id in tiquetes:
+        if estado == "pendiente_decision":
+            hay_vigente = True
+        elif estado == "comprado":
+            vuelo = _detalle_de_vuelo(db, vuelo_id, detalles).vuelo
+            if vuelo.estado == "realizado" or vuelo.llegada <= ahora:
+                llego_alguna = True
+            else:
+                hay_vigente = True
+
+    if hay_vigente:
+        return "reubicada" if any(estado == "reubicado" for estado, _ in tiquetes) else "activa"
+    if llego_alguna:
+        return "realizada"
+    return transaccion.estado
+
+
+def _acciones_de(
+    db: Session,
+    transaccion: Transaccion,
+    tiquetes: Sequence[Tiquete],
+    *,
+    total_pendiente: int,
+    vence_en: datetime | None,
+    con_checkin: set[int],
+    ahora: datetime,
+    detalles: dict[int, Any],
+) -> AccionesViaje:
+    """Acciones disponibles del viaje con la hora de la consulta (HU-36, HU-27, HU-33 a HU-39).
+
+    Las reglas no se repiten en la interfaz: pagar y cancelar una reserva vigente; cancelar una
+    compra antes del límite de venta y sin check-in; decidir mientras el plazo de 48 horas siga
+    abierto; hacer check-in dentro de su ventana y cambiar de silla antes de que cierre.
+    """
+    from app.modules.checkin import service as checkin_service
+    from app.modules.vuelos import service as vuelos_service
+
+    if transaccion.tipo == "reserva":
+        vigente = transaccion.estado == "vigente"
+        return AccionesViaje(
+            pagar=vigente and total_pendiente > 0,
+            cancelar=vigente,
+            cancelar_hasta=vence_en if vigente else None,
+        )
+
+    limites_de_cancelacion: list[datetime] = []
+    plazos_de_decision: list[datetime] = []
+    aperturas_de_checkin: list[datetime] = []
+    puede_checkin = False
+    puede_cambiar_silla = False
+    for tiquete in tiquetes:
+        if tiquete.estado == "pendiente_decision":
+            if tiquete.decidir_hasta is not None:
+                plazos_de_decision.append(tiquete.decidir_hasta)
+            continue
+        if tiquete.estado != "comprado":
+            continue
+
+        vuelo = _detalle_de_vuelo(db, tiquete.vuelo_id, detalles).vuelo
+        hecho = tiquete.id in con_checkin
+        limite = vuelos_service.limite_de_venta(vuelo.tipo, vuelo.salida)
+        if not hecho and ahora < limite:
+            limites_de_cancelacion.append(limite)
+
+        ventana = checkin_service.ventana_de_checkin(vuelo.salida)
+        if not hecho:
+            if ventana.abierta_en(ahora):
+                puede_checkin = True
+            elif ahora < ventana.apertura:
+                aperturas_de_checkin.append(ventana.apertura)
+            if ahora < ventana.cierre and not checkin_service.cambio_de_silla_usado(db, tiquete.id):
+                puede_cambiar_silla = True
+
+    decide = any(plazo > ahora for plazo in plazos_de_decision)
+    return AccionesViaje(
+        pagar=False,
+        cancelar=bool(limites_de_cancelacion),
+        cancelar_hasta=min(limites_de_cancelacion) if limites_de_cancelacion else None,
+        decidir=decide,
+        decidir_hasta=(
+            min(plazo for plazo in plazos_de_decision if plazo > ahora) if decide else None
+        ),
+        checkin=puede_checkin,
+        checkin_abre_en=(
+            None if puede_checkin else min(aperturas_de_checkin) if aperturas_de_checkin else None
+        ),
+        cambiar_silla=puede_cambiar_silla,
+    )
+
+
+def _tiquetes_por_transaccion(
+    db: Session, transacciones: Sequence[int]
+) -> dict[int, list[tuple[EstadoTiquete, int]]]:
+    """Estados y vuelos de los tiquetes de cada transacción, en una sola consulta (HU-36)."""
+    resultado: dict[int, list[tuple[EstadoTiquete, int]]] = {
+        transaccion_id: [] for transaccion_id in transacciones
+    }
+    if not transacciones:
+        return resultado
+    filas = db.execute(
+        select(Tramo.transaccion_id, Tiquete.estado, Tiquete.vuelo_id)
+        .join(Tiquete, Tiquete.tramo_id == Tramo.id)
+        .where(Tramo.transaccion_id.in_(transacciones))
+    )
+    for transaccion_id, estado, vuelo_id in filas:
+        resultado[transaccion_id].append((estado, vuelo_id))
+    return resultado
 
 
 def vencer_reservas(db: Session, ahora: datetime) -> int:
@@ -1192,7 +1408,7 @@ def _analizar_cancelacion(
     from app.modules.checkin import service as checkin_service
     from app.modules.vuelos import service as vuelos_service
 
-    viaje = _viaje_de(db, compra, {})
+    viaje = _viaje_de(db, compra, {}, ahora=momento)
     vigentes = [
         (viajero, tiquete)
         for viajero in viaje.viajeros
@@ -1301,7 +1517,21 @@ def _recalcular_estado_de_compra(db: Session, compra: Transaccion, momento: date
     db.flush()
 
 
-# ---------- Mis viajes (HU-27, RF-45) ----------
+# ---------- Mis viajes (HU-27, HU-36, RF-45) ----------
+
+
+def obtener_reserva(
+    db: Session, usuario_id: int, reserva_id: int, *, ahora: datetime | None = None
+) -> Transaccion:
+    """Detalle de una reserva del cliente, en cualquier estado (HU-36).
+
+    Aplica el vencimiento efectivo antes de leerla, como `listar_mis_viajes`, para que una
+    reserva con el plazo pasado se informe vencida aunque la tarea no haya corrido. Responde
+    404 si no existe, es de otro cliente o es una compra.
+    """
+    momento = ahora or datetime.now(UTC)
+    _vencer_reservas(db, momento, cliente_id=usuario_id)
+    return _reserva_del_cliente(db, usuario_id, reserva_id)
 
 
 def listar_mis_viajes(
@@ -1316,11 +1546,12 @@ def listar_mis_viajes(
     por_pagina: int = 20,
     ahora: datetime | None = None,
 ) -> PaginaViajes:
-    """Reservas o compras del cliente, de la más reciente a la más antigua (HU-27, RF-45).
+    """Reservas o compras del cliente, de la más reciente a la más antigua (HU-27, HU-36, RF-45).
 
     `desde` y `hasta` filtran por el día de salida del primer tramo en hora de Colombia, ambos
     incluidos. Las compras sin pagar no se listan. Una reserva con el plazo pasado se vence
-    antes de listar, para informar su estado efectivo. No hace commit.
+    antes de listar, para informar su estado efectivo. En las compras, `estado` filtra por el
+    estado efectivo, que incluye `realizada` calculada al leer (HU-36). No hace commit.
     """
     if desde is not None and hasta is not None and hasta < desde:
         raise DatosInvalidos(
@@ -1333,16 +1564,43 @@ def listar_mis_viajes(
     if tipo == "reserva":
         _vencer_reservas(db, momento, cliente_id=usuario_id)
 
-    consulta = select(Transaccion.id).where(
+    consulta = select(Transaccion).where(
         Transaccion.cliente_id == usuario_id, Transaccion.tipo == tipo
     )
     if tipo == "compra":
+        # Las compras sin pagar no son parte del histórico.
         consulta = consulta.where(Transaccion.pagada_en.is_not(None))
-    if estado is not None:
+    elif estado is not None:
         consulta = consulta.where(Transaccion.estado == estado)
-    ids = list(db.scalars(consulta.order_by(Transaccion.creado_en.desc(), Transaccion.id.desc())))
+    transacciones = list(
+        db.scalars(consulta.order_by(Transaccion.creado_en.desc(), Transaccion.id.desc()))
+    )
 
     detalles: dict[int, Any] = {}
+    estados_efectivos: dict[int, EstadoViaje] = {}
+    if tipo == "compra" and transacciones:
+        # `realizada` no se guarda: hay que calcularla antes de filtrar y de paginar.
+        tiquetes_por_transaccion = _tiquetes_por_transaccion(
+            db, [transaccion.id for transaccion in transacciones]
+        )
+        estados_efectivos = {
+            transaccion.id: _estado_efectivo_de_compra(
+                db,
+                transaccion,
+                tiquetes_por_transaccion[transaccion.id],
+                momento,
+                detalles,
+            )
+            for transaccion in transacciones
+        }
+        if estado is not None:
+            transacciones = [
+                transaccion
+                for transaccion in transacciones
+                if estados_efectivos[transaccion.id] == estado
+            ]
+
+    ids = [transaccion.id for transaccion in transacciones]
     if (desde is not None or hasta is not None) and ids:
         primer_vuelo = {
             transaccion_id: vuelo_id
@@ -1361,18 +1619,18 @@ def listar_mis_viajes(
 
     inicio = (pagina - 1) * por_pagina
     ids_de_la_pagina = ids[inicio : inicio + por_pagina]
-    por_id = (
-        {
-            transaccion.id: transaccion
-            for transaccion in db.scalars(
-                select(Transaccion).where(Transaccion.id.in_(ids_de_la_pagina))
-            )
-        }
-        if ids_de_la_pagina
-        else {}
-    )
+    por_id = {transaccion.id: transaccion for transaccion in transacciones}
     return PaginaViajes(
-        items=[_viaje_de(db, por_id[viaje_id], detalles) for viaje_id in ids_de_la_pagina],
+        items=[
+            _viaje_de(
+                db,
+                por_id[viaje_id],
+                detalles,
+                ahora=momento,
+                estado_efectivo=estados_efectivos.get(viaje_id),
+            )
+            for viaje_id in ids_de_la_pagina
+        ],
         total=len(ids),
         pagina=pagina,
         por_pagina=por_pagina,
@@ -1581,7 +1839,7 @@ def _enviar_correos_de_compra(
     from app.modules.usuarios import service as usuarios_service
 
     codigo = compra.codigo or ""
-    viaje = viaje_de(db, compra)
+    viaje = viaje_de(db, compra, ahora=momento)
     if viajero_ids is not None:
         viaje = viaje.model_copy(
             update={
