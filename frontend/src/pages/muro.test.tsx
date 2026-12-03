@@ -61,8 +61,7 @@ const base = (extra: Rutas = {}): Rutas => ({
   ...extra,
 });
 
-const abrir = (url = "/muro") =>
-  renderRutas([{ path: "/muro", element: <MuroPage /> }], url);
+const abrir = (url = "/muro") => renderRutas([{ path: "/muro", element: <MuroPage /> }], url);
 
 const area = () => screen.getByLabelText("Mensaje") as HTMLTextAreaElement;
 

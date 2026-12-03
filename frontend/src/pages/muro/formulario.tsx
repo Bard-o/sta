@@ -10,13 +10,7 @@ import { Form, FormField, FormItem, FormMessage } from "@/components/ui/form";
 import { Glass } from "@/components/ui/glass";
 import { Notice } from "@/components/ui/notice";
 import { Segmented } from "@/components/ui/segmented";
-import {
-  MAX_TEXTO,
-  MENSAJE_LARGO,
-  MENSAJE_OBLIGATORIO,
-  TIPOS,
-  type TipoMensaje,
-} from "./estado";
+import { MAX_TEXTO, MENSAJE_LARGO, MENSAJE_OBLIGATORIO, TIPOS, type TipoMensaje } from "./estado";
 
 const MENSAJE_RED = "No pudimos comunicarnos con el servidor. Intenta de nuevo.";
 
