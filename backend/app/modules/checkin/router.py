@@ -1,7 +1,7 @@
 """Endpoints del check-in. Contrato: docs/api/iteracion-3.md (HU-37 a HU-40).
 
-Son stubs: validan la sesión, el rol y el cuerpo, y responden NoImplementado (501). Los
-implementan #184 (consultas, confirmaciones, check-in de la compra y reenvío) y #185 (sillas).
+#184 implementa las consultas, las confirmaciones, el check-in de la compra y el reenvío; #185
+implementa el mapa y el cambio de silla (mientras tanto, esos dos son stubs 501).
 
 Las reglas de rol van en dependencias para que el 403 salga antes que el 422 del cuerpo.
 """
@@ -9,7 +9,7 @@ Las reglas de rol van en dependencias para que el 403 salga antes que el 422 del
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Header, Request
 
 from app.core.auth import UsuarioActual, UsuarioOpcional, require_role
 from app.core.db import DbSession
@@ -20,7 +20,9 @@ from app.core.errors import (
     SinPermiso,
     respuestas_error,
 )
+from app.core.red import ip_del_cliente
 from app.core.security import Rol
+from app.modules.checkin import service
 from app.modules.checkin.schemas import (
     CambioSillaEntrada,
     CambioSillaSalida,
@@ -91,7 +93,10 @@ router = APIRouter(prefix="/checkin", tags=["checkin"])
     responses=respuestas_error(404, 429),
 )
 def consultar_checkin(
-    datos: ConsultaCheckinEntrada, usuario: VisitanteOCliente, db: DbSession
+    datos: ConsultaCheckinEntrada,
+    usuario: VisitanteOCliente,
+    request: Request,
+    db: DbSession,
 ) -> ConsultaCheckinSalida:
     """Busca los viajeros del check-in rápido con el código o el documento (HU-37, RF-49).
 
@@ -109,7 +114,15 @@ def consultar_checkin(
         campos["numero_documento"] = "Escribe el número de documento."
     if campos:
         raise DatosInvalidos(campos=campos)
-    raise NoImplementado()
+
+    ip = ip_del_cliente(request)
+    resultado = service.consultar_checkin(db, datos, ip)
+    if resultado is None:
+        # El intento fallido debe quedar confirmado aunque la respuesta sea un error (RNF-13).
+        service.registrar_consulta_fallida(db, ip)
+        db.commit()
+        raise service.SinTiquetesParaCheckin()
+    return resultado
 
 
 @router.post(
@@ -121,7 +134,10 @@ def confirmar_checkin(
     datos: CheckinEntrada, usuario: VisitanteOCliente, acceso: Acceso, db: DbSession
 ) -> CheckinSalida:
     """Hace el check-in de los viajeros elegidos y entrega sus pasabordos (HU-37, RF-51, RF-52)."""
-    raise NoImplementado()
+    permitidos = service.leer_acceso(acceso)
+    salida = service.confirmar_checkin(db, datos.tiquete_ids, permitidos)
+    db.commit()
+    return salida
 
 
 @router.get(
@@ -131,7 +147,7 @@ def confirmar_checkin(
 )
 def obtener_checkin_compra(compra_id: int, usuario: Cliente, db: DbSession) -> CheckinCompra:
     """Viajeros de una compra pagada, con la ventana del check-in de cada vuelo (HU-38)."""
-    raise NoImplementado()
+    return service.obtener_checkin_de_compra(db, usuario.id, compra_id)
 
 
 @router.post(
@@ -143,7 +159,9 @@ def hacer_checkin_compra(
     compra_id: int, datos: CheckinEntrada, usuario: Cliente, db: DbSession
 ) -> CheckinSalida:
     """Hace el check-in de los viajeros elegidos de una compra del cliente (HU-38, RF-51)."""
-    raise NoImplementado()
+    salida = service.hacer_checkin_de_compra(db, usuario.id, compra_id, datos.tiquete_ids)
+    db.commit()
+    return salida
 
 
 @router.post(
@@ -153,7 +171,9 @@ def hacer_checkin_compra(
 )
 def reenviar_pasabordo(tiquete_id: int, usuario: Cliente, db: DbSession) -> ReenvioPasabordo:
     """Reenvía el pasabordo al correo del viajero con check-in hecho (HU-40, RF-54)."""
-    raise NoImplementado()
+    salida = service.reenviar_pasabordo(db, usuario.id, tiquete_id)
+    db.commit()
+    return salida
 
 
 @router.get(

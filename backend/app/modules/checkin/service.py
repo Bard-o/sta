@@ -9,16 +9,43 @@ la ventana antes de insertar el intento nuevo.
 """
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
 
+import jwt
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core import archivos
 from app.core.config import constantes_desde_configuracion, get_settings
-from app.core.errors import DemasiadosIntentos
+from app.core.errors import (
+    Conflicto,
+    DatosInvalidos,
+    DemasiadosIntentos,
+    NoEncontrado,
+    SinPermiso,
+)
+from app.core.mail import Adjunto, encolar_correo
+from app.modules.checkin import pasabordo
 from app.modules.checkin.models import CambioDeSilla, Checkin, ConsultaCheckinFallida
+from app.modules.checkin.schemas import (
+    CheckinCompra,
+    CheckinSalida,
+    CiudadCheckin,
+    ConsultaCheckinEntrada,
+    ConsultaCheckinSalida,
+    EstadoVentana,
+    Pasabordo,
+    ReenvioPasabordo,
+    TiqueteCheckin,
+    VentanaCheckin,
+    VueloCheckin,
+    VueloCheckinTiquetes,
+)
 
 # RF-49, SUP-23 y RNF-13: reglas de core/config.py (RNF-23), leídas en cada acceso.
 # - HORAS_APERTURA / HORAS_CIERRE: el check-in abre 24 h y cierra 1 h antes de la salida.
@@ -170,3 +197,547 @@ def _clave_de_ip(ip: str) -> str:
     if not isinstance(ip, str) or not ip.strip():
         raise ValueError("La IP del cliente no puede estar vacía.")
     return ip.strip()
+
+
+# ---------- Acceso del check-in rápido (HU-37) ----------
+
+# Decisión 1 del contrato: JWT HS256, `aud="checkin"`, con los tiquetes de la consulta.
+MINUTOS_DE_ACCESO = 30
+_AUDIENCIA = "checkin"
+
+_MENSAJE_SIN_TIQUETES = (
+    "No encontramos tiquetes para hacer el check-in con esos datos. "
+    "Revisa el código o el documento."
+)
+_MENSAJE_ACCESO_VENCIDO = (
+    "Tu consulta de check-in venció. Vuelve a buscar con tu código de reserva o tu documento."
+)
+_MENSAJE_ELIGE = "Elige viajeros de tu consulta con el check-in pendiente."
+_MENSAJE_CON_CHECKIN = "Un viajero ya hizo el check-in."
+_MENSAJE_SIN_CHECKIN = "Este tiquete todavía no tiene check-in: no hay pasabordo para reenviar."
+
+
+class SinTiquetesParaCheckin(NoEncontrado):
+    """HU-37: la consulta no encontró tiquetes; no revela si el código existe."""
+
+    codigo = "sin_tiquetes_para_checkin"
+    mensaje = _MENSAJE_SIN_TIQUETES
+
+
+class AccesoVencido(SinPermiso):
+    """HU-37: el acceso del check-in rápido venció o fue adulterado (403, no 401)."""
+
+    codigo = "acceso_vencido"
+    mensaje = _MENSAJE_ACCESO_VENCIDO
+
+
+class TiqueteConCheckin(Conflicto):
+    """RF-49: el viajero ya tiene check-in."""
+
+    codigo = "tiquete_con_checkin"
+    mensaje = _MENSAJE_CON_CHECKIN
+
+
+class CheckinCerrado(Conflicto):
+    """RF-49: la ventana del vuelo no está abierta."""
+
+    codigo = "checkin_cerrado"
+    mensaje = "El check-in no está abierto."
+
+
+class SinCheckin(Conflicto):
+    """HU-40: se intenta reenviar un pasabordo que todavía no existe."""
+
+    codigo = "sin_checkin"
+    mensaje = _MENSAJE_SIN_CHECKIN
+
+
+def crear_acceso(
+    tiquete_ids: Iterable[int], *, ahora: datetime | None = None
+) -> tuple[str, datetime]:
+    """Entrega el acceso de 30 minutos y su vencimiento (HU-37, decisión 1 del contrato).
+
+    Solo lleva los ids consultados: las confirmaciones y las sillas no pueden tocar otro
+    tiquete con este token. No hace commit.
+    """
+    momento = _ahora_utc(ahora)
+    ids = sorted(set(tiquete_ids))
+    if not ids:
+        raise ValueError("El acceso necesita al menos un tiquete.")
+    vence = momento + timedelta(minutes=MINUTOS_DE_ACCESO)
+    reglas = get_settings()
+    token = jwt.encode(
+        {
+            "aud": _AUDIENCIA,
+            "tiquete_ids": ids,
+            "iat": momento,
+            "exp": vence,
+        },
+        reglas.jwt_secret,
+        algorithm=reglas.jwt_algorithm,
+    )
+    return token, vence
+
+
+def leer_acceso(acceso: str) -> set[int]:
+    """Ids de los tiquetes del acceso; `403 acceso_vencido` si venció o no es válido."""
+    reglas = get_settings()
+    try:
+        datos = jwt.decode(
+            acceso.strip(),
+            reglas.jwt_secret,
+            algorithms=[reglas.jwt_algorithm],
+            audience=_AUDIENCIA,
+            options={"require": ["aud", "exp", "iat", "tiquete_ids"]},
+        )
+        ids = datos["tiquete_ids"]
+        if (
+            not isinstance(ids, list)
+            or not ids
+            or not all(
+                isinstance(tiquete_id, int) and not isinstance(tiquete_id, bool) and tiquete_id > 0
+                for tiquete_id in ids
+            )
+        ):
+            raise ValueError
+        return set(ids)
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
+        raise AccesoVencido() from None
+
+
+# ---------- Consultas del check-in rápido (HU-37) ----------
+
+
+def consultar_checkin(
+    db: Session,
+    datos: ConsultaCheckinEntrada,
+    ip: str,
+    *,
+    ahora: datetime | None = None,
+) -> ConsultaCheckinSalida | None:
+    """Busca los viajeros y entrega el acceso de la consulta (HU-37, RF-49, RF-50, RNF-13).
+
+    Devuelve `None` cuando no hay tiquetes para el check-in; quien llama registra la consulta
+    fallida y confirma ese registro antes de responder `404 sin_tiquetes_para_checkin` (el
+    service no hace commit). El límite por IP se verifica antes de buscar.
+    """
+    from app.modules.reservas import service as reservas_service
+
+    momento = _ahora_utc(ahora)
+    verificar_limite_de_consultas(db, ip, ahora=momento)
+
+    if datos.codigo is not None:
+        tiquetes = reservas_service.tiquetes_por_codigo(db, datos.codigo)
+        incluir_codigo = True
+    else:
+        # El router valida que vengan ambos; si no, no se llega aquí.
+        tiquetes = reservas_service.tiquetes_por_documento(
+            db, datos.tipo_documento or "", datos.numero_documento or ""
+        )
+        incluir_codigo = False
+        tiquetes = [
+            tiquete
+            for tiquete in tiquetes
+            if ventana_de_checkin(tiquete.salida).abierta_en(momento)
+        ]
+
+    if not tiquetes:
+        return None
+
+    acceso, vence = crear_acceso((tiquete.id for tiquete in tiquetes), ahora=momento)
+    return ConsultaCheckinSalida(
+        acceso=acceso,
+        acceso_vence_en=vence,
+        vuelos=_vuelos_de(db, tiquetes, momento=momento, incluir_codigo=incluir_codigo),
+    )
+
+
+def cambios_de_silla_usados(db: Session, tiquete_ids: Sequence[int]) -> set[int]:
+    """Ids que ya gastaron su único cambio de silla, en una sola consulta (HU-39, RF-53)."""
+    ids = set(tiquete_ids)
+    if not ids:
+        return set()
+    return set(
+        db.scalars(select(CambioDeSilla.tiquete_id).where(CambioDeSilla.tiquete_id.in_(ids)))
+    )
+
+
+# ---------- Check-in desde la cuenta (HU-38) ----------
+
+
+def obtener_checkin_de_compra(
+    db: Session,
+    cliente_id: int,
+    compra_id: int,
+    *,
+    ahora: datetime | None = None,
+) -> CheckinCompra:
+    """Viajeros pagados de una compra del cliente, con la ventana de cada vuelo (HU-38).
+
+    La propiedad se decide comparando `TiqueteDeViaje.cliente_id`, sin tomar locks de la compra
+    (decisión del contrato): así no se cruza con una cancelación simultánea. Una compra que no
+    es del cliente o que no tiene tiquetes pagados responde `404 no_encontrado`.
+    """
+    momento = _ahora_utc(ahora)
+    tiquetes = _tiquetes_de_compra_del_cliente(db, cliente_id, compra_id)
+    return CheckinCompra(
+        compra_id=compra_id,
+        codigo=tiquetes[0].codigo,
+        vuelos=_vuelos_de(db, tiquetes, momento=momento, incluir_codigo=True),
+    )
+
+
+def hacer_checkin_de_compra(
+    db: Session,
+    cliente_id: int,
+    compra_id: int,
+    tiquete_ids: list[int],
+    *,
+    ahora: datetime | None = None,
+) -> CheckinSalida:
+    """Hace el check-in de los viajeros elegidos de una compra del cliente (HU-38).
+
+    Valida en el orden del contrato: la compra (404) ya se comprobó al leer sus tiquetes, luego
+    los ids (`422`), el check-in existente (`409 tiquete_con_checkin`) y la ventana
+    (`409 checkin_cerrado`). Todo o nada (RNF-17).
+    """
+    momento = _ahora_utc(ahora)
+    tiquetes = _tiquetes_de_compra_del_cliente(db, cliente_id, compra_id)
+    por_id = {tiquete.id: tiquete for tiquete in tiquetes}
+    _validar_seleccion(tiquete_ids, set(por_id))
+    elegidos = [por_id[tiquete_id] for tiquete_id in tiquete_ids]
+    _validar_estado(db, elegidos, momento)
+    return _hacer_checkin(db, elegidos, momento)
+
+
+# ---------- Confirmación del check-in rápido (HU-37) ----------
+
+
+def confirmar_checkin(
+    db: Session,
+    tiquete_ids: list[int],
+    permitidos: set[int],
+    *,
+    ahora: datetime | None = None,
+) -> CheckinSalida:
+    """Hace el check-in de los viajeros del acceso y entrega sus pasabordos (HU-37, RF-51/52).
+
+    `permitidos` son los ids del acceso. El orden del contrato es `422` (id ajeno o repetido),
+    `409 tiquete_con_checkin` y `409 checkin_cerrado`. Todo o nada (RNF-17).
+    """
+    from app.modules.reservas import service as reservas_service
+
+    momento = _ahora_utc(ahora)
+    _validar_seleccion(tiquete_ids, permitidos)
+    tiquetes = [reservas_service.obtener_tiquete(db, tiquete_id) for tiquete_id in tiquete_ids]
+    _validar_estado(db, tiquetes, momento)
+    return _hacer_checkin(db, tiquetes, momento)
+
+
+# ---------- Reenvío del pasabordo (HU-40) ----------
+
+
+def reenviar_pasabordo(
+    db: Session,
+    cliente_id: int,
+    tiquete_id: int,
+) -> ReenvioPasabordo:
+    """Reenvía el PDF guardado al correo del viajero (HU-40, RF-54).
+
+    Se manda el mismo archivo que se generó en el check-in (decisión del contrato): no se vuelve
+    a generar. Un tiquete ajeno o inexistente responde `404`; sin check-in, `409 sin_checkin`.
+    """
+    from app.modules.reservas import service as reservas_service
+
+    tiquete = reservas_service.obtener_tiquete(db, tiquete_id)
+    if tiquete.cliente_id != cliente_id:
+        raise NoEncontrado()
+
+    checkin = db.scalar(select(Checkin).where(Checkin.tiquete_id == tiquete_id))
+    if checkin is None:
+        raise SinCheckin()
+
+    contenido = archivos.leer(checkin.pasabordo_clave)
+    detalle = _detalle_de_vuelo(db, tiquete.vuelo_id, {})
+    _encolar_pasabordo(db, tiquete, detalle, contenido)
+    return ReenvioPasabordo(
+        tiquete_id=tiquete.id,
+        correo_enmascarado=_enmascarar_correo(tiquete.email),
+    )
+
+
+# ---------- Construcción de las respuestas ----------
+
+
+def _tiquetes_de_compra_del_cliente(db: Session, cliente_id: int, compra_id: int) -> list[Any]:
+    """Tiquetes pagados de la compra; `404` si no hay o si alguno es de otro cliente."""
+    from app.modules.reservas import service as reservas_service
+
+    tiquetes = reservas_service.tiquetes_de_compra(db, compra_id)
+    if not tiquetes or any(tiquete.cliente_id != cliente_id for tiquete in tiquetes):
+        raise NoEncontrado()
+    return tiquetes
+
+
+def _vuelos_de(
+    db: Session,
+    tiquetes: Sequence[Any],
+    *,
+    momento: datetime,
+    incluir_codigo: bool,
+) -> list[VueloCheckinTiquetes]:
+    """Agrupa por vuelo, ordenado por salida, y arma la ventana de cada uno (HU-37)."""
+    con_checkin = tiquetes_con_checkin(db, [tiquete.id for tiquete in tiquetes])
+    con_cambio = cambios_de_silla_usados(db, [tiquete.id for tiquete in tiquetes])
+    detalles: dict[int, Any] = {}
+    grupos: dict[int, tuple[VueloCheckin, VentanaCheckin, list[TiqueteCheckin]]] = {}
+
+    for tiquete in sorted(
+        tiquetes,
+        key=lambda t: (t.salida, t.vuelo_id, t.numero_silla, t.id),
+    ):
+        detalle = _detalle_de_vuelo(db, tiquete.vuelo_id, detalles)
+        ventana = ventana_de_checkin(tiquete.salida)
+        grupo = grupos.get(tiquete.vuelo_id)
+        if grupo is None:
+            grupo = (
+                _vuelo_checkin(detalle),
+                _ventana_checkin(ventana, momento),
+                [],
+            )
+            grupos[tiquete.vuelo_id] = grupo
+        grupo[2].append(
+            _tiquete_checkin(
+                tiquete,
+                incluir_codigo=incluir_codigo,
+                checkin=tiquete.id in con_checkin,
+                cambio_usado=tiquete.id in con_cambio,
+            )
+        )
+
+    return [
+        VueloCheckinTiquetes(vuelo=vuelo, ventana=ventana, tiquetes=tiquetes_del_grupo)
+        for vuelo, ventana, tiquetes_del_grupo in grupos.values()
+    ]
+
+
+def _validar_seleccion(tiquete_ids: Sequence[int], permitidos: set[int]) -> None:
+    """`422` si un id no es de la consulta o de la compra, o si se repite (HU-37, HU-38)."""
+    if len(tiquete_ids) != len(set(tiquete_ids)) or any(
+        tiquete_id not in permitidos for tiquete_id in tiquete_ids
+    ):
+        raise DatosInvalidos(campos={"tiquete_ids": _MENSAJE_ELIGE})
+
+
+def _validar_estado(db: Session, tiquetes: Sequence[Any], momento: datetime) -> None:
+    """`409 tiquete_con_checkin` y luego `409 checkin_cerrado`, en ese orden (HU-37, HU-38)."""
+    if tiquetes_con_checkin(db, [tiquete.id for tiquete in tiquetes]):
+        raise TiqueteConCheckin()
+    for tiquete in tiquetes:
+        ventana = ventana_de_checkin(tiquete.salida)
+        if not ventana.abierta_en(momento):
+            _lanzar_checkin_cerrado(tiquete, ventana, momento)
+
+
+def _lanzar_checkin_cerrado(tiquete: Any, ventana: Ventana, momento: datetime) -> None:
+    """`409 checkin_cerrado` con la hora local del origen (IU-05)."""
+    if momento < ventana.apertura:
+        borde, verbo = ventana.apertura, "abre"
+    else:
+        borde, verbo = ventana.cierre, "cerró"
+    hora = borde.astimezone(ZoneInfo(tiquete.origen_zona_horaria)).strftime("%d/%m/%Y a las %H:%M")
+    raise CheckinCerrado(mensaje=f"El check-in de {tiquete.vuelo_codigo} {verbo} el {hora}.")
+
+
+def _hacer_checkin(db: Session, tiquetes: Sequence[Any], momento: datetime) -> CheckinSalida:
+    """Inserta los check-in y solo después genera los PDF y encola los correos.
+
+    El índice único `uq_checkins_tiquete_id` es la compuerta de la carrera: el insert va en un
+    savepoint y, si otro proceso ganó, no se escribe ningún archivo ni se encola ningún correo.
+    """
+    claves = {tiquete.id: f"pasabordos/{tiquete.id}" for tiquete in tiquetes}
+    try:
+        with db.begin_nested():
+            db.add_all(
+                Checkin(
+                    tiquete_id=tiquete.id,
+                    pasabordo_clave=claves[tiquete.id],
+                    realizado_en=momento,
+                )
+                for tiquete in tiquetes
+            )
+            db.flush()
+    except IntegrityError:
+        raise TiqueteConCheckin() from None
+
+    detalles: dict[int, Any] = {}
+    pasabordos: list[Pasabordo] = []
+    for tiquete in tiquetes:
+        detalle = _detalle_de_vuelo(db, tiquete.vuelo_id, detalles)
+        contenido = pasabordo.generar_pasabordo(_datos_pasabordo(tiquete, detalle, momento))
+        archivos.guardar(claves[tiquete.id], contenido)
+        _encolar_pasabordo(db, tiquete, detalle, contenido)
+        pasabordos.append(
+            _pasabordo(
+                tiquete,
+                detalle,
+                momento=momento,
+            )
+        )
+    return CheckinSalida(pasabordos=pasabordos)
+
+
+def _detalle_de_vuelo(db: Session, vuelo_id: int, cache: dict[int, Any]) -> Any:
+    """Detalle público del vuelo, una sola vez por vuelo (códigos, tipo y nombres)."""
+    if vuelo_id not in cache:
+        from app.modules.vuelos import service as vuelos_service
+
+        cache[vuelo_id] = vuelos_service.obtener_vuelo_detalle(db, vuelo_id)
+    return cache[vuelo_id]
+
+
+def _vuelo_checkin(detalle: Any) -> VueloCheckin:
+    return VueloCheckin(
+        id=detalle.vuelo.id,
+        codigo=detalle.vuelo.codigo,
+        tipo=detalle.vuelo.tipo,
+        origen=CiudadCheckin(
+            codigo=detalle.origen.codigo,
+            nombre=detalle.origen.nombre,
+            zona_horaria=detalle.origen.zona_horaria,
+        ),
+        destino=CiudadCheckin(
+            codigo=detalle.destino.codigo,
+            nombre=detalle.destino.nombre,
+            zona_horaria=detalle.destino.zona_horaria,
+        ),
+        salida=detalle.vuelo.salida,
+        llegada=detalle.vuelo.llegada,
+        duracion_minutos=detalle.vuelo.duracion_minutos,
+    )
+
+
+def _ventana_checkin(ventana: Ventana, momento: datetime) -> VentanaCheckin:
+    return VentanaCheckin(
+        abre_en=ventana.apertura,
+        cierra_en=ventana.cierre,
+        estado=_estado_de_ventana(ventana, momento),
+    )
+
+
+def _estado_de_ventana(ventana: Ventana, momento: datetime) -> EstadoVentana:
+    if momento < ventana.apertura:
+        return "por_abrir"
+    if momento >= ventana.cierre:
+        return "cerrada"
+    return "abierta"
+
+
+def _tiquete_checkin(
+    tiquete: Any,
+    *,
+    incluir_codigo: bool,
+    checkin: bool,
+    cambio_usado: bool,
+) -> TiqueteCheckin:
+    return TiqueteCheckin(
+        id=tiquete.id,
+        codigo_reserva=tiquete.codigo if incluir_codigo else None,
+        nombres=tiquete.nombres,
+        apellidos=tiquete.apellidos,
+        tipo_documento=tiquete.tipo_documento,
+        documento_enmascarado="****" + tiquete.numero_documento[-4:],
+        clase=tiquete.clase,
+        silla=tiquete.silla,
+        numero_silla=tiquete.numero_silla,
+        checkin=checkin,
+        cambio_de_silla_usado=cambio_usado,
+    )
+
+
+def _pasabordo(
+    tiquete: Any,
+    detalle: Any,
+    *,
+    momento: datetime,
+) -> Pasabordo:
+    qr = pasabordo.contenido_qr(
+        tiquete.codigo,
+        tiquete.tipo_documento,
+        tiquete.numero_documento,
+        detalle.vuelo.codigo,
+    )
+    return Pasabordo(
+        tiquete_id=tiquete.id,
+        codigo_reserva=tiquete.codigo,
+        nombres=tiquete.nombres,
+        apellidos=tiquete.apellidos,
+        tipo_documento=tiquete.tipo_documento,
+        numero_documento=tiquete.numero_documento,
+        vuelo=_vuelo_checkin(detalle),
+        clase=tiquete.clase,
+        silla=tiquete.silla,
+        correo_enmascarado=_enmascarar_correo(tiquete.email),
+        qr=qr,
+        qr_imagen=pasabordo.imagen_qr(qr),
+        checkin_en=momento,
+    )
+
+
+def _datos_pasabordo(tiquete: Any, detalle: Any, momento: datetime) -> pasabordo.DatosPasabordo:
+    return pasabordo.DatosPasabordo(
+        codigo_reserva=tiquete.codigo,
+        nombres=tiquete.nombres,
+        apellidos=tiquete.apellidos,
+        tipo_documento=tiquete.tipo_documento,
+        numero_documento=tiquete.numero_documento,
+        vuelo_codigo=detalle.vuelo.codigo,
+        origen_codigo=detalle.origen.codigo,
+        origen_nombre=detalle.origen.nombre,
+        origen_zona_horaria=detalle.origen.zona_horaria,
+        destino_codigo=detalle.destino.codigo,
+        destino_nombre=detalle.destino.nombre,
+        destino_zona_horaria=detalle.destino.zona_horaria,
+        salida=detalle.vuelo.salida,
+        llegada=detalle.vuelo.llegada,
+        duracion_minutos=detalle.vuelo.duracion_minutos,
+        clase=tiquete.clase,
+        silla=tiquete.silla,
+        checkin_en=momento,
+    )
+
+
+def _encolar_pasabordo(db: Session, tiquete: Any, detalle: Any, contenido: bytes) -> None:
+    """Encola el correo con el PDF del pasabordo (HU-37, HU-38, HU-40)."""
+    asunto = f"Tu pasabordo {tiquete.codigo} - {detalle.vuelo.codigo}"
+    texto = (
+        f"Hola {tiquete.nombres},\n\n"
+        f"Adjuntamos el pasabordo de tu vuelo {detalle.vuelo.codigo} de "
+        f"{detalle.origen.nombre} a {detalle.destino.nombre}.\n"
+        f"Sale el {_fecha_local(detalle.vuelo.salida, detalle.origen.zona_horaria)} "
+        f"y tu silla es {tiquete.silla}.\n\n"
+        "Presenta este documento y tu documento de identidad en el aeropuerto.\n\n"
+        "AVIANCO"
+    )
+    encolar_correo(
+        db,
+        tiquete.email,
+        asunto,
+        texto,
+        adjuntos=[
+            Adjunto(
+                f"pasabordo-{tiquete.codigo}-{tiquete.numero_documento}.pdf",
+                "application/pdf",
+                contenido,
+            )
+        ],
+    )
+
+
+def _fecha_local(momento: datetime, zona_horaria: str) -> str:
+    return momento.astimezone(ZoneInfo(zona_horaria)).strftime("%d/%m/%Y a las %H:%M")
+
+
+def _enmascarar_correo(correo: str) -> str:
+    local, _, dominio = correo.partition("@")
+    return f"{local[:1]}****@{dominio}"
