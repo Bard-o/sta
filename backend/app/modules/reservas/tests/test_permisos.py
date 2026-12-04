@@ -1,8 +1,8 @@
 """RNF-10: cada endpoint del módulo responde 401 o 403 a los roles que no lo tienen permitido.
 
 Matriz del contrato en docs/api/iteracion-2.md y docs/api/iteracion-3.md. Al rol permitido, cada
-endpoint responde el error de negocio, de validación o 501 (stub pendiente de #195) que corresponda
-a la petición vacía (por ejemplo, 404 al pagar una reserva que no existe).
+endpoint responde el error de negocio o de validación que corresponda a la petición vacía (por
+ejemplo, 404 al pagar una reserva que no existe).
 """
 
 from collections.abc import Callable
@@ -53,15 +53,18 @@ def test_matriz_de_permisos(
             assert respuesta.json()["error"]["codigo"] == codigo, f"{metodo} {ruta} como {rol}"
 
 
-def test_rnf10_las_cancelaciones_ya_no_son_stubs(
+def test_rnf10_las_cancelaciones_y_decisiones_ya_no_son_stubs(
     client: TestClient, client_como: Callable[[Rol], TestClient]
 ) -> None:
-    """RNF-10 · HU-34 · HU-35: el administrador recibe 403 antes que el 422 del cuerpo y el
+    """RNF-10 · HU-33 · HU-34 · HU-35: el administrador recibe 403 antes que el 422 del cuerpo
 
-    cliente recibe 404 `no_encontrado` con un id inexistente, no 501.
+    y el cliente recibe 404 `no_encontrado` con un id inexistente, no 501.
     """
     administrador = client_como(Rol.ADMIN)
     respuesta = administrador.post("/api/v1/compras/1/cancelar", json={})
+    assert respuesta.status_code == 403
+    assert respuesta.json()["error"]["codigo"] == "sin_permiso"
+    respuesta = administrador.post("/api/v1/compras/1/decision", json={})
     assert respuesta.status_code == 403
     assert respuesta.json()["error"]["codigo"] == "sin_permiso"
     administrador.post("/api/v1/auth/logout")
@@ -72,6 +75,12 @@ def test_rnf10_las_cancelaciones_ya_no_son_stubs(
         ("POST", "/api/v1/reservas/999999/cancelar", None),
         ("GET", "/api/v1/compras/999999/cancelacion", None),
         ("POST", "/api/v1/compras/999999/cancelar", {"tiquete_ids": [1]}),
+        ("GET", "/api/v1/compras/999999/decision", None),
+        (
+            "POST",
+            "/api/v1/compras/999999/decision",
+            {"decisiones": [{"tiquete_id": 1, "opcion": "reembolso"}]},
+        ),
     ]
     for metodo, ruta, cuerpo in peticiones:
         respuesta = cliente.request(metodo, ruta, json=cuerpo)
