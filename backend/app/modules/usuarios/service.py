@@ -4,6 +4,7 @@ import hashlib
 import logging
 import math
 import secrets
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from html import escape
@@ -272,6 +273,43 @@ def autenticar(db: Session, identificador: str, contrasena: str) -> Usuario:
 
 def obtener_usuario_para_sesion(db: Session, usuario_id: int) -> Usuario | None:
     return db.get(Usuario, usuario_id)
+
+
+@dataclass(frozen=True)
+class NombreDeUsuario:
+    """Nombre visible de una cuenta, sin importar `usuarios.models` (HU-41 a HU-43)."""
+
+    id: int
+    nombre_usuario: str
+    nombre: str
+    rol: Rol
+    email: str | None
+
+
+def nombres_de_usuarios(db: Session, usuario_ids: Sequence[int]) -> dict[int, NombreDeUsuario]:
+    """Nombre completo y usuario de cada id, para mostrar al cliente y al administrador en el
+    muro y en la bandeja sin importar `usuarios.models`.
+
+    El nombre completo es «nombres apellidos»; si la cuenta no los tiene, usa el nombre de
+    usuario. Los ids que no existen no aparecen en el resultado.
+    """
+    ids = set(usuario_ids)
+    if not ids:
+        return {}
+    usuarios = db.scalars(select(Usuario).where(Usuario.id.in_(ids))).all()
+    return {
+        usuario.id: NombreDeUsuario(
+            id=usuario.id,
+            nombre_usuario=usuario.nombre_usuario,
+            nombre=" ".join(
+                parte for parte in (usuario.nombres, usuario.apellidos) if parte
+            ).strip()
+            or usuario.nombre_usuario,
+            rol=usuario.rol,
+            email=usuario.email,
+        )
+        for usuario in usuarios
+    }
 
 
 def cerrar_sesiones(db: Session, usuario_id: int) -> None:

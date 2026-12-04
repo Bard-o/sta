@@ -1,7 +1,7 @@
 """Endpoints del muro y de la bandeja de muros. Contrato: docs/api/iteracion-3.md (HU-41 a HU-43).
 
-Son stubs: validan la sesión, el rol y el cuerpo, y responden NoImplementado (501) hasta el
-issue #186. El muro es del cliente (Apéndice B); la bandeja es solo del administrador.
+El muro es del cliente (Apéndice B); la bandeja es solo del administrador. El router valida la
+sesión, el rol y el cuerpo; la lógica vive en `service.py`.
 """
 
 from datetime import date
@@ -11,8 +11,9 @@ from fastapi import APIRouter, Depends, Query, status
 
 from app.core.auth import UsuarioActual, require_role
 from app.core.db import DbSession
-from app.core.errors import NoImplementado, respuestas_error
+from app.core.errors import respuestas_error
 from app.core.security import Rol
+from app.modules.muro import service
 from app.modules.muro.schemas import (
     EstadoMensaje,
     MensajeMuro,
@@ -39,7 +40,7 @@ def obtener_muro(
     usuario: Cliente, db: DbSession, pagina: Pagina = 1, por_pagina: PorPagina = 20
 ) -> PaginaMensajesMuro:
     """Mensajes del cliente con sus respuestas, del más reciente al más antiguo (HU-41)."""
-    raise NoImplementado()
+    return service.obtener_muro(db, usuario.id, pagina=pagina, por_pagina=por_pagina)
 
 
 @muro.post(
@@ -49,7 +50,9 @@ def obtener_muro(
 )
 def publicar_mensaje(datos: MensajeMuroEntrada, usuario: Cliente, db: DbSession) -> MensajeMuro:
     """Publica una petición, queja, reclamo o felicitación en el muro del cliente (HU-41)."""
-    raise NoImplementado()
+    mensaje = service.publicar_mensaje(db, usuario.id, datos)
+    db.commit()
+    return mensaje
 
 
 # ---------- Bandeja de los administradores (HU-42, HU-43) ----------
@@ -72,7 +75,15 @@ def listar_bandeja_muros(
     por_pagina: PorPagina = 20,
 ) -> PaginaBandejaMuros:
     """Mensajes de todos los clientes: primero los sin responder, luego el más reciente (HU-42)."""
-    raise NoImplementado()
+    return service.listar_bandeja(
+        db,
+        estado=estado,
+        cliente_id=cliente_id,
+        desde=desde,
+        hasta=hasta,
+        pagina=pagina,
+        por_pagina=por_pagina,
+    )
 
 
 @muros.get(
@@ -88,7 +99,7 @@ def obtener_muro_cliente(
     por_pagina: PorPagina = 20,
 ) -> MuroDeCliente:
     """Muro completo de un cliente, del más reciente al más antiguo (HU-42, RF-58)."""
-    raise NoImplementado()
+    return service.obtener_muro_de_cliente(db, cliente_id, pagina=pagina, por_pagina=por_pagina)
 
 
 @muros.post(
@@ -101,7 +112,9 @@ def responder_mensaje(
     mensaje_id: int, datos: RespuestaMuroEntrada, usuario: Admin, db: DbSession
 ) -> MensajeMuro:
     """Responde un mensaje del muro; uno ya respondido recibe otra respuesta (HU-43, RF-58)."""
-    raise NoImplementado()
+    mensaje = service.responder_mensaje(db, mensaje_id, usuario.id, datos)
+    db.commit()
+    return mensaje
 
 
 router = APIRouter()
