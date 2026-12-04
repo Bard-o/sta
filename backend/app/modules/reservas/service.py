@@ -46,12 +46,18 @@ from app.modules.reservas.models import (
 )
 from app.modules.reservas.schemas import (
     AccionesViaje,
+    AlternativaReubicacion,
     CancelacionCompraVistaPrevia,
     CiudadViaje,
+    DecisionCompra,
+    DecisionTiqueteEntrada,
     EstadoViaje,
+    FuerzaMayorVuelo,
     PaginaViajes,
+    RegresoDecision,
     TipoViaje,
     TiqueteCancelable,
+    TiqueteDecision,
     TiqueteViaje,
     TramoViaje,
     Viaje,
@@ -112,6 +118,14 @@ _MENOR_SIN_ADULTO_AL_CANCELAR = "Cancela también a los menores o deja a un adul
 # HU-34: estados que salen en la vista previa (los vigentes de la compra).
 _ESTADOS_VIGENTES_DE_COMPRA: tuple[EstadoTiquete, ...] = ("comprado", "pendiente_decision")
 
+# HU-33: textos de `campos` de la decisión, tal como los fija el contrato.
+_TIQUETE_NO_AFECTADO = "Elige un tiquete de esta compra afectado por la cancelación."
+_TIQUETE_REPETIDO = "Este tiquete ya está en la lista."
+_FALTA_VUELO_REUBICACION = "Elige el vuelo de la reubicación."
+_FALTA_REGRESO = "Indica si conservas el regreso."
+_ELIGE_ALTERNATIVA = "Elige uno de los vuelos alternativos que te ofrecemos."
+_LLEGA_DESPUES_DEL_REGRESO = "Este vuelo llega después de la salida de tu regreso."
+
 # RF-31: mismo patrón que usa el registro de usuarios para el correo.
 _PATRON_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _GENEROS = ("femenino", "masculino", "otro")
@@ -155,6 +169,27 @@ class FueraDePlazo(Conflicto):
 
     codigo = "fuera_de_plazo"
     mensaje = "La venta del vuelo ya cerró."
+
+
+class PlazoVencido(Conflicto):
+    """SUP-04, HU-33: pasaron las 48 horas y la tarea reembolsó el tiquete."""
+
+    codigo = "plazo_vencido"
+    mensaje = "Pasó el plazo de 48 horas para decidir: reembolsamos el tiquete a tu monedero."
+
+
+class DecisionTomada(Conflicto):
+    """HU-33: el tiquete ya se reembolsó o se reubicó en otra petición."""
+
+    codigo = "decision_tomada"
+    mensaje = "Ya decidiste sobre este tiquete."
+
+
+class AlternativaInvalida(DatosInvalidos):
+    """SUP-03, HU-33: el vuelo elegido no sirve para reubicar el tiquete."""
+
+    codigo = "alternativa_invalida"
+    mensaje = "El vuelo elegido no sirve para reubicar el tiquete."
 
 
 class RegresoInvalido(DatosInvalidos):
@@ -276,6 +311,14 @@ class FuerzaMayorAplicada:
     tiquetes_afectados: int
     reservas_anuladas: int
     decidir_hasta: datetime
+
+
+@dataclass(frozen=True)
+class DecisionAplicada:
+    """Resultado de decidir entre reembolso y reubicación (HU-33)."""
+
+    compra: Transaccion
+    reembolsado: int
 
 
 @dataclass(frozen=True)
@@ -783,6 +826,517 @@ def _texto_fuerza_mayor(
 def _pesos(valor: int) -> str:
     """Formato de dinero del correo: COP con punto de miles (IU-06)."""
     return f"$ {valor:,}".replace(",", ".")
+
+
+# ---------- Decisión tras una fuerza mayor (HU-33, RF-20, RF-21, RF-48) ----------
+
+
+def obtener_decision(
+    db: Session, usuario_id: int, compra_id: int, *, ahora: datetime | None = None
+) -> DecisionCompra:
+    """Tiquetes pendientes de decisión con su fuerza mayor y sus alternativas (HU-33).
+
+    Solo lee. Devuelve una lista vacía si la compra ya no tiene tiquetes pendientes dentro del
+    plazo (ya se decidió o el plazo venció). Un 404 si la compra no existe, es de otro cliente
+    o no está pagada.
+    """
+    from app.modules.vuelos import service as vuelos_service
+
+    momento = ahora or datetime.now(UTC)
+    compra = _compra_del_cliente(db, usuario_id, compra_id, para_actualizar=False)
+    if compra.pagada_en is None:
+        raise CompraNoEncontrada()
+
+    viaje = _viaje_de(db, compra, {}, ahora=momento)
+    ids_de_compra = set(
+        db.scalars(
+            select(Tiquete.id)
+            .join(Tramo, Tiquete.tramo_id == Tramo.id)
+            .where(Tramo.transaccion_id == compra.id)
+        )
+    )
+    pendientes = sorted(
+        (
+            (viajero, tiquete)
+            for viajero in viaje.viajeros
+            for tiquete in viajero.tiquetes
+            if tiquete.id in ids_de_compra
+            and tiquete.estado == "pendiente_decision"
+            and tiquete.decidir_hasta is not None
+            and tiquete.decidir_hasta > momento
+        ),
+        key=lambda par: par[1].id,
+    )
+    if not pendientes:
+        return DecisionCompra(compra_id=compra.id, codigo=compra.codigo or "", tiquetes=[])
+
+    regresos: dict[int, tuple[TiqueteViaje, VueloViaje]] = {}
+    for viajero in viaje.viajeros:
+        for tiquete in viajero.tiquetes:
+            if tiquete.id not in ids_de_compra or tiquete.estado != "comprado":
+                continue
+            if viaje.tramos[tiquete.tramo].orden != 1:
+                continue
+            regresos[viajero.id] = (tiquete, viaje.tramos[tiquete.tramo].vuelo)
+            break
+
+    vuelo_ids = {viaje.tramos[tiquete.tramo].vuelo.id for _, tiquete in pendientes}
+    fuerzas = vuelos_service.fuerza_mayor_de(db, sorted(vuelo_ids))
+
+    tiquetes: list[TiqueteDecision] = []
+    for viajero, tiquete in pendientes:
+        vuelo = viaje.tramos[tiquete.tramo].vuelo
+        fuerza = fuerzas[vuelo.id]
+        regreso = regresos.get(viajero.id)
+        alternativas = []
+        for detalle in vuelos_service.alternativas_de(db, vuelo.id, tiquete.clase, ahora=momento):
+            disponibles = (
+                detalle.primera.disponibles
+                if tiquete.clase == "primera"
+                else detalle.economica.disponibles
+            )
+            alternativas.append(
+                AlternativaReubicacion(
+                    vuelo=_vuelo_viaje(detalle),
+                    disponibles=disponibles,
+                    compatible_con_regreso=(
+                        None if regreso is None else detalle.vuelo.llegada < regreso[1].salida
+                    ),
+                )
+            )
+        tiquetes.append(
+            TiqueteDecision(
+                tiquete_id=tiquete.id,
+                viajero_id=viajero.id,
+                nombres=viajero.nombres,
+                apellidos=viajero.apellidos,
+                clase=tiquete.clase,
+                silla=tiquete.silla,
+                numero_silla=tiquete.numero_silla,
+                valor_pagado=tiquete.precio,
+                vuelo=vuelo,
+                fuerza_mayor=FuerzaMayorVuelo(
+                    motivo=fuerza.motivo,
+                    detalle=fuerza.detalle,
+                    cancelado_en=fuerza.cancelado_en,
+                ),
+                decidir_hasta=tiquete.decidir_hasta,
+                regreso=(
+                    None
+                    if regreso is None
+                    else RegresoDecision(
+                        tiquete_id=regreso[0].id,
+                        vuelo=regreso[1],
+                        valor_pagado=regreso[0].precio,
+                    )
+                ),
+                alternativas=alternativas,
+            )
+        )
+    return DecisionCompra(compra_id=compra.id, codigo=compra.codigo or "", tiquetes=tiquetes)
+
+
+def decidir(
+    db: Session,
+    usuario_id: int,
+    compra_id: int,
+    decisiones: Sequence[DecisionTiqueteEntrada],
+    *,
+    ahora: datetime | None = None,
+) -> DecisionAplicada:
+    """Reembolsa o reubica cada tiquete pendiente, todo o nada (HU-33, RF-21, RF-42, RNF-17).
+
+    Valida en el orden del contrato: compra (404), tiquetes afectados (422), plazo vencido
+    (409), decisión tomada (409), campos obligatorios (422), alternativa inválida (422),
+    menores (422), documento duplicado (409) y cupo (409). Los locks se toman en el orden
+    global: vuelos por id, compra, tiquetes y monedero. Así una reubicación compite con las
+    ventas del vuelo alternativo y la última silla se resuelve con `clase_agotada`, sin perder
+    la decisión pendiente del perdedor. No hace commit.
+    """
+    from app.modules.vuelos import service as vuelos_service
+
+    momento = ahora or datetime.now(UTC)
+    compra = _compra_del_cliente(db, usuario_id, compra_id, para_actualizar=False)
+    if compra.pagada_en is None:
+        raise CompraNoEncontrada()
+
+    # 1) Vuelos, en orden de id: los de la compra y los alternativos pedidos.
+    vuelos_a_bloquear = set(_vuelos_de_transaccion(db, compra.id))
+    vuelos_a_bloquear.update(
+        decision.vuelo_id for decision in decisiones if decision.vuelo_id is not None
+    )
+    _bloquear_vuelos(db, vuelos_a_bloquear)
+
+    # 2) La fila de la compra y sus tiquetes.
+    compra = _compra_del_cliente(db, usuario_id, compra_id, para_actualizar=True)
+    if compra.pagada_en is None:
+        raise CompraNoEncontrada()
+    tiquetes, tramos, viajeros = _tiquetes_para_decidir(db, compra.id)
+    por_id = {tiquete.id: tiquete for tiquete in tiquetes}
+    regresos = _regresos_comprados(tiquetes, tramos)
+
+    # 3) Tiquetes de esta compra, afectados por la cancelación y sin repetir.
+    vistos: set[int] = set()
+    for indice, decision in enumerate(decisiones):
+        if decision.tiquete_id in vistos:
+            raise DatosInvalidos(campos={f"decisiones.{indice}.tiquete_id": _TIQUETE_REPETIDO})
+        vistos.add(decision.tiquete_id)
+        tiquete = por_id.get(decision.tiquete_id)
+        if tiquete is None or tiquete.decidir_hasta is None:
+            raise DatosInvalidos(campos={f"decisiones.{indice}.tiquete_id": _TIQUETE_NO_AFECTADO})
+
+    # 4) Plazo vencido, también cuando lo reembolsó la tarea.
+    for decision in decisiones:
+        tiquete = por_id[decision.tiquete_id]
+        if tiquete.estado == "pendiente_decision":
+            if tiquete.decidir_hasta is None or tiquete.decidir_hasta <= momento:
+                raise PlazoVencido()
+        elif (
+            tiquete.estado == "reembolsado"
+            and tiquete.cancelado_en is not None
+            and tiquete.decidir_hasta is not None
+            and tiquete.cancelado_en >= tiquete.decidir_hasta
+        ):
+            raise PlazoVencido()
+
+    # 5) Decisión ya tomada.
+    for decision in decisiones:
+        if por_id[decision.tiquete_id].estado != "pendiente_decision":
+            raise DecisionTomada()
+
+    # 6) Campos obligatorios.
+    campos: dict[str, str] = {}
+    for indice, decision in enumerate(decisiones):
+        tiquete = por_id[decision.tiquete_id]
+        tramo = tramos[tiquete.tramo_id]
+        regreso = regresos.get(tiquete.viajero_id) if tramo.orden == 1 else None
+        if decision.opcion == "reubicacion" and decision.vuelo_id is None:
+            campos[f"decisiones.{indice}.vuelo_id"] = _FALTA_VUELO_REUBICACION
+        if regreso is not None and decision.conservar_regreso is None:
+            campos[f"decisiones.{indice}.conservar_regreso"] = _FALTA_REGRESO
+    if campos:
+        raise DatosInvalidos(campos=campos)
+
+    # 7) Alternativa válida (estructura, no cupo: el cupo se valida al final).
+    detalles: dict[int, Any] = {}
+    alternativas: dict[int, Any] = {}
+    for indice, decision in enumerate(decisiones):
+        if decision.opcion != "reubicacion":
+            continue
+        tiquete = por_id[decision.tiquete_id]
+        tramo = tramos[tiquete.tramo_id]
+        cancelado = _detalle_de_vuelo(db, tiquete.vuelo_id, detalles)
+        try:
+            alternativa = vuelos_service.obtener_vuelo_detalle(db, decision.vuelo_id, ahora=momento)
+        except NoEncontrado:
+            raise AlternativaInvalida(
+                campos={f"decisiones.{indice}.vuelo_id": _ELIGE_ALTERNATIVA}
+            ) from None
+        if not _es_alternativa(cancelado, alternativa, momento):
+            raise AlternativaInvalida(campos={f"decisiones.{indice}.vuelo_id": _ELIGE_ALTERNATIVA})
+        regreso = regresos.get(tiquete.viajero_id) if tramo.orden == 1 else None
+        if decision.conservar_regreso and regreso is not None:
+            salida_regreso = _detalle_de_vuelo(db, regreso.vuelo_id, detalles).vuelo.salida
+            if alternativa.vuelo.llegada >= salida_regreso:
+                raise AlternativaInvalida(
+                    campos={f"decisiones.{indice}.vuelo_id": _LLEGA_DESPUES_DEL_REGRESO}
+                )
+        alternativas[indice] = alternativa
+
+    # 8) Menores y documento duplicado, por vuelo alternativo.
+    _validar_menores_reubicados(db, tiquetes, tramos, viajeros, decisiones, alternativas)
+    grupos_documentos: dict[int, list[ViajeroParaValidar]] = {}
+    for indice, decision in enumerate(decisiones):
+        if decision.opcion != "reubicacion":
+            continue
+        tiquete = por_id[decision.tiquete_id]
+        vuelo_id = alternativas[indice].vuelo.id
+        grupos_documentos.setdefault(vuelo_id, []).append(
+            _a_viajero_para_validar(viajeros[tiquete.viajero_id])
+        )
+    for vuelo_id, grupo in grupos_documentos.items():
+        validar_documentos_en_vuelo(db, vuelo_id, grupo)
+
+    # 9) Cupo de la clase, con todo el grupo junto.
+    grupos_cupo: dict[tuple[int, Clase], int] = {}
+    for indice, decision in enumerate(decisiones):
+        if decision.opcion != "reubicacion":
+            continue
+        tiquete = por_id[decision.tiquete_id]
+        clave = (alternativas[indice].vuelo.id, tramos[tiquete.tramo_id].clase)
+        grupos_cupo[clave] = grupos_cupo.get(clave, 0) + 1
+    for (vuelo_id, clase), cantidad in grupos_cupo.items():
+        validar_cupo(db, vuelo_id, clase, cantidad)
+
+    # 10) Aplicar: primero las reubicaciones, con una asignación de sillas por vuelo y clase.
+    reubicaciones = [
+        (
+            indice,
+            por_id[decision.tiquete_id],
+            tramos[por_id[decision.tiquete_id].tramo_id],
+            viajeros[por_id[decision.tiquete_id].viajero_id],
+            alternativas[indice],
+        )
+        for indice, decision in enumerate(decisiones)
+        if decision.opcion == "reubicacion"
+    ]
+    for _, tiquete, _, _, _ in reubicaciones:
+        tiquete.estado = "reubicado"
+        tiquete.cancelado_en = momento
+
+    grupos_sillas: dict[tuple[int, Clase], list[tuple[int, Tiquete, Tramo, Viajero, Any]]] = {}
+    for indice, tiquete, tramo, viajero, alternativa in reubicaciones:
+        clave = (alternativa.vuelo.id, tramo.clase)
+        grupos_sillas.setdefault(clave, []).append((indice, tiquete, tramo, viajero, alternativa))
+
+    sillas_nuevas: dict[int, int] = {}
+    for (vuelo_id, clase), grupo in grupos_sillas.items():
+        detalle = _detalle_de_vuelo(db, vuelo_id, detalles)
+        ocupadas = set(
+            db.scalars(
+                select(Tiquete.numero_silla).where(
+                    Tiquete.vuelo_id == vuelo_id,
+                    Tiquete.estado.in_(ESTADOS_TIQUETE_ACTIVOS),
+                )
+            )
+        )
+        numeros = asignar_sillas(
+            detalle.vuelo.tipo, clase, ocupadas, len(grupo), random.SystemRandom()
+        )
+        for (indice, tiquete, tramo_origen, viajero, _), numero in zip(grupo, numeros, strict=True):
+            tramo_destino = db.scalar(
+                select(Tramo).where(
+                    Tramo.transaccion_id == compra.id,
+                    Tramo.vuelo_id == vuelo_id,
+                    Tramo.clase == clase,
+                    Tramo.orden == tramo_origen.orden,
+                )
+            )
+            if tramo_destino is None:
+                tramo_destino = Tramo(
+                    transaccion_id=compra.id,
+                    vuelo_id=vuelo_id,
+                    clase=clase,
+                    precio=tramo_origen.precio,
+                    orden=tramo_origen.orden,
+                )
+                db.add(tramo_destino)
+                db.flush()
+            db.add(
+                Tiquete(
+                    tramo_id=tramo_destino.id,
+                    viajero_id=viajero.id,
+                    vuelo_id=vuelo_id,
+                    numero_silla=numero,
+                    estado="comprado",
+                    tipo_documento=viajero.tipo_documento,
+                    numero_documento=viajero.numero_documento,
+                    tiquete_original_id=tiquete.id,
+                )
+            )
+            sillas_nuevas[indice] = numero
+    db.flush()
+
+    # 11) Reembolsos: la opción de reembolso y los regresos que no se conservan.
+    reembolsos: set[int] = set()
+    for decision in decisiones:
+        tiquete = por_id[decision.tiquete_id]
+        tramo = tramos[tiquete.tramo_id]
+        if decision.opcion == "reembolso":
+            reembolsos.add(tiquete.id)
+        regreso = regresos.get(tiquete.viajero_id) if tramo.orden == 1 else None
+        if regreso is not None and decision.conservar_regreso is False:
+            reembolsos.add(regreso.id)
+    if reembolsos:
+        _reembolsar_tiquetes(db, sorted(reembolsos), ahora=momento)
+    reembolsado = sum(tramos[por_id[tiquete_id].tramo_id].precio for tiquete_id in reembolsos)
+
+    _recalcular_estado_de_compra(db, compra, momento)
+    db.flush()
+    _avisar_decision(
+        db,
+        compra,
+        momento,
+        decisiones=decisiones,
+        por_id=por_id,
+        tramos=tramos,
+        viajeros=viajeros,
+        regresos=regresos,
+        alternativas=alternativas,
+        sillas_nuevas=sillas_nuevas,
+        detalles=detalles,
+    )
+    return DecisionAplicada(compra=compra, reembolsado=reembolsado)
+
+
+def _tiquetes_para_decidir(
+    db: Session, compra_id: int
+) -> tuple[list[Tiquete], dict[int, Tramo], dict[int, Viajero]]:
+    """Bloquea los tiquetes de la compra en orden de id y devuelve sus tramos y viajeros."""
+    ids = list(
+        db.scalars(
+            select(Tiquete.id)
+            .join(Tramo, Tiquete.tramo_id == Tramo.id)
+            .where(Tramo.transaccion_id == compra_id)
+            .order_by(Tiquete.id)
+        )
+    )
+    if ids:
+        db.scalars(
+            select(Tiquete).where(Tiquete.id.in_(ids)).order_by(Tiquete.id).with_for_update()
+        ).all()
+    filas = list(
+        db.execute(
+            select(Tiquete, Tramo, Viajero)
+            .join(Tramo, Tiquete.tramo_id == Tramo.id)
+            .join(Viajero, Tiquete.viajero_id == Viajero.id)
+            .where(Tramo.transaccion_id == compra_id)
+            .order_by(Tiquete.id)
+        )
+    )
+    tiquetes = [fila[0] for fila in filas]
+    tramos = {fila[0].tramo_id: fila[1] for fila in filas}
+    viajeros = {fila[0].viajero_id: fila[2] for fila in filas}
+    return tiquetes, tramos, viajeros
+
+
+def _regresos_comprados(
+    tiquetes: Sequence[Tiquete], tramos: dict[int, Tramo]
+) -> dict[int, Tiquete]:
+    """Tiquete de regreso `comprado` de cada viajero que todavía tiene uno (SUP-14)."""
+    regresos: dict[int, Tiquete] = {}
+    for tiquete in tiquetes:
+        tramo = tramos.get(tiquete.tramo_id)
+        if tramo is not None and tramo.orden == 2 and tiquete.estado == "comprado":
+            regresos[tiquete.viajero_id] = tiquete
+    return regresos
+
+
+def _es_alternativa(cancelado: Any, alternativa: Any, momento: datetime) -> bool:
+    """SUP-03: misma ruta, salida posterior, programado y todavía a la venta."""
+    from app.modules.vuelos import service as vuelos_service
+
+    return (
+        alternativa.vuelo.id != cancelado.vuelo.id
+        and alternativa.origen.codigo == cancelado.origen.codigo
+        and alternativa.destino.codigo == cancelado.destino.codigo
+        and alternativa.vuelo.estado == "programado"
+        and alternativa.vuelo.salida > cancelado.vuelo.salida
+        and momento
+        < vuelos_service.limite_de_venta(alternativa.vuelo.tipo, alternativa.vuelo.salida)
+    )
+
+
+def _validar_menores_reubicados(
+    db: Session,
+    tiquetes: Sequence[Tiquete],
+    tramos: dict[int, Tramo],
+    viajeros: dict[int, Viajero],
+    decisiones: Sequence[DecisionTiqueteEntrada],
+    alternativas: dict[int, Any],
+) -> None:
+    """RF-35 por vuelo alternativo: los menores del grupo necesitan un adulto.
+
+    Cuenta también a los viajeros de la misma compra que ya tienen un tiquete activo en ese
+    vuelo (por ejemplo, una reubicación anterior del mismo trayecto).
+    """
+    reubicados: dict[int, list[ViajeroParaValidar]] = {}
+    for indice, decision in enumerate(decisiones):
+        if decision.opcion != "reubicacion":
+            continue
+        tiquete = next(t for t in tiquetes if t.id == decision.tiquete_id)
+        vuelo_id = alternativas[indice].vuelo.id
+        viajero = viajeros[tiquete.viajero_id]
+        reubicados.setdefault(vuelo_id, []).append(_a_viajero_para_validar(viajero))
+
+    for vuelo_id, grupo in reubicados.items():
+        for tiquete in tiquetes:
+            if tiquete.vuelo_id != vuelo_id or tiquete.estado not in ESTADOS_TIQUETE_ACTIVOS:
+                continue
+            viajero = viajeros[tiquete.viajero_id]
+            clave = (viajero.tipo_documento, viajero.numero_documento)
+            if all((v.tipo_documento, v.numero_documento) != clave for v in grupo):
+                grupo.append(_a_viajero_para_validar(viajero))
+        validar_menores(db, vuelo_id, grupo)
+
+
+def _avisar_decision(
+    db: Session,
+    compra: Transaccion,
+    momento: datetime,
+    *,
+    decisiones: Sequence[DecisionTiqueteEntrada],
+    por_id: dict[int, Tiquete],
+    tramos: dict[int, Tramo],
+    viajeros: dict[int, Viajero],
+    regresos: dict[int, Tiquete],
+    alternativas: dict[int, Any],
+    sillas_nuevas: dict[int, int],
+    detalles: dict[int, Any],
+) -> None:
+    """Encola a cada viajero afectado el detalle de su reembolso o reubicación (RF-21)."""
+    from app.modules.vuelos import service as vuelos_service
+
+    codigo = compra.codigo or ""
+    destinos: dict[str, dict[str, Any]] = {}
+
+    def agregar(viajero: Viajero, linea: str) -> None:
+        entrada = destinos.setdefault(viajero.email, {"nombres": set(), "lineas": []})
+        entrada["nombres"].add(viajero.nombres)
+        if linea not in entrada["lineas"]:
+            entrada["lineas"].append(linea)
+
+    for indice, decision in enumerate(decisiones):
+        tiquete = por_id[decision.tiquete_id]
+        tramo = tramos[tiquete.tramo_id]
+        viajero = viajeros[tiquete.viajero_id]
+        detalle_cancelado = _detalle_de_vuelo(db, tiquete.vuelo_id, detalles)
+        ruta_cancelada = f"{detalle_cancelado.origen.nombre} → {detalle_cancelado.destino.nombre}"
+        salida_cancelada = _fecha_local(
+            detalle_cancelado.vuelo.salida, detalle_cancelado.origen.zona_horaria
+        )
+        if decision.opcion == "reembolso":
+            agregar(
+                viajero,
+                f"Reembolsamos {_pesos(tramo.precio)} a tu monedero por el vuelo "
+                f"{detalle_cancelado.vuelo.codigo} de {ruta_cancelada} del {salida_cancelada}.",
+            )
+        else:
+            alternativa = alternativas[indice]
+            numero = sillas_nuevas[indice]
+            silla = vuelos_service.nombre_de_silla(alternativa.vuelo.tipo, tramo.clase, numero)
+            ruta_nueva = f"{alternativa.origen.nombre} → {alternativa.destino.nombre}"
+            salida_nueva = _fecha_local(alternativa.vuelo.salida, alternativa.origen.zona_horaria)
+            agregar(
+                viajero,
+                f"Te reubicamos en el vuelo {alternativa.vuelo.codigo} de {ruta_nueva} "
+                f"del {salida_nueva}, silla {silla}, sin costo adicional.",
+            )
+        regreso = regresos.get(tiquete.viajero_id) if tramo.orden == 1 else None
+        if regreso is not None:
+            detalle_regreso = _detalle_de_vuelo(db, regreso.vuelo_id, detalles)
+            if decision.conservar_regreso is False:
+                agregar(
+                    viajero,
+                    f"También reembolsamos tu regreso {detalle_regreso.vuelo.codigo} por "
+                    f"{_pesos(tramos[regreso.tramo_id].precio)}.",
+                )
+            else:
+                agregar(
+                    viajero,
+                    f"Conservas tu regreso {detalle_regreso.vuelo.codigo}.",
+                )
+
+    for correo, contenido in destinos.items():
+        nombres = ", ".join(sorted(contenido["nombres"]))
+        lineas = "\n".join(f"- {linea}" for linea in contenido["lineas"])
+        encolar_correo(
+            db,
+            correo,
+            f"Así quedó tu compra {codigo}",
+            f"Hola {nombres}, esta es la decisión que tomaste sobre tu compra {codigo}:\n\n"
+            f"{lineas}\n\nGracias por volar con AVIANCO.",
+        )
 
 
 def crear_reserva(
