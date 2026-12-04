@@ -2,8 +2,8 @@
 
 El check-in rápido es del visitante y del cliente; administrador y root reciben 403. El mapa y el
 cambio de silla son del cliente o de quien trae el acceso de su consulta (`X-Acceso-Checkin`).
-Mientras sean stubs responden 501 (o 422 si el cuerpo no es válido): lo importante es que a los
-roles permitidos nunca respondan 401 ni 403.
+Para un rol permitido, la respuesta puede ser otro error de negocio (404 sin tiquetes, 403
+acceso_vencido, 501 del stub de sillas); lo que no puede pasar es que se le niegue el rol.
 """
 
 from collections.abc import Callable
@@ -39,7 +39,11 @@ def test_matriz_de_permisos(
         encabezados = ACCESO if ruta.endswith("confirmaciones") else {}
         respuesta = cliente_http.request(metodo, ruta, json=cuerpo, headers=encabezados)
         if rol in permitidos:
-            assert respuesta.status_code not in (401, 403), f"{metodo} {ruta} como {rol}"
+            if respuesta.status_code in (401, 403):
+                assert respuesta.json()["error"]["codigo"] not in (
+                    "no_autenticado",
+                    "sin_permiso",
+                ), f"{metodo} {ruta} como {rol}"
         else:
             esperado, codigo = (401, "no_autenticado") if rol is None else (403, "sin_permiso")
             assert respuesta.status_code == esperado, f"{metodo} {ruta} como {rol}"
@@ -99,15 +103,15 @@ def test_hu37_la_consulta_pide_codigo_o_documento(
     assert campo in respuesta.json()["error"]["campos"]
 
 
-def test_hu37_la_consulta_valida_responde_501(client: TestClient):
-    """Mientras sea un stub, una consulta válida del visitante responde 501."""
+def test_hu37_la_consulta_sin_tiquetes_responde_404(client: TestClient):
+    """HU-37 · RNF-11: una consulta válida que no encuentra tiquetes responde el 404 común."""
     respuesta = client.post(
         "/api/v1/checkin/consultas",
         json={"tipo_documento": "CC", "numero_documento": "42118907"},
     )
 
-    assert respuesta.status_code == 501
-    assert respuesta.json()["error"]["codigo"] == "no_implementado"
+    assert respuesta.status_code == 404
+    assert respuesta.json()["error"]["codigo"] == "sin_tiquetes_para_checkin"
 
 
 @pytest.mark.parametrize("rol", [Rol.ADMIN, Rol.ROOT])
