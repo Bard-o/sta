@@ -14,13 +14,17 @@ from app.modules.monedero.models import Movimiento
 from app.modules.monedero.tests.fabricas import crear_movimiento
 from app.modules.reservas.models import Transaccion
 from app.modules.reservas.tests.apoyo import (
-    SALIDA,
     cliente_con_perfil,
     cliente_verificado,
     entrada,
     viajero,
 )
 from app.modules.vuelos.tests.fabricas import crear_vuelo
+
+
+def _salida() -> datetime:
+    """Salida en tres días según el reloj real: los endpoints no reciben `ahora`."""
+    return datetime.now(UTC) + timedelta(days=3)
 
 
 def _login(client: TestClient, usuario: object) -> None:
@@ -43,7 +47,7 @@ def test_hu25_flujo_completo_de_compra_por_la_api(
     GET devuelve el estado activo con los tiquetes emitidos.
     """
     cliente = cliente_verificado(db, crear_usuario, nombre_usuario="api_compra_flujo")
-    vuelo = crear_vuelo(db, salida=SALIDA, precio_economica=800_000)
+    vuelo = crear_vuelo(db, salida=_salida(), precio_economica=800_000)
     crear_movimiento(db, cliente.id, valor=1_000_000, saldo_resultante=1_000_000)
     _login(client, cliente)
 
@@ -87,7 +91,7 @@ def test_hu25_los_errores_de_la_compra_usan_el_formato_unico(
     """
     cliente = cliente_verificado(db, crear_usuario, nombre_usuario="api_compra_errores")
     otro = cliente_verificado(db, crear_usuario, nombre_usuario="api_compra_ajena")
-    vuelo = crear_vuelo(db, salida=SALIDA, precio_economica=800_000)
+    vuelo = crear_vuelo(db, salida=_salida(), precio_economica=800_000)
     crear_movimiento(db, cliente.id, valor=500_000, saldo_resultante=500_000)
     _login(client, cliente)
 
@@ -131,7 +135,7 @@ def test_hu25_el_get_adelanta_el_vencimiento_del_bloqueo(
     responde `bloqueo_vencido`, aunque el planificador todavía no haya corrido.
     """
     cliente = cliente_verificado(db, crear_usuario, nombre_usuario="api_compra_vence")
-    vuelo = crear_vuelo(db, salida=SALIDA)
+    vuelo = crear_vuelo(db, salida=_salida())
     _login(client, cliente)
     creada = client.post("/api/v1/compras", json=_cuerpo(vuelo))
     assert creada.status_code == 201
@@ -160,7 +164,7 @@ def test_hu25_confirmar_una_compra_pagada_responde_estado_invalido(
 ) -> None:
     """HU-25: una compra ya pagada no se confirma ni se suelta (409 `estado_invalido`)."""
     cliente = cliente_verificado(db, crear_usuario, nombre_usuario="api_compra_pagada")
-    vuelo = crear_vuelo(db, salida=SALIDA)
+    vuelo = crear_vuelo(db, salida=_salida())
     crear_movimiento(db, cliente.id, valor=1_000_000, saldo_resultante=1_000_000)
     _login(client, cliente)
     compra = client.post("/api/v1/compras", json=_cuerpo(vuelo)).json()
@@ -188,7 +192,7 @@ def test_hu25_un_correo_sin_verificar_no_puede_comprar(
     cliente = cliente_con_perfil(
         db, crear_usuario, verificado=False, nombre_usuario="api_compra_sin_verificar"
     )
-    vuelo = crear_vuelo(db, salida=SALIDA)
+    vuelo = crear_vuelo(db, salida=_salida())
     _login(client, cliente)
 
     respuesta = client.post("/api/v1/compras", json=_cuerpo(vuelo))
@@ -205,7 +209,7 @@ def test_hu25_el_limite_de_cinco_responde_por_la_api(
 ) -> None:
     """HU-25 · RF-33: el sexto tiquete activo responde `limite_tiquetes` por la API."""
     cliente = cliente_verificado(db, crear_usuario, nombre_usuario="api_compra_limite")
-    vuelo = crear_vuelo(db, salida=SALIDA)
+    vuelo = crear_vuelo(db, salida=_salida())
     _login(client, cliente)
     cinco = [
         viajero(f"10203046{indice:02d}", email=f"api{indice}@example.com") for indice in range(5)
@@ -230,7 +234,7 @@ def test_hu25_comprar_dos_veces_no_duplica_sillas_ni_movimientos(
 ) -> None:
     """HU-25 · RNF-17: dos confirmaciones de la misma compra solo cobran una vez."""
     cliente = cliente_verificado(db, crear_usuario, nombre_usuario="api_compra_doble")
-    vuelo = crear_vuelo(db, salida=SALIDA, precio_economica=800_000)
+    vuelo = crear_vuelo(db, salida=_salida(), precio_economica=800_000)
     crear_movimiento(db, cliente.id, valor=1_000_000, saldo_resultante=1_000_000)
     _login(client, cliente)
     compra = client.post("/api/v1/compras", json=_cuerpo(vuelo)).json()

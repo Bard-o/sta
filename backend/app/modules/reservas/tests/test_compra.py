@@ -109,7 +109,7 @@ def test_hu25_confirmar_cobra_con_el_monedero_y_deja_el_saldo(
     assert compra.estado == "activa"
     assert compra.pagada_en == AHORA
     assert all(tiquete.estado == "comprado" for tiquete in tiquetes_de(db, compra))
-    viaje = service.viaje_de(db, compra)
+    viaje = service.viaje_de(db, compra, ahora=AHORA)
     assert viaje.estado == "activa"
     assert viaje.vence_en is None
     assert viaje.total_pendiente == 0
