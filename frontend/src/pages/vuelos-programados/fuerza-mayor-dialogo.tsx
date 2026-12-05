@@ -43,9 +43,7 @@ function mensajeExito(codigo: string, salida: FuerzaMayorSalida): string {
     tiquetes === 1 ? "tiquete queda pendiente" : "tiquetes quedan pendientes"
   } de decisión`;
   const anuladas =
-    reservas === 0
-      ? ""
-      : ` y anulamos ${reservas} ${reservas === 1 ? "reserva" : "reservas"}`;
+    reservas === 0 ? "" : ` y anulamos ${reservas} ${reservas === 1 ? "reserva" : "reservas"}`;
   return `Cancelamos el vuelo ${codigo} por fuerza mayor. ${pendientes}${anuladas}.`;
 }
 

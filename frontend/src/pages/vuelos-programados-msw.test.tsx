@@ -153,7 +153,10 @@ describe("S10 · Cancelación por fuerza mayor con la API simulada (HU-32)", () 
     const dialogo = await abrirConVistaPrevia();
 
     await userEvent.selectOptions(dialogo.getByLabelText("Motivo"), "huelga");
-    await userEvent.type(dialogo.getByLabelText("Detalle para los pasajeros"), "Paro de controladores.");
+    await userEvent.type(
+      dialogo.getByLabelText("Detalle para los pasajeros"),
+      "Paro de controladores.",
+    );
     await userEvent.click(botonConfirmar(dialogo));
 
     expect(await dialogo.findByText("Es demasiado largo.")).toBeVisible();

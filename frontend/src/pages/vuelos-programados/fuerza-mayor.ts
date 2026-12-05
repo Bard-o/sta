@@ -3,12 +3,7 @@ import { z } from "zod";
 import type { FuerzaMayorEntrada, VueloAdmin } from "./api";
 
 /** Catálogo de motivos de RF-20, en el orden del contrato (docs/api/iteracion-3.md › HU-32). */
-export type Motivo =
-  | "desastre_natural"
-  | "protesta"
-  | "huelga"
-  | "obstruccion_pista"
-  | "otro";
+export type Motivo = "desastre_natural" | "protesta" | "huelga" | "obstruccion_pista" | "otro";
 
 export const MOTIVOS: { value: Motivo; label: string }[] = [
   { value: "desastre_natural", label: "Desastre natural" },
@@ -63,8 +58,6 @@ export function puedeCancelarsePorFuerzaMayor(
   ahora = Date.now(),
 ): boolean {
   return (
-    vuelo.estado === "programado" &&
-    vuelo.tiquetes_vendidos > 0 &&
-    Date.parse(vuelo.salida) > ahora
+    vuelo.estado === "programado" && vuelo.tiquetes_vendidos > 0 && Date.parse(vuelo.salida) > ahora
   );
 }
