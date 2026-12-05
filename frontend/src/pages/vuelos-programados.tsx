@@ -17,6 +17,8 @@ import { POR_PAGINA, useVuelosProgramados, type VueloAdmin } from "./vuelos-prog
 import { CancelarVueloDialogo } from "./vuelos-programados/cancelar-dialogo";
 import { useFiltros } from "./vuelos-programados/filtros";
 import { FiltrosVuelos } from "./vuelos-programados/filtros-vuelos";
+import { FuerzaMayorDialogo } from "./vuelos-programados/fuerza-mayor-dialogo";
+import { puedeCancelarsePorFuerzaMayor } from "./vuelos-programados/fuerza-mayor";
 
 /** Estado comercial del vuelo, siempre con palabras (el color no va solo). */
 function EstadoVenta({ vuelo }: { vuelo: VueloAdmin }) {
@@ -50,6 +52,7 @@ export function VuelosProgramadosPage() {
   const filtros = useFiltros();
   const { q, desde, hasta, pagina, periodoInvalido, hayFiltros, cambiar } = filtros;
   const [aCancelar, setACancelar] = useState<VueloAdmin | null>(null);
+  const [aFuerzaMayor, setAFuerzaMayor] = useState<VueloAdmin | null>(null);
 
   const consulta = useVuelosProgramados({ q, desde, hasta, pagina }, !periodoInvalido);
   const vuelos = consulta.data?.items ?? [];
@@ -154,21 +157,15 @@ export function VuelosProgramadosPage() {
                     <Button size="sm" href={`/admin/vuelos/${v.id}/promocion`}>
                       Promoción<span className="sr-only"> {v.codigo}</span>
                     </Button>
-                    {v.cancelable ? (
+                    {puedeCancelarsePorFuerzaMayor(v) ? (
+                      <Button size="sm" onClick={() => setAFuerzaMayor(v)}>
+                        Fuerza mayor<span className="sr-only"> {v.codigo}</span>
+                      </Button>
+                    ) : v.cancelable && v.tiquetes_vendidos === 0 ? (
                       <Button size="sm" onClick={() => setACancelar(v)}>
                         Cancelar<span className="sr-only"> {v.codigo}</span>
                       </Button>
-                    ) : (
-                      v.tiquetes_vendidos > 0 && (
-                        <Button
-                          size="sm"
-                          disabled
-                          title="Un vuelo con tiquetes vendidos solo se cancela por fuerza mayor."
-                        >
-                          Fuerza mayor<span className="sr-only"> {v.codigo}</span>
-                        </Button>
-                      )
-                    )}
+                    ) : null}
                   </div>
                 </TableCell>
               </TableRow>
@@ -187,6 +184,7 @@ export function VuelosProgramadosPage() {
       )}
 
       <CancelarVueloDialogo vuelo={aCancelar} onClose={() => setACancelar(null)} />
+      <FuerzaMayorDialogo vuelo={aFuerzaMayor} onClose={() => setAFuerzaMayor(null)} />
     </div>
   );
 }

@@ -3,6 +3,9 @@ import { api, unwrap, type Schemas } from "@/api/client";
 import type { VueloEntrada } from "../programar-vuelo/api";
 
 export type VueloAdmin = Schemas["VueloAdmin"];
+export type FuerzaMayorEntrada = Schemas["FuerzaMayorEntrada"];
+export type FuerzaMayorSalida = Schemas["FuerzaMayorSalida"];
+export type FuerzaMayorVistaPrevia = Schemas["FuerzaMayorVistaPrevia"];
 
 export const POR_PAGINA = 10;
 
@@ -88,6 +91,38 @@ export function useCancelarVuelo() {
         }),
       ),
     // Con error (p. ej. el vuelo ya vendió un tiquete) se refresca igual: la fila cambió.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["vuelos"] });
+      void queryClient.invalidateQueries({ queryKey: ["noticias"] });
+    },
+  });
+}
+
+/** HU-32: vista previa del diálogo S10, sin guardar nada. Un 409 o 404 no se reintenta. */
+export function useFuerzaMayorVistaPrevia(vueloId: number) {
+  return useQuery({
+    queryKey: ["vuelos", "fuerza-mayor", vueloId],
+    retry: false,
+    queryFn: () =>
+      unwrap(
+        api.GET("/api/v1/vuelos/{vuelo_id}/fuerza-mayor", {
+          params: { path: { vuelo_id: vueloId } },
+        }),
+      ),
+  });
+}
+
+/** HU-32: cancela el vuelo por fuerza mayor y deja sus tiquetes pendientes de decisión. */
+export function useCancelarFuerzaMayor(vueloId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (entrada: FuerzaMayorEntrada) =>
+      unwrap(
+        api.POST("/api/v1/vuelos/{vuelo_id}/fuerza-mayor", {
+          params: { path: { vuelo_id: vueloId } },
+          body: entrada,
+        }),
+      ),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["vuelos"] });
       void queryClient.invalidateQueries({ queryKey: ["noticias"] });
