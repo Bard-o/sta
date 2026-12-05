@@ -9,7 +9,7 @@ tramo incumple una regla, no se crea ninguno de los dos (SUP-14, RNF-17).
 import io
 import re
 from collections.abc import Callable
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -46,14 +46,14 @@ ECONOMICA_REGRESO = 1_750_000
 TOTAL_TRAYECTO = PRIMERA_IDA + ECONOMICA_REGRESO
 
 
-def _vuelos(db: Session) -> tuple[Vuelo, Vuelo]:
+def _vuelos(db: Session, salida: datetime = SALIDA) -> tuple[Vuelo, Vuelo]:
     """Ida Pereira → Nueva York y regreso Nueva York → Cartagena, después de la llegada."""
     ida = crear_vuelo(
         db,
         origen="PEI",
         destino="JFK",
         tipo="internacional",
-        salida=SALIDA,
+        salida=salida,
         precio_primera=PRIMERA_IDA,
         precio_economica=ECONOMICA_IDA,
     )
@@ -558,6 +558,11 @@ def _login(client: TestClient, usuario: object) -> None:
     assert respuesta.status_code == 200
 
 
+def _salida_real() -> datetime:
+    """Salida en tres días según el reloj real: los endpoints no reciben `ahora`."""
+    return datetime.now(UTC) + timedelta(days=3)
+
+
 def _cuerpo(ida: Vuelo, regreso: Vuelo, clases: tuple[str, str]) -> dict[str, object]:
     return entrada(
         [ida, regreso],
@@ -573,7 +578,7 @@ def test_hu26_post_reservas_acepta_dos_tramos(
     tramo, cada uno con su clase y su silla.
     """
     cliente = cliente_verificado(db, crear_usuario, nombre_usuario="api_trayecto_reserva")
-    ida, regreso = _vuelos(db)
+    ida, regreso = _vuelos(db, _salida_real())
     _login(client, cliente)
 
     respuesta = client.post(
@@ -603,7 +608,7 @@ def test_hu26_post_compras_crea_y_confirma_dos_tramos(
     """
     cliente = cliente_verificado(db, crear_usuario, nombre_usuario="api_trayecto_compra")
     crear_movimiento(db, cliente.id, valor=6_000_000, saldo_resultante=6_000_000)
-    ida, regreso = _vuelos(db)
+    ida, regreso = _vuelos(db, _salida_real())
     _login(client, cliente)
 
     creada = client.post("/api/v1/compras", json=_cuerpo(ida, regreso, ("primera", "economica")))
@@ -640,7 +645,7 @@ def test_hu26_el_regreso_invalido_responde_el_formato_unico(
     con el campo exacto del tramo y el destino de la ida en el mensaje.
     """
     cliente = cliente_verificado(db, crear_usuario, nombre_usuario="api_trayecto_invalido")
-    ida, _ = _vuelos(db)
+    ida, _ = _vuelos(db, _salida_real())
     regreso = crear_vuelo(
         db,
         origen="PEI",
