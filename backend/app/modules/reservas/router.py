@@ -5,8 +5,8 @@ Reservar (#118), comprar (#124), el trayecto completo (#130), pagar una reserva 
 (#131), cancelar una reserva (#181) y una compra (#182) ya están implementados: los endpoints
 validan la sesión y el rol, y delegan en el service.
 
-Los endpoints que responden NoImplementado (501) son stubs de la iteración 3: ya validan la sesión,
-el rol y el cuerpo, y su implementación llega con #195.
+La decisión tras una fuerza mayor (HU-33) ya está implementada: los endpoints validan la sesión,
+el rol y el cuerpo, y delegan en el service.
 """
 
 from datetime import date
@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, Query, status
 
 from app.core.auth import UsuarioActual, require_role
 from app.core.db import DbSession
-from app.core.errors import NoImplementado, respuestas_error
+from app.core.errors import respuestas_error
 from app.core.security import Rol
 from app.modules.reservas import service
 from app.modules.reservas.schemas import (
@@ -148,7 +148,7 @@ def soltar_compra(compra_id: int, usuario: Cliente, db: DbSession) -> None:
 )
 def obtener_decision(compra_id: int, usuario: Cliente, db: DbSession) -> DecisionCompra:
     """Tiquetes pendientes de decisión, con el motivo, el plazo y las alternativas (HU-33)."""
-    raise NoImplementado()
+    return service.obtener_decision(db, usuario.id, compra_id)
 
 
 @compras.post(
@@ -160,7 +160,12 @@ def decidir_reembolso_o_reubicacion(
     compra_id: int, datos: DecisionEntrada, usuario: Cliente, db: DbSession
 ) -> DecisionSalida:
     """Reembolsa o reubica cada tiquete pendiente, todo o nada (HU-33, RF-21, RNF-17)."""
-    raise NoImplementado()
+    resultado = service.decidir(db, usuario.id, compra_id, datos.decisiones)
+    db.commit()
+    return DecisionSalida(
+        compra=service.viaje_de(db, resultado.compra),
+        reembolsado=resultado.reembolsado,
+    )
 
 
 @compras.get(

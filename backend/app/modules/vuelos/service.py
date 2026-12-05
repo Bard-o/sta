@@ -85,6 +85,8 @@ _NOMBRE_TAREA_REALIZADOS = "vuelos.marcar_realizados"
 # Sillas (SUP-25, SUP-26): la base conserva el número interno y la interfaz muestra fila y letra.
 _LETRAS_POR_FILA_CINCO = "ABCDE"
 _LETRAS_ECONOMICA_INTERNACIONAL = "ABCDEFGHJK"  # sin la I, para no confundirla con el 1
+# SUP-03, HU-33: alternativas que se ofrecen como máximo al reubicar un tiquete.
+MAX_ALTERNATIVAS = 3
 
 
 class RutaNoPermitida(DatosInvalidos):
@@ -944,6 +946,68 @@ def fuerza_mayor_de(db: Session, vuelo_ids: Sequence[int]) -> dict[int, FuerzaMa
         for vuelo_id, motivo, detalle, cancelado_en in filas
         if cancelado_en is not None
     }
+
+
+def alternativas_de(
+    db: Session,
+    vuelo_id: int,
+    clase: Clase,
+    *,
+    cantidad: int = 1,
+    maximo: int = MAX_ALTERNATIVAS,
+    ahora: datetime | None = None,
+) -> list[VueloDetalleGestion]:
+    """Vuelos a los que se puede reubicar un tiquete de un vuelo cancelado (HU-33, SUP-03).
+
+    Solo ofrece vuelos de la misma ruta, programados con salida posterior a la del vuelo
+    cancelado, todavía a la venta y con cupo para `cantidad` viajeros en `clase`. Los devuelve
+    ordenados por salida y como máximo `maximo` (3 por defecto). `ahora` se inyecta en los tests.
+    No hace commit.
+    """
+    momento = ahora or datetime.now(UTC)
+    vuelo = _vuelo_o_no_encontrado(db, vuelo_id)
+    if cantidad <= 0 or maximo <= 0:
+        return []
+
+    candidatos = list(
+        db.scalars(
+            select(Vuelo)
+            .where(
+                Vuelo.id != vuelo.id,
+                Vuelo.origen_codigo == vuelo.origen_codigo,
+                Vuelo.destino_codigo == vuelo.destino_codigo,
+                Vuelo.estado == "programado",
+                Vuelo.salida > vuelo.salida,
+            )
+            .order_by(Vuelo.salida, Vuelo.id)
+        )
+    )
+    vendibles = [
+        candidato
+        for candidato in candidatos
+        if momento < limite_de_venta(candidato.tipo, candidato.salida)
+    ]
+    ocupacion = reservas_service.ocupacion_de_vuelos(db, [candidato.id for candidato in vendibles])
+
+    alternativas: list[VueloDetalleGestion] = []
+    for candidato in vendibles:
+        usadas = ocupacion.get(candidato.id, reservas_service.OcupacionVuelo())
+        if clase == "primera":
+            disponibles = (
+                candidato.capacidad_primera - usadas.vendidas_primera - usadas.reservadas_primera
+            )
+        else:
+            disponibles = (
+                candidato.capacidad_economica
+                - usadas.vendidas_economica
+                - usadas.reservadas_economica
+            )
+        if disponibles < cantidad:
+            continue
+        alternativas.append(obtener_vuelo_detalle(db, candidato.id, ahora=momento))
+        if len(alternativas) == maximo:
+            break
+    return alternativas
 
 
 def _exigir_fuerza_mayor(vuelo: Vuelo, momento: datetime) -> None:

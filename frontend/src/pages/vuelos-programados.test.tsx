@@ -15,7 +15,10 @@ const SESION = "GET /api/v1/auth/me";
 const LISTA = "GET /api/v1/vuelos";
 const CANCELAR_51 = "POST /api/v1/vuelos/51/cancelar";
 
-const VUELOS = [vueloAdmin(), conReservas(), conTiquetes()];
+/** HU-32: un vuelo con tiquetes solo se cancela por fuerza mayor mientras no haya salido. */
+const VENDIDO = conTiquetes({ salida: "2027-04-10T11:00:00Z", llegada: "2027-04-10T11:50:00Z" });
+
+const VUELOS = [vueloAdmin(), conReservas(), VENDIDO];
 
 function consultas() {
   return vi
@@ -65,8 +68,27 @@ describe("S09 · Vuelos programados (HU-15, HU-16)", () => {
 
     const vendido = within(fila("STA-00088"));
     expect(vendido.queryByRole("button", { name: /^Cancelar/ })).not.toBeInTheDocument();
-    expect(vendido.getByRole("button", { name: /Fuerza mayor/ })).toBeDisabled();
+    expect(vendido.getByRole("button", { name: /Fuerza mayor/ })).toBeEnabled();
     expect(within(fila("STA-00031")).getByRole("button", { name: /^Cancelar/ })).toBeEnabled();
+  });
+
+  it("un vuelo que ya salió o se realizó no ofrece fuerza mayor", async () => {
+    const pasado = conTiquetes({
+      id: 90,
+      codigo: "STA-00090",
+      salida: "2020-01-01T11:00:00Z",
+      llegada: "2020-01-01T11:50:00Z",
+    });
+    const realizado = conTiquetes({ id: 91, codigo: "STA-00091", estado: "realizado" });
+    responderApi({ [SESION]: sesionDe(ADMIN), [LISTA]: pagina([pasado, realizado]) });
+    renderRutas(rutas, "/admin/vuelos");
+
+    for (const codigo of ["STA-00090", "STA-00091"]) {
+      await screen.findByRole("row", { name: new RegExp(codigo) });
+      const acciones = within(fila(codigo));
+      expect(acciones.queryByRole("button", { name: /Fuerza mayor/ })).not.toBeInTheDocument();
+      expect(acciones.queryByRole("button", { name: /^Cancelar/ })).not.toBeInTheDocument();
+    }
   });
 
   it("«Promoción» abre la promoción de ese vuelo", async () => {
