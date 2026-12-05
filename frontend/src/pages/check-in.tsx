@@ -61,7 +61,10 @@ export function CheckInPage() {
     (entrada: ConsultaEntrada) => {
       consultar(entrada, {
         onSuccess: (r) => {
-          guardarAccesoCheckin(r.acceso);
+          guardarAccesoCheckin(
+            r.acceso,
+            r.vuelos.flatMap((g) => g.tiquetes.map((t) => t.id)),
+          );
           guardarConsulta(entrada);
           // Solo quedan elegidos los que siguen pendientes y con la ventana abierta.
           const disponibles = new Set(

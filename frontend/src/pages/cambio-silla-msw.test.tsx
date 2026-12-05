@@ -9,6 +9,7 @@ import { guardarAccesoCheckin, leerAccesoCheckin, type AvisoCheckin } from "@/au
 import { CONTRASENA_MOCK } from "@/mocks/datos";
 import { handlers } from "@/mocks/handlers";
 import { CambioSillaPage } from "@/pages/cambio-silla";
+import type { ConsultaSalida } from "@/pages/check-in/api";
 import { renderRutas } from "@/test/render";
 
 function CheckInFalso() {
@@ -23,13 +24,19 @@ const rutas = [
 ];
 const DESDE_S25 = `?volver=${encodeURIComponent("/mis-viajes/compras/916/check-in")}`;
 
+/** Devuelve el `X-Acceso-Checkin` de cada petición al check-in de un tiquete (`null` si no lo lleva). */
 function usarApi(antes: RequestHandler[] = []) {
+  const enviados: (string | null)[] = [];
   vi.mocked(fetch).mockImplementation(async (input) => {
     const peticion = input as Request;
+    if (peticion.url.includes("/api/v1/checkin/tiquetes/")) {
+      enviados.push(peticion.headers.get("X-Acceso-Checkin"));
+    }
     return (
       (await getResponse([...antes, ...handlers], peticion)) ?? new Response(null, { status: 404 })
     );
   });
+  return enviados;
 }
 
 const pedir = (ruta: string, cuerpo: unknown) =>
@@ -43,6 +50,16 @@ const pedir = (ruta: string, cuerpo: unknown) =>
 
 const entrarComoLaura = () =>
   pedir("/api/v1/auth/login", { usuario: "lauragomez", contrasena: CONTRASENA_MOCK });
+
+/** Lo que hace S24 al consultar: guarda el acceso con los tiquetes de la consulta. */
+async function consultarRapido(codigo: string) {
+  const respuesta = await pedir("/api/v1/checkin/consultas", { codigo });
+  const r = (await respuesta.json()) as ConsultaSalida;
+  guardarAccesoCheckin(
+    r.acceso,
+    r.vuelos.flatMap((g) => g.tiquetes.map((t) => t.id)),
+  );
+}
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -172,9 +189,8 @@ describe("S26 · Cambio o confirmación de silla con la API simulada (HU-39)", (
     expect(screen.getByRole("heading", { name: "Elige tu silla" })).toBeVisible();
   });
 
-  it("funciona sin sesión con el acceso del check-in rápido", async () => {
-    const consulta = await pedir("/api/v1/checkin/consultas", { codigo: "T3K9WE" });
-    guardarAccesoCheckin(((await consulta.json()) as { acceso: string }).acceso);
+  it("funciona sin sesión con el acceso del check-in rápido, también al recargar S26", async () => {
+    await consultarRapido("T3K9WE");
     renderRutas(rutas, `/check-in/sillas/91650?volver=${encodeURIComponent("/check-in")}`);
 
     expect(await screen.findByRole("button", { name: "Silla 19D, tu silla actual" })).toBeVisible();
@@ -183,7 +199,7 @@ describe("S26 · Cambio o confirmación de silla con la API simulada (HU-39)", (
   });
 
   it("con el acceso vencido lo borra y vuelve a S24 con el aviso", async () => {
-    guardarAccesoCheckin("vencido");
+    guardarAccesoCheckin("vencido", [91620]);
     renderRutas(rutas, "/check-in/sillas/91620");
     expect(
       await screen.findByText(
@@ -207,5 +223,42 @@ describe("S26 · Cambio o confirmación de silla con la API simulada (HU-39)", (
         "/check-in",
       ),
     );
+  });
+
+  it("HU-39, HU-38: con sesión y el acceso de otra consulta en la pestaña, S26 abierta desde S25 usa la sesión", async () => {
+    // Convención de acceso de docs/api/iteracion-3.md (§ HU-39): «el cliente con sesión usa los
+    // mismos endpoints sin encabezado». Si llega el encabezado, el servidor lo prioriza y con
+    // otro tiquete responde 404, así que S26 no lo manda para un tiquete ajeno a la consulta (#220).
+    const enviados = usarApi();
+    await consultarRapido("M2Z6RD");
+    await entrarComoLaura();
+    renderRutas(rutas, `/check-in/sillas/91640${DESDE_S25}`);
+
+    expect(
+      await screen.findByText(
+        "Ya usaste el cambio de silla de este vuelo. Puedes confirmar la silla que tienes.",
+      ),
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Confirmar 19C" }));
+    expect(await screen.findByText("S25 Check-in de la compra")).toBeVisible();
+    expect(enviados.length).toBeGreaterThan(0);
+    expect(enviados.every((acceso) => acceso === null)).toBe(true);
+  });
+
+  it("HU-39, HU-37: un cliente con sesión que consulta tiquetes ajenos en el check-in rápido usa el acceso", async () => {
+    const enviados = usarApi();
+    await pedir("/api/v1/auth/login", { usuario: "pedrorios", contrasena: CONTRASENA_MOCK });
+    await consultarRapido("T3K9WE");
+    renderRutas(rutas, `/check-in/sillas/91650?volver=${encodeURIComponent("/check-in")}`);
+
+    expect(await screen.findByRole("button", { name: "Silla 19D, tu silla actual" })).toBeVisible();
+    expect(enviados.length).toBeGreaterThan(0);
+    expect(enviados.every((acceso) => acceso !== null && /^acceso-/.test(acceso))).toBe(true);
+  });
+
+  it("HU-39: sin sesión, el acceso de otra consulta no se manda y lleva a S24", async () => {
+    await consultarRapido("M2Z6RD");
+    renderRutas(rutas, "/check-in/sillas/91620");
+    expect(await screen.findByText(/^S24 Check-in\. Busca tu tiquete/)).toBeVisible();
   });
 });

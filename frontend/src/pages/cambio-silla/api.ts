@@ -12,7 +12,8 @@ export const CHECKIN_KEY = ["checkin"] as const;
 export const sillasKey = (tiqueteId: number) => [...CHECKIN_KEY, "sillas", tiqueteId] as const;
 
 /** El mapa del vuelo del tiquete: su silla, las ocupadas de las dos clases y si le queda el cambio
- *  (HU-39). Con el acceso del check-in rápido o con la sesión del comprador. */
+ *  (HU-39). Con el acceso del check-in rápido si el tiquete es de esa consulta; si no, con la sesión
+ *  del comprador. */
 export function useMapaSillas(tiqueteId: number) {
   return useQuery({
     queryKey: sillasKey(tiqueteId),
@@ -21,7 +22,7 @@ export function useMapaSillas(tiqueteId: number) {
     queryFn: () =>
       unwrap(
         api.GET("/api/v1/checkin/tiquetes/{tiquete_id}/sillas", {
-          params: { path: { tiquete_id: tiqueteId }, header: encabezadoCheckin() },
+          params: { path: { tiquete_id: tiqueteId }, header: encabezadoCheckin(tiqueteId) },
         }),
       ),
   });
@@ -35,7 +36,7 @@ export function useCambiarSilla(tiqueteId: number) {
     mutationFn: (numeroSilla: number) =>
       unwrap(
         api.POST("/api/v1/checkin/tiquetes/{tiquete_id}/silla", {
-          params: { path: { tiquete_id: tiqueteId }, header: encabezadoCheckin() },
+          params: { path: { tiquete_id: tiqueteId }, header: encabezadoCheckin(tiqueteId) },
           body: { numero_silla: numeroSilla },
         }),
       ),

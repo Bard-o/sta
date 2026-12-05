@@ -36,8 +36,8 @@ const SE_QUEDA = new Set([
 
 /** S26 · Cambiar o confirmar la silla (HU-39, RF-53, RF-54): el mapa de la cabina con la silla
  *  actual y la elegida, cuántos cambios quedan, «Cambiar a 9A» y «Confirmar 12C». Se llega desde
- *  el check-in rápido (S24, con el acceso de la consulta) o desde la cuenta (S25, con la sesión),
- *  y vuelve a `?volver`. */
+ *  el check-in rápido (S24, con el acceso de la consulta si el tiquete salió en ella) o desde la
+ *  cuenta (S25, con la sesión), y vuelve a `?volver`. */
 export function CambioSillaPage() {
   const tiqueteId = Number(useParams().tiqueteId);
   const [params] = useSearchParams();

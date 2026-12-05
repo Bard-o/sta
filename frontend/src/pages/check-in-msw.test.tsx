@@ -4,7 +4,12 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { getResponse, http, HttpResponse, type RequestHandler } from "msw";
-import { guardarAccesoCheckin, leerAccesoCheckin, type AvisoCheckin } from "@/auth/acceso-checkin";
+import {
+  encabezadoCheckin,
+  guardarAccesoCheckin,
+  leerAccesoCheckin,
+  type AvisoCheckin,
+} from "@/auth/acceso-checkin";
 import { handlers } from "@/mocks/handlers";
 import { CheckInPage } from "@/pages/check-in";
 import { guardarConsulta } from "@/pages/check-in/consulta-guardada";
@@ -62,6 +67,9 @@ describe("S24 · Check-in rápido con la API simulada (HU-37)", () => {
     expect(screen.getByText("Después no podrás cambiar la silla ni cancelar.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Hacer check-in" })).toBeDisabled();
     expect(leerAccesoCheckin()).toMatch(/^acceso-/);
+    // HU-37: S24 guarda el acceso con los tiquetes de la consulta.
+    expect(encabezadoCheckin(91620)).toEqual({ "X-Acceso-Checkin": leerAccesoCheckin() });
+    expect(encabezadoCheckin(91410)).toEqual({});
   });
 
   it("HU-37: cada viajero pendiente puede ir a S26 y volver", async () => {
@@ -164,7 +172,7 @@ describe("S24 · Check-in rápido con la API simulada (HU-37)", () => {
     await buscarCodigo("T3K9WE");
     const grupo = await vuelo("STA-00213");
     await userEvent.click(grupo.getByRole("checkbox", { name: "Marta Ríos Salazar" }));
-    guardarAccesoCheckin("vencido");
+    guardarAccesoCheckin("vencido", [91620]);
     await userEvent.click(screen.getByRole("button", { name: "Hacer check-in de 1" }));
     expect(
       await screen.findByText(
