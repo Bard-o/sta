@@ -73,6 +73,24 @@ export function fechaRelativa(iso: string | Date, ahora: Date = new Date()): str
   return dia;
 }
 
+/** «Ahora», «Hace 5 min», «Hace 5 h», «Ayer» o «27/09/2026», en hora de Colombia (wireframe S28). */
+export function hace(iso: string | Date, ahora: Date = new Date()): string {
+  const ms = ahora.getTime() - new Date(iso).getTime();
+  if (ms < 60_000) return "Ahora";
+  const minutos = Math.floor(ms / 60_000);
+  if (minutos < 60) return `Hace ${minutos} min`;
+  const horas = Math.floor(minutos / 60);
+  if (horas < 24) return `Hace ${horas} h`;
+  // Colombia no tiene horario de verano: restar 24 h siempre cae en el día anterior.
+  if (
+    fecha(iso, ZONA_COLOMBIA) ===
+    fecha(new Date(ahora.getTime() - 24 * 60 * 60 * 1000), ZONA_COLOMBIA)
+  ) {
+    return "Ayer";
+  }
+  return fecha(iso, ZONA_COLOMBIA);
+}
+
 /** Duración legible: «10 h», «50 min» o «1 h 30 min». */
 export function duracion(minutos: number): string {
   const h = Math.floor(minutos / 60);

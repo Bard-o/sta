@@ -6,6 +6,7 @@ import {
   fechaCalendario,
   fechaHora,
   fechaRelativa,
+  hace,
   hora,
   pesos,
 } from "./format";
@@ -73,6 +74,21 @@ describe("fechaRelativa (S13)", () => {
   });
   it("una hora de madrugada UTC aún es el día anterior en Colombia", () => {
     expect(fechaRelativa("2026-10-20T03:00:00Z", ahora)).toBe("Ayer, 22:00");
+  });
+});
+
+describe("hace (S28)", () => {
+  const ahora = new Date("2026-12-02T14:00:00Z"); // 09:00 en Colombia
+
+  it("cuenta minutos y horas del día", () => {
+    expect(hace("2026-12-02T13:59:30Z", ahora)).toBe("Ahora");
+    expect(hace("2026-12-02T13:30:00Z", ahora)).toBe("Hace 30 min");
+    expect(hace("2026-12-02T09:00:00Z", ahora)).toBe("Hace 5 h");
+  });
+
+  it("dice ayer o la fecha para lo anterior", () => {
+    expect(hace("2026-12-01T07:00:00Z", ahora)).toBe("Ayer");
+    expect(hace("2026-09-27T17:30:00Z", ahora)).toBe("27/09/2026");
   });
 });
 
