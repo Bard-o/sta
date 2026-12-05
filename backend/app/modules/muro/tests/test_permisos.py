@@ -1,7 +1,7 @@
 """RNF-10, Apéndice B: el muro es solo del cliente y la bandeja solo del administrador.
 
 Matriz del contrato en docs/api/iteracion-3.md (HU-41 a HU-43). El root no tiene acceso a la
-bandeja. Mientras sean stubs responden 501 (o 422 si el cuerpo no es válido).
+bandeja. Los roles permitidos pueden recibir 404 si el recurso no existe, pero nunca 401 ni 403.
 """
 
 from collections.abc import Callable
@@ -98,13 +98,15 @@ def test_hu41_el_tipo_es_obligatorio(client_como: Callable[[Rol], TestClient]):
 def test_hu41_un_texto_con_html_es_valido_y_se_guarda_tal_cual(
     client_como: Callable[[Rol], TestClient],
 ):
-    """HU-41, RNF-11: el HTML no se rechaza ni se escapa; el stub lo recibe y responde 501."""
+    """HU-41, RNF-11: el HTML no se rechaza ni se escapa; se devuelve tal cual."""
+    texto = "<script>alert(1)</script>"
     respuesta = client_como(Rol.CLIENTE).post(
         "/api/v1/muro/mensajes",
-        json={"tipo": "peticion", "texto": "<script>alert(1)</script>"},
+        json={"tipo": "peticion", "texto": texto},
     )
 
-    assert respuesta.status_code == 501
+    assert respuesta.status_code == 201
+    assert respuesta.json()["texto"] == texto
 
 
 def test_hu41_el_403_sale_antes_que_el_422_del_cuerpo(client_como: Callable[[Rol], TestClient]):

@@ -5,14 +5,17 @@ recibe la violación de unicidad, así que queda un solo check-in y un solo camb
 """
 
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.db import AdjuntoEnCola, CorreoEnCola
 from app.core.security import Rol
 from app.core.testing import CONTRASENA_TEST, BaseConfirmada
+from app.modules.checkin import service
 from app.modules.checkin.models import CambioDeSilla, Checkin
 from app.modules.checkin.tests.fabricas import crear_cambio_de_silla, crear_checkin
 from app.modules.reservas.tests.apoyo import SALIDA, cliente_verificado, tiquetes_de
@@ -51,7 +54,7 @@ def _tiquete_confirmado(base: BaseConfirmada) -> int:
             nombre_usuario="checkin_concurrencia",
         )
         vuelo = crear_vuelo(sesion, salida=SALIDA)
-        compra = crear_compra(sesion, cliente.id, vuelo, cantidad=1)
+        compra = crear_compra(sesion, cliente.id, vuelo, cantidad=1, codigo="CONC12")
         tiquete_id = tiquetes_de(sesion, compra)[0].id
         sesion.commit()
     return tiquete_id
@@ -131,3 +134,37 @@ def test_rf53_dos_cambios_de_silla_simultaneos_dejan_un_solo_registro(
             )
             == 1
         )
+
+
+def test_hu37_dos_confirmaciones_simultaneas_dejan_un_checkin_y_un_correo(
+    base_confirmada: BaseConfirmada,
+) -> None:
+    """HU-37 · RNF-17: dos confirmaciones simultáneas dejan un check-in y un solo correo.
+
+    La compuerta es el índice único de `checkins`; el perdedor no alcanza a generar ni guardar
+    el PDF, así que el archivo del ganador no se pisa.
+    """
+    tiquete_id = _tiquete_confirmado(base_confirmada)
+    ahora = SALIDA - timedelta(hours=2)
+
+    def trabajo(sesion: Session) -> str:
+        try:
+            service.confirmar_checkin(sesion, [tiquete_id], {tiquete_id}, ahora=ahora)
+            sesion.commit()
+        except service.TiqueteConCheckin:
+            sesion.rollback()
+            return "duplicado"
+        return "ok"
+
+    resultados = base_confirmada.en_paralelo([trabajo, trabajo])
+
+    assert sorted(resultados) == ["duplicado", "ok"]
+    with base_confirmada.sesion() as sesion:
+        assert (
+            sesion.scalar(
+                select(func.count()).select_from(Checkin).where(Checkin.tiquete_id == tiquete_id)
+            )
+            == 1
+        )
+        assert sesion.scalar(select(func.count()).select_from(CorreoEnCola)) == 1
+        assert sesion.scalar(select(func.count()).select_from(AdjuntoEnCola)) == 1
