@@ -1,9 +1,8 @@
 """Endpoints del check-in. Contrato: docs/api/iteracion-3.md (HU-37 a HU-40).
 
-#184 implementa las consultas, las confirmaciones, el check-in de la compra y el reenvío; #185
-implementa el mapa y el cambio de silla (mientras tanto, esos dos son stubs 501).
-
-Las reglas de rol van en dependencias para que el 403 salga antes que el 422 del cuerpo.
+Las reglas de rol y del acceso van en dependencias para que el 401/403 salga antes que el 422
+del cuerpo. El acceso del check-in rápido se valida en `viajero_o_cliente` y manda sobre la
+sesión cuando llega.
 """
 
 from dataclasses import dataclass
@@ -16,7 +15,6 @@ from app.core.db import DbSession
 from app.core.errors import (
     DatosInvalidos,
     NoAutenticado,
-    NoImplementado,
     SinPermiso,
     respuestas_error,
 )
@@ -60,10 +58,14 @@ Acceso = Annotated[
 
 @dataclass(frozen=True)
 class AccesoViajero:
-    """Quién llama: el cliente con sesión, el viajero con el acceso de su consulta, o ambos."""
+    """Quién llama: el cliente con sesión, el viajero con el acceso de su consulta, o ambos.
+
+    `tiquete_ids` son los ids que autoriza el encabezado; si llega, manda sobre la sesión. Es
+    `None` cuando la persona entra solo con su sesión.
+    """
 
     usuario: UsuarioActual | None
-    acceso: str | None
+    tiquete_ids: set[int] | None
 
 
 def viajero_o_cliente(
@@ -76,10 +78,15 @@ def viajero_o_cliente(
         ),
     ] = None,
 ) -> AccesoViajero:
-    """Sillas (HU-39): el cliente con sesión o el viajero con el acceso; sin ninguno, 401."""
+    """Sillas (HU-39): el cliente con sesión o el viajero con el acceso; sin ninguno, 401.
+
+    El acceso se valida aquí, antes del cuerpo: vencido o adulterado responde 403 aunque el
+    cuerpo también sea inválido. Sin encabezado, la autorización queda en manos de la sesión.
+    """
     if usuario is None and acceso is None:
         raise NoAutenticado()
-    return AccesoViajero(usuario, acceso)
+    permitidos = service.leer_acceso(acceso) if acceso is not None else None
+    return AccesoViajero(usuario, permitidos)
 
 
 Viajero = Annotated[AccesoViajero, Depends(viajero_o_cliente)]
@@ -183,7 +190,12 @@ def reenviar_pasabordo(tiquete_id: int, usuario: Cliente, db: DbSession) -> Reen
 )
 def obtener_mapa_sillas(tiquete_id: int, quien: Viajero, db: DbSession) -> MapaSillas:
     """Mapa de sillas del vuelo del tiquete, con las ocupadas de las dos clases (HU-39)."""
-    raise NoImplementado()
+    return service.mapa_de_sillas(
+        db,
+        tiquete_id,
+        cliente_id=quien.usuario.id if quien.usuario is not None else None,
+        permitidos=quien.tiquete_ids,
+    )
 
 
 @router.post(
@@ -195,4 +207,12 @@ def cambiar_silla(
     tiquete_id: int, datos: CambioSillaEntrada, quien: Viajero, db: DbSession
 ) -> CambioSillaSalida:
     """Cambia la silla dentro de la clase o confirma la actual, sin gastar el cambio (HU-39)."""
-    raise NoImplementado()
+    salida = service.cambiar_silla(
+        db,
+        tiquete_id,
+        datos.numero_silla,
+        cliente_id=quien.usuario.id if quien.usuario is not None else None,
+        permitidos=quien.tiquete_ids,
+    )
+    db.commit()
+    return salida
