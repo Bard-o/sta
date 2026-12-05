@@ -33,14 +33,17 @@ from app.core.mail import Adjunto, encolar_correo
 from app.modules.checkin import pasabordo
 from app.modules.checkin.models import CambioDeSilla, Checkin, ConsultaCheckinFallida
 from app.modules.checkin.schemas import (
+    CambioSillaSalida,
     CheckinCompra,
     CheckinSalida,
     CiudadCheckin,
     ConsultaCheckinEntrada,
     ConsultaCheckinSalida,
     EstadoVentana,
+    MapaSillas,
     Pasabordo,
     ReenvioPasabordo,
+    SillaCabina,
     TiqueteCheckin,
     VentanaCheckin,
     VueloCheckin,
@@ -360,6 +363,171 @@ def cambios_de_silla_usados(db: Session, tiquete_ids: Sequence[int]) -> set[int]
     return set(
         db.scalars(select(CambioDeSilla.tiquete_id).where(CambioDeSilla.tiquete_id.in_(ids)))
     )
+
+
+# ---------- Mapa y cambio de silla (HU-39) ----------
+
+_MENSAJE_SILLA_CON_CHECKIN = "Este viajero ya hizo el check-in: su silla ya no se cambia."
+_MENSAJE_CAMBIO_DE_SILLA_USADO = (
+    "Ya usaste el cambio de silla de este vuelo. Puedes confirmar la silla que tienes."
+)
+_MENSAJE_SILLA_DE_OTRA_CLASE = "Elige una silla de tu clase."
+
+
+class CambioDeSillaUsado(Conflicto):
+    """RF-53, SUP-27: el viajero ya gastó su único cambio de silla del vuelo."""
+
+    codigo = "cambio_de_silla_usado"
+    mensaje = _MENSAJE_CAMBIO_DE_SILLA_USADO
+
+
+def mapa_de_sillas(
+    db: Session,
+    tiquete_id: int,
+    *,
+    cliente_id: int | None = None,
+    permitidos: set[int] | None = None,
+    ahora: datetime | None = None,
+) -> MapaSillas:
+    """Mapa del vuelo del tiquete con las sillas ocupadas de las dos clases (HU-39, RF-54).
+
+    Autoriza por `permitidos` (los ids del acceso del check-in rápido) o, si no hay acceso, por
+    `cliente_id` comparando `TiqueteDeViaje.cliente_id` sin locks. Un tiquete ajeno o inexistente
+    responde `404`. El mapa se puede leer aunque el check-in ya esté hecho o la ventana esté
+    cerrada: el frontend decide con `checkin` y `ventana`.
+    """
+    from app.modules.reservas import service as reservas_service
+
+    momento = _ahora_utc(ahora)
+    tiquete = _tiquete_de_la_persona(db, tiquete_id, cliente_id=cliente_id, permitidos=permitidos)
+    detalle = _detalle_de_vuelo(db, tiquete.vuelo_id, {})
+    ocupadas = reservas_service.sillas_ocupadas(db, tiquete.vuelo_id)
+    ocupadas.discard(tiquete.numero_silla)
+    return MapaSillas(
+        tiquete_id=tiquete.id,
+        nombres=tiquete.nombres,
+        apellidos=tiquete.apellidos,
+        vuelo=_vuelo_checkin(detalle),
+        clase=tiquete.clase,
+        silla_actual=SillaCabina(silla=tiquete.silla, numero_silla=tiquete.numero_silla),
+        ocupadas=[_silla_de_cabina(detalle.vuelo, numero) for numero in sorted(ocupadas)],
+        cambio_disponible=not cambio_de_silla_usado(db, tiquete.id),
+        checkin=bool(tiquetes_con_checkin(db, [tiquete.id])),
+        ventana=_ventana_checkin(ventana_de_checkin(tiquete.salida), momento),
+    )
+
+
+def cambiar_silla(
+    db: Session,
+    tiquete_id: int,
+    numero_silla: int,
+    *,
+    cliente_id: int | None = None,
+    permitidos: set[int] | None = None,
+    ahora: datetime | None = None,
+) -> CambioSillaSalida:
+    """Cambia la silla o confirma la actual, en el orden del contrato (HU-39, RF-53).
+
+    Valida el check-in, la ventana y el cambio usado antes de llamar a
+    `reservas.service.cambiar_silla`, que hace la validación de clase y la carrera por la silla
+    con sus locks. El movimiento y el registro del cambio van en el mismo savepoint: si la base
+    rechaza el segundo cambio del tiquete, la silla vuelve a quedar como estaba.
+    """
+    from app.modules.reservas import service as reservas_service
+
+    momento = _ahora_utc(ahora)
+    tiquete = _tiquete_de_la_persona(db, tiquete_id, cliente_id=cliente_id, permitidos=permitidos)
+    if tiquete.id in tiquetes_con_checkin(db, [tiquete.id]):
+        raise TiqueteConCheckin(_MENSAJE_SILLA_CON_CHECKIN)
+
+    ventana = ventana_de_checkin(tiquete.salida)
+    if momento >= ventana.cierre:
+        _lanzar_checkin_cerrado(tiquete, ventana, momento)
+
+    cambio_disponible = not cambio_de_silla_usado(db, tiquete.id)
+    actual = SillaCabina(silla=tiquete.silla, numero_silla=tiquete.numero_silla)
+    if numero_silla == tiquete.numero_silla:
+        return CambioSillaSalida(
+            tiquete_id=tiquete.id,
+            silla=actual,
+            cambiada=False,
+            cambio_disponible=cambio_disponible,
+        )
+    if not cambio_disponible:
+        raise CambioDeSillaUsado()
+
+    detalle = _detalle_de_vuelo(db, tiquete.vuelo_id, {})
+    try:
+        with db.begin_nested():
+            actualizado = reservas_service.cambiar_silla(
+                db, tiquete.id, numero_silla, ahora=momento
+            )
+            db.add(
+                CambioDeSilla(
+                    tiquete_id=tiquete.id,
+                    silla_anterior=tiquete.numero_silla,
+                    silla_nueva=numero_silla,
+                    realizado_en=momento,
+                )
+            )
+            db.flush()
+    except reservas_service.SillaOcupada:
+        silla = _silla_de_cabina(detalle.vuelo, numero_silla)
+        raise reservas_service.SillaOcupada(
+            mensaje=f"La silla {silla.silla} acaba de ser ocupada por otro viajero. Elige otra."
+        ) from None
+    except reservas_service.SillaDeOtraClase:
+        raise reservas_service.SillaDeOtraClase(
+            campos={"numero_silla": _MENSAJE_SILLA_DE_OTRA_CLASE}
+        ) from None
+    except IntegrityError as error:
+        if _restriccion_de(error) == "uq_cambios_de_silla_tiquete_id":
+            raise CambioDeSillaUsado() from None
+        raise
+
+    return CambioSillaSalida(
+        tiquete_id=actualizado.id,
+        silla=SillaCabina(silla=actualizado.silla, numero_silla=actualizado.numero_silla),
+        cambiada=True,
+        cambio_disponible=False,
+    )
+
+
+def _tiquete_de_la_persona(
+    db: Session,
+    tiquete_id: int,
+    *,
+    cliente_id: int | None,
+    permitidos: set[int] | None,
+) -> Any:
+    """Tiquete pagado que la persona puede ver: el del acceso o el de su sesión (HU-39)."""
+    from app.modules.reservas import service as reservas_service
+
+    tiquete = reservas_service.obtener_tiquete(db, tiquete_id)
+    if permitidos is not None:
+        if tiquete_id not in permitidos:
+            raise NoEncontrado()
+    elif cliente_id is None or tiquete.cliente_id != cliente_id:
+        raise NoEncontrado()
+    return tiquete
+
+
+def _silla_de_cabina(vuelo: Any, numero_silla: int) -> SillaCabina:
+    """Convierte el número interno a fila y letra, con la clase que le toca por capacidad."""
+    from app.modules.vuelos import service as vuelos_service
+
+    clase = "primera" if numero_silla <= vuelo.capacidad_primera else "economica"
+    return SillaCabina(
+        silla=vuelos_service.nombre_de_silla(vuelo.tipo, clase, numero_silla),
+        numero_silla=numero_silla,
+    )
+
+
+def _restriccion_de(error: IntegrityError) -> str:
+    """Nombre de la restricción que falló, para distinguir el cambio usado de otro error."""
+    origen = getattr(error, "orig", None)
+    diagnostico = getattr(origen, "diag", None)
+    return getattr(diagnostico, "constraint_name", None) or ""
 
 
 # ---------- Check-in desde la cuenta (HU-38) ----------

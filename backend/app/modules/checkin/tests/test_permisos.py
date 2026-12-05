@@ -3,15 +3,20 @@
 El check-in rápido es del visitante y del cliente; administrador y root reciben 403. El mapa y el
 cambio de silla son del cliente o de quien trae el acceso de su consulta (`X-Acceso-Checkin`).
 Para un rol permitido, la respuesta puede ser otro error de negocio (404 sin tiquetes, 403
-acceso_vencido, 501 del stub de sillas); lo que no puede pasar es que se le niegue el rol.
+acceso_vencido); lo que no puede pasar es que se le niegue el rol.
 """
 
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from app.core.security import Rol
+from app.modules.checkin import service
+from app.modules.checkin.tests.apoyo import compra_de
+from app.modules.reservas.tests.apoyo import tiquetes_de
 
 CLIENTE = (Rol.CLIENTE,)
 VISITANTE_O_CLIENTE = (None, Rol.CLIENTE)
@@ -51,14 +56,27 @@ def test_matriz_de_permisos(
 
 
 @pytest.mark.parametrize("metodo", ["GET", "POST"])
-def test_hu39_el_visitante_con_acceso_llega_a_las_sillas(client: TestClient, metodo: str):
-    """HU-39: quien trae el acceso de su consulta no recibe 401 ni 403 en el mapa ni en el
-    cambio de silla, aunque no tenga sesión."""
-    ruta = "/api/v1/checkin/tiquetes/1/" + ("sillas" if metodo == "GET" else "silla")
+def test_hu39_el_visitante_con_acceso_llega_a_las_sillas(
+    db: Session,
+    client: TestClient,
+    crear_usuario: Callable[..., Any],
+    metodo: str,
+):
+    """HU-39: con el acceso válido de su consulta, el visitante entra al mapa y al cambio de
+    silla aunque no tenga sesión."""
+    _, _, compra = compra_de(db, crear_usuario, cantidad=1, codigo="PERM39")
+    tiquete = tiquetes_de(db, compra)[0]
+    acceso, _ = service.crear_acceso([tiquete.id])
+    ruta = f"/api/v1/checkin/tiquetes/{tiquete.id}/" + ("sillas" if metodo == "GET" else "silla")
 
-    respuesta = client.request(metodo, ruta, json={"numero_silla": 58}, headers=ACCESO)
+    respuesta = client.request(
+        metodo,
+        ruta,
+        json={"numero_silla": 41} if metodo == "POST" else None,
+        headers={"X-Acceso-Checkin": acceso},
+    )
 
-    assert respuesta.status_code not in (401, 403)
+    assert respuesta.status_code == 200, respuesta.text
 
 
 @pytest.mark.parametrize("metodo", ["GET", "POST"])
