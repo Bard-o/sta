@@ -154,7 +154,7 @@ def obtener_decision(compra_id: int, usuario: Cliente, db: DbSession) -> Decisio
 @compras.post(
     "/{compra_id}/decision",
     response_model=DecisionSalida,
-    responses=respuestas_error(404, 409, 422),
+    responses=respuestas_error(404, 409),
 )
 def decidir_reembolso_o_reubicacion(
     compra_id: int, datos: DecisionEntrada, usuario: Cliente, db: DbSession
