@@ -263,6 +263,11 @@ class AccionesViaje(BaseModel):
         default=None,
         description="UTC. Si `checkin` es false y alguno está por abrir: la apertura más próxima.",
     )
+    checkin_cierra_en: datetime | None = Field(
+        default=None,
+        description="UTC. Si `checkin` es false, ninguno está por abrir y alguno cerró sin "
+        "check-in en un vuelo programado que no ha llegado: el cierre más reciente (HU-38).",
+    )
     cambiar_silla: bool = Field(
         default=False,
         description="Algún tiquete comprado, sin check-in ni cambio usado y antes del cierre del "

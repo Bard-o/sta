@@ -1717,7 +1717,9 @@ def _acciones_de(
 
     Las reglas no se repiten en la interfaz: pagar y cancelar una reserva vigente; cancelar una
     compra antes del límite de venta y sin check-in; decidir mientras el plazo de 48 horas siga
-    abierto; hacer check-in dentro de su ventana y cambiar de silla antes de que cierre.
+    abierto; hacer check-in dentro de su ventana y cambiar de silla antes de que cierre. Fuera de
+    la ventana, la apertura más próxima o, si ninguna está por abrir, el cierre más reciente
+    (HU-38).
     """
     from app.modules.checkin import service as checkin_service
     from app.modules.vuelos import service as vuelos_service
@@ -1733,6 +1735,7 @@ def _acciones_de(
     limites_de_cancelacion: list[datetime] = []
     plazos_de_decision: list[datetime] = []
     aperturas_de_checkin: list[datetime] = []
+    cierres_de_checkin: list[datetime] = []
     puede_checkin = False
     puede_cambiar_silla = False
     for tiquete in tiquetes:
@@ -1755,6 +1758,9 @@ def _acciones_de(
                 puede_checkin = True
             elif ahora < ventana.apertura:
                 aperturas_de_checkin.append(ventana.apertura)
+            elif vuelo.estado == "programado" and ahora < vuelo.llegada:
+                # HU-38: cerró sin check-in y el vuelo no ha llegado: S19 muestra hasta cuándo pudo.
+                cierres_de_checkin.append(ventana.cierre)
             if ahora < ventana.cierre and not checkin_service.cambio_de_silla_usado(db, tiquete.id):
                 puede_cambiar_silla = True
 
@@ -1770,6 +1776,11 @@ def _acciones_de(
         checkin=puede_checkin,
         checkin_abre_en=(
             None if puede_checkin else min(aperturas_de_checkin) if aperturas_de_checkin else None
+        ),
+        checkin_cierra_en=(
+            max(cierres_de_checkin)
+            if cierres_de_checkin and not puede_checkin and not aperturas_de_checkin
+            else None
         ),
         cambiar_silla=puede_cambiar_silla,
     )
