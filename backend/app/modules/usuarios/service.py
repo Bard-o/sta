@@ -73,6 +73,9 @@ MENSAJE_RESTABLECIMIENTO = (
 MAX_INTENTOS_FALLIDOS = 5
 MINUTOS_BLOQUEO = 15
 
+# HU-45, RF-63: entre correos de recomendaciones de un mismo cliente pasan al menos 7 días.
+DIAS_ENTRE_CORREOS_RECOMENDACIONES = 7
+
 # HU-01, HU-07: la imagen de perfil es JPG o PNG de máximo 2 MB (RF-03).
 MAX_BYTES_IMAGEN = 2 * 1024 * 1024
 FIRMA_PNG = b"\x89PNG\r\n\x1a\n"
@@ -811,6 +814,10 @@ def _perfil_salida(usuario: Usuario) -> PerfilSalida:
         # HU-08, RF-09: el perfil refleja la suscripción vigente del cliente. El administrador
         # no se suscribe (el endpoint de suscripción es solo para clientes), así que es false.
         suscrito_noticias=usuario.suscrito_noticias if usuario.rol == Rol.CLIENTE else False,
+        # HU-45, RF-63: igual que noticias, el administrador no recibe el correo semanal.
+        suscrito_recomendaciones=(
+            usuario.suscrito_recomendaciones if usuario.rol == Rol.CLIENTE else False
+        ),
     )
 
 
@@ -1613,24 +1620,45 @@ def _nuevo_token_baja() -> str:
     return secrets.token_urlsafe(32)
 
 
-def cambiar_suscripcion(db: Session, usuario_id: int, *, noticias: bool) -> bool:
-    """Suscribe o da de baja al cliente del correo de noticias (HU-08, RF-09).
+@dataclass(frozen=True)
+class Suscripciones:
+    noticias: bool
+    recomendaciones: bool
 
-    Suscribirse exige el correo verificado; darse de baja siempre se permite. El token de
-    baja se crea con la primera suscripción y no se rota: los enlaces de correos anteriores
-    siguen sirviendo. El cambio aplica desde el siguiente envío.
+
+def cambiar_suscripcion(
+    db: Session,
+    usuario_id: int,
+    *,
+    noticias: bool | None = None,
+    recomendaciones: bool | None = None,
+) -> Suscripciones:
+    """Cambia lo que llegue y devuelve las dos preferencias (HU-08, HU-45).
+
+    `noticias=True` exige el correo verificado; `recomendaciones` no, porque el envío del
+    correo semanal ya filtra por `email_verificado`. Todo o nada: si `noticias` falla,
+    `recomendaciones` tampoco cambia. El token de baja de noticias se crea con la primera
+    suscripción y no se rota. El cambio aplica desde el siguiente envío.
     """
+    if noticias is None and recomendaciones is None:
+        raise DatosInvalidos(campos={"noticias": "Este campo es obligatorio."})
     usuario = db.get(Usuario, usuario_id)
     if usuario is None:
         raise NoAutenticado()
     if noticias and not usuario.email_verificado:
         raise CorreoNoVerificado()
 
-    if noticias and usuario.token_baja is None:
-        usuario.token_baja = _nuevo_token_baja()
-    usuario.suscrito_noticias = noticias
+    if noticias is not None:
+        if noticias and usuario.token_baja is None:
+            usuario.token_baja = _nuevo_token_baja()
+        usuario.suscrito_noticias = noticias
+    if recomendaciones is not None:
+        usuario.suscrito_recomendaciones = recomendaciones
     db.commit()
-    return usuario.suscrito_noticias
+    return Suscripciones(
+        noticias=usuario.suscrito_noticias,
+        recomendaciones=usuario.suscrito_recomendaciones,
+    )
 
 
 def dar_baja_con_token(db: Session, token: str) -> None:
@@ -1675,3 +1703,53 @@ def suscriptores_noticias(db: Session) -> list[SuscriptorNoticias]:
         )
         for usuario in usuarios
     ]
+
+
+@dataclass(frozen=True)
+class DestinatarioRecomendaciones:
+    usuario_id: int
+    email: str
+    nombres: str
+
+
+def destinatarios_recomendaciones(
+    db: Session, ahora: datetime
+) -> list[DestinatarioRecomendaciones]:
+    """Clientes a los que les toca el correo semanal de recomendaciones (RF-63, HU-45).
+
+    Activos, con el correo verificado, la preferencia activa y sin correo de recomendaciones
+    en los últimos 7 días. La usa la tarea de `recomendacion`; no hace commit. `nombres` cae
+    al nombre de usuario si faltara.
+    """
+    corte = ahora - timedelta(days=DIAS_ENTRE_CORREOS_RECOMENDACIONES)
+    usuarios = db.scalars(
+        select(Usuario)
+        .where(
+            Usuario.rol == Rol.CLIENTE,
+            Usuario.activo.is_(True),
+            Usuario.email_verificado.is_(True),
+            Usuario.suscrito_recomendaciones.is_(True),
+            Usuario.email.is_not(None),
+            or_(
+                Usuario.ultimo_correo_recomendaciones_en.is_(None),
+                Usuario.ultimo_correo_recomendaciones_en <= corte,
+            ),
+        )
+        .order_by(Usuario.id)
+    ).all()
+    return [
+        DestinatarioRecomendaciones(
+            usuario_id=usuario.id,
+            email=usuario.email,
+            nombres=usuario.nombres or usuario.nombre_usuario,
+        )
+        for usuario in usuarios
+    ]
+
+
+def marcar_correo_recomendaciones(db: Session, usuario_id: int, ahora: datetime) -> None:
+    """Guarda la fecha del último correo de recomendaciones del cliente (RF-63). Sin commit."""
+    usuario = db.get(Usuario, usuario_id)
+    if usuario is None:
+        raise NoEncontrado()
+    usuario.ultimo_correo_recomendaciones_en = ahora
