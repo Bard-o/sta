@@ -130,6 +130,7 @@ function perfilNuevo(
     telefono: datos.telefono ?? null,
     imagen_url: null,
     suscrito_noticias: false,
+    suscrito_recomendaciones: rol === "cliente",
   };
 }
 
@@ -385,18 +386,33 @@ export const usuariosHandlers = [
 
   // ---------- Noticias y desactivación (HU-08, HU-09) ----------
 
+  // HU-08, HU-45: `noticias` y `recomendaciones` son opcionales; llega al menos uno y lo que no
+  // llega no cambia. Activar `noticias` exige el correo verificado; `recomendaciones`, no.
   http.put("/api/v1/usuarios/me/suscripcion", async ({ request, response }) => {
     const bloqueo = exigirRol(["cliente"]);
     if (bloqueo) return response.untyped(bloqueo);
-    const { noticias } = await request.json();
+    const { noticias, recomendaciones } = await request.json();
+    if (noticias == null && recomendaciones == null) {
+      return response.untyped(
+        error(422, "datos_invalidos", "Revisa los campos marcados.", {
+          noticias: "Este campo es obligatorio.",
+        }),
+      );
+    }
     const cuenta = cuentaDeSesion()!;
-    if (noticias && !cuenta.perfil?.email_verificado) {
+    if (noticias === true && !cuenta.perfil?.email_verificado) {
       return response.untyped(
         error(403, "correo_no_verificado", "Verifica tu correo para suscribirte a noticias."),
       );
     }
-    cuenta.perfil = { ...cuenta.perfil!, suscrito_noticias: noticias };
-    return response(200).json({ noticias });
+    let perfil = cuenta.perfil!;
+    if (noticias != null) perfil = { ...perfil, suscrito_noticias: noticias };
+    if (recomendaciones != null) perfil = { ...perfil, suscrito_recomendaciones: recomendaciones };
+    cuenta.perfil = perfil;
+    return response(200).json({
+      noticias: perfil.suscrito_noticias,
+      recomendaciones: perfil.suscrito_recomendaciones,
+    });
   }),
 
   http.post("/api/v1/usuarios/suscripcion/baja", async ({ request, response }) => {

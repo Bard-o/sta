@@ -1,4 +1,4 @@
-// Reglas de las iteraciones 2 y 3 que la API simulada aplica igual que el backend
+// Reglas de las iteraciones 2 a 4 que la API simulada aplica igual que el backend
 // (docs/api/iteracion-2.md y iteracion-3.md). Funciones puras: no tocan el estado de los mocks.
 import type { Schemas } from "@/api/client";
 import { aIso } from "./tiempo";
@@ -175,3 +175,10 @@ const SVG_QR =
 
 /** URI de datos con un QR de relleno, para `<img src>`: el backend real entrega el del pasabordo. */
 export const QR_MOCK = `data:image/svg+xml,${encodeURIComponent(SVG_QR)}`;
+
+// Iteración 4 (docs/api/iteracion-4.md). RNF-23: en el backend salen de la configuración (#230).
+export const RECOMENDACIONES_MAX = 4;
+export const CHATBOT_MENSAJES_MAX = 30;
+export const CHATBOT_MENSAJES_VENTANA_MIN = 10;
+export const MAX_MENSAJE_CHATBOT = 500;
+export const MAX_HISTORIAL_CHATBOT = 20;

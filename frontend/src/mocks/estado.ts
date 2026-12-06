@@ -19,6 +19,7 @@ import {
   type SillaGuardada,
 } from "./datos-checkin";
 import { MOVIMIENTOS, TARJETAS, type MovimientoGuardado } from "./datos-monedero";
+import { REGISTROS_AUDITORIA } from "./datos-auditoria";
 import { MENSAJES } from "./datos-muro";
 import { SELECCIONES, SIN_ACCIONES, VIAJES, type ViajeGuardado } from "./datos-viajes";
 import { FUERZA_MAYOR, VIAJES_3 } from "./datos-viajes-3";
@@ -109,6 +110,10 @@ export const db = {
   /** Las disputadas que ya se tomaron: desde ahí salen ocupadas. */
   sillasTomadas: [] as SillaGuardada[],
   mensajes: structuredClone(MENSAJES),
+  // Iteración 4 (docs/api/iteracion-4.md):
+  auditoria: structuredClone(REGISTROS_AUDITORIA),
+  /** Marcas de tiempo (ms) de los mensajes al chatbot, para el límite por IP (HU-46). */
+  mensajesChatbot: [] as number[],
 };
 
 let siguienteId = 1000;
@@ -286,6 +291,18 @@ type EstadoTiquete = Schemas["TiqueteViaje"]["estado"];
 /** Precio vigente de una clase, con la promoción vigente si la hay (RF-24). */
 export function precioVigente(v: VueloAdmin, clase: ClaseVuelo): number {
   return vueloDetalle(conPromociones(v))[clase].precio_vigente;
+}
+
+/** Precio y cupo de una clase como en VueloDetalle (RF-24): lo usan las recomendaciones y el
+ *  chatbot. */
+export function ofertaDe(v: VueloAdmin, clase: ClaseVuelo) {
+  const d = vueloDetalle(conPromociones(v))[clase];
+  return {
+    precio_base: d.precio_base,
+    precio_vigente: d.precio_vigente,
+    porcentaje_descuento: d.promocion?.porcentaje ?? null,
+    disponibles: d.disponibles,
+  };
 }
 
 /** Suma `n` sillas (o las quita, con n < 0) a la ocupación del vuelo. */
