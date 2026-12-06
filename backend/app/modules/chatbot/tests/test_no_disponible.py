@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core import llm
 from app.core.config import get_settings
-from app.core.testing import LLMFalso
+from app.core.testing import LLMFalso, PeticionLLM
 from app.modules.chatbot.models import MensajeChatbot
 from app.modules.chatbot.tests.apoyo import enviar
 
@@ -96,13 +96,28 @@ def test_rnf21_tras_el_503_la_busqueda_sigue_funcionando(client: TestClient, llm
 
 
 def test_rf71_el_mensaje_que_termina_en_503_cuenta_para_el_limite(
-    client: TestClient, llm_falso: LLMFalso, db: Session
+    client: TestClient, llm_falso: LLMFalso, db: Session, monkeypatch: pytest.MonkeyPatch
 ):
-    """HU-46: el mensaje que pasa la validación cuenta aunque termine en 503."""
-    llm_falso.fallar()
+    """HU-46: el mensaje se registra y se confirma antes de llamar al proveedor, así que cuenta
+    aunque termine en 503."""
+    eventos: list[str] = []
+    confirmar = db.commit
+
+    def _commit() -> None:
+        eventos.append("commit")
+        confirmar()
+
+    def _proveedor(_: PeticionLLM) -> llm.RespuestaLLM:
+        eventos.append(f"proveedor con {db.scalar(select(func.count(MensajeChatbot.id)))} fila")
+        raise llm.ProveedorNoDisponible("simulado")
+
+    monkeypatch.setattr(db, "commit", _commit)
+    llm_falso.programar(_proveedor)
 
     assert enviar(client, "Hola").status_code == 503
 
+    assert eventos[0] == "commit"
+    assert eventos[1:] == ["commit", "proveedor con 1 fila"]
     assert db.scalar(select(func.count()).select_from(MensajeChatbot)) == 1
 
 

@@ -11,6 +11,7 @@ identificador de usuario: las del cliente (#242) lo toman de la sesión.
 import json
 import math
 import re
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -60,12 +61,14 @@ constantes_desde_configuracion(
 
 MAX_RONDAS_HERRAMIENTAS = 3
 MAX_LLAMADAS_POR_RONDA = 5
+MAX_MENSAJES_EN_CURSO = 8  # por proceso: cada uno ocupa un hilo hasta 15 s
 PROMOCIONES_A_REVISAR = 20
 TEXTO_SIN_RESPUESTA = "No pude armar una respuesta. ¿Puedes reformular tu pregunta?"
 MENSAJE_LIMITE = "Enviaste muchos mensajes seguidos. Espera unos minutos y vuelve a intentarlo."
 ZONA_COLOMBIA = ZoneInfo("America/Bogota")
 _DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 _monotonico = time.monotonic  # los tests lo reemplazan para probar el plazo único
+_en_curso = threading.BoundedSemaphore(MAX_MENSAJES_EN_CURSO)
 
 
 class ChatbotNoDisponible(AppError):
@@ -919,9 +922,25 @@ def responder(
     """HU-46, HU-47: una respuesta con un solo plazo de LLM_TIMEOUT_SEGUNDOS para todas las
     rondas (RF-71). Lanza `ChatbotNoDisponible` si el proveedor falla o se acaba el plazo.
 
-    Hasta 3 rondas de herramientas: son hasta 4 llamadas al modelo, y la última va sin
-    herramientas para forzar el texto.
+    Hasta 3 rondas de herramientas: son hasta 4 llamadas al modelo. Solo atiende
+    `MAX_MENSAJES_EN_CURSO` mensajes a la vez por proceso: si ya están ocupados todos los
+    puestos responde 503 de inmediato, para no acaparar los hilos del servidor esperando al
+    proveedor (RNF-21).
     """
+    if not _en_curso.acquire(blocking=False):
+        raise ChatbotNoDisponible()
+    try:
+        return _conversar(db, datos, usuario, ahora)
+    finally:
+        _en_curso.release()
+
+
+def _conversar(
+    db: Session,
+    datos: MensajeChatbotEntrada,
+    usuario: UsuarioActual | None,
+    ahora: datetime | None,
+) -> RespuestaConModelo:
     fin = _monotonico() + get_settings().llm_timeout_segundos
     momento = ahora or datetime.now(UTC)
     contexto = _Contexto(
@@ -947,6 +966,10 @@ def responder(
         if restante < llm.TIEMPO_MINIMO_INTENTO:
             raise ChatbotNoDisponible()
         ofrecer = rondas < MAX_RONDAS_HERRAMIENTAS
+        # Sin transacción abierta mientras se espera al proveedor (hasta 15 s): una conexión
+        # `idle in transaction` por mensaje agotaría el pool (RNF-21). Los objetos ya leídos
+        # siguen usables: la sesión no expira al confirmar.
+        db.commit()
         try:
             respuesta = llm.completar(
                 mensajes,

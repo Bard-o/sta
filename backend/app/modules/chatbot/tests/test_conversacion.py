@@ -322,3 +322,58 @@ def test_hu47_las_herramientas_ofrecidas_son_de_solo_lectura(
     assert nombres == [base, base | {"vuelo_de_la_conversacion"}] * 2
     for nombre in set().union(*nombres):
         assert not any(t in nombre for t in ("reserv", "compr", "cancel", "check", "silla"))
+
+
+def test_rnf21_no_queda_una_transaccion_abierta_mientras_se_espera_al_modelo(
+    client: TestClient, llm_falso: LLMFalso, db: Session
+):
+    """RNF-21: la conexión se suelta antes de cada llamada al proveedor (hasta 15 s); si no,
+    unos 15 mensajes simultáneos agotarían el pool."""
+    abiertas: list[bool] = []
+
+    def _llamar(_: PeticionLLM) -> llm.RespuestaLLM:
+        abiertas.append(db.in_transaction())
+        llamada = llm.LlamadaHerramienta("c1", "ciudades", {}, "{}")
+        return llm.RespuestaLLM(texto="", llamadas=(llamada,), modelo="m")
+
+    def _responder(_: PeticionLLM) -> llm.RespuestaLLM:
+        abiertas.append(db.in_transaction())
+        return llm.RespuestaLLM(texto="Listo.", modelo="m")
+
+    llm_falso.programar(_llamar).programar(_responder)
+
+    respuesta = enviar(client, "Hola")
+
+    assert respuesta.status_code == 200
+    assert abiertas == [False, False]
+
+
+def test_rnf21_con_todos_los_puestos_ocupados_responde_503_de_inmediato(
+    client: TestClient, llm_falso: LLMFalso
+):
+    """RNF-21: hay 8 mensajes en curso por proceso; el siguiente da 503 sin llamar al proveedor
+    ni esperar, para no acaparar los hilos del servidor."""
+    for _ in range(service.MAX_MENSAJES_EN_CURSO):
+        assert service._en_curso.acquire(blocking=False)
+    try:
+        respuesta = enviar(client, "Hola")
+    finally:
+        for _ in range(service.MAX_MENSAJES_EN_CURSO):
+            service._en_curso.release()
+
+    assert respuesta.status_code == 503
+    assert respuesta.json()["error"]["codigo"] == "chatbot_no_disponible"
+    assert llm_falso.peticiones == []
+
+
+def test_rnf21_el_puesto_se_libera_aunque_el_proveedor_falle(
+    client: TestClient, llm_falso: LLMFalso
+):
+    """RNF-21: tras un 503 del proveedor el puesto vuelve a estar libre."""
+    for _ in range(service.MAX_MENSAJES_EN_CURSO + 2):
+        llm_falso.fallar()
+
+    estados = [enviar(client, "Hola").status_code for _ in range(service.MAX_MENSAJES_EN_CURSO + 2)]
+
+    assert estados == [503] * (service.MAX_MENSAJES_EN_CURSO + 2)
+    assert len(llm_falso.peticiones) == service.MAX_MENSAJES_EN_CURSO + 2
