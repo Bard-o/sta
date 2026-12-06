@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { Link } from "react-router";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,11 +19,20 @@ const CERRADAS: Viaje["estado"][] = ["cancelada", "reembolsada", "realizada"];
 /** Una compra de S19 (HU-27, HU-34, HU-36): un pasabordo por vuelo, los viajeros con su silla, su
  *  clase y su estado, y lo que se puede hacer ahora. Las acciones (decidir, hacer el check-in,
  *  cambiar de silla, cancelar) salen de `compra.acciones`: el servidor las calcula, aquí no se
- *  recalculan. Ida y regreso se distinguen por `orden`, no por la posición: una reubicación agrega
+ *  recalculan. Fuera de la ventana, el check-in sale deshabilitado con la apertura o el cierre que
+ *  da el servidor (HU-38). Ida y regreso se distinguen por `orden`, no por la posición: una reubicación agrega
  *  el vuelo nuevo al final con el `orden` del que reemplaza (HU-33). */
 export function TarjetaCompra({ compra, onCancelar }: { compra: Viaje; onCancelar: () => void }) {
   const ahora = useAhora();
+  const idCheckin = useId();
   const { acciones } = compra;
+  const checkinFuera = acciones.checkin
+    ? null
+    : acciones.checkin_abre_en
+      ? `El check-in abre el ${fecha(acciones.checkin_abre_en, ZONA_COLOMBIA)} a las ${hora(acciones.checkin_abre_en, ZONA_COLOMBIA)} (hora de Colombia).`
+      : acciones.checkin_cierra_en
+        ? `El check-in cerró el ${fecha(acciones.checkin_cierra_en, ZONA_COLOMBIA)} a las ${hora(acciones.checkin_cierra_en, ZONA_COLOMBIA)} (hora de Colombia).`
+        : null;
   const completo = esTrayectoCompleto(compra.tramos);
   const reemplazados = new Set(compra.tramos.map((t) => t.reemplaza_tramo));
   // Los pasabordos van en orden de viaje: la ida y luego el regreso, y con una reubicación el vuelo
@@ -134,11 +144,15 @@ export function TarjetaCompra({ compra, onCancelar }: { compra: Viaje; onCancela
           {hora(decidirHasta, ZONA_COLOMBIA)}).
         </Notice>
       )}
-      {!acciones.checkin && acciones.checkin_abre_en && (
-        <p className="caption sta-muted px-1">
-          El check-in abre el {fecha(acciones.checkin_abre_en, ZONA_COLOMBIA)} a las{" "}
-          {hora(acciones.checkin_abre_en, ZONA_COLOMBIA)} (hora de Colombia).
-        </p>
+      {checkinFuera && (
+        <div className="flex flex-wrap items-center gap-2 px-1">
+          <Button variant="secondary" size="sm" disabled aria-describedby={idCheckin}>
+            Hacer check-in <span className="sr-only">de la compra {compra.codigo}</span>
+          </Button>
+          <span id={idCheckin} className="caption sta-muted">
+            {checkinFuera}
+          </span>
+        </div>
       )}
       {vigente && !acciones.cancelar && !acciones.decidir && (
         <div className="flex flex-wrap items-center gap-2 px-1">

@@ -1519,6 +1519,11 @@ export interface components {
        */
       checkin_abre_en: string | null;
       /**
+       * Checkin Cierra En
+       * @description UTC. Si `checkin` es false, ninguno está por abrir y alguno cerró sin check-in en un vuelo programado que no ha llegado: el cierre más reciente (HU-38).
+       */
+      checkin_cierra_en: string | null;
+      /**
        * Cambiar Silla
        * @description Algún tiquete comprado, sin check-in ni cambio usado y antes del cierre del check-in (HU-39).
        * @default false

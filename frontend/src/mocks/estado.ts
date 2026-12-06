@@ -530,6 +530,7 @@ export function accionesDe(viaje: ViajeGuardado, ahora = Date.now()): Schemas["A
   const tiquetes = tiquetesDe(viaje);
   const comprados = tiquetes.filter((t) => t.estado === "comprado" && !tieneCheckin(t.id));
   const menor = (fechas: number[]) => (fechas.length ? aIso(new Date(Math.min(...fechas))) : null);
+  const mayor = (fechas: number[]) => (fechas.length ? aIso(new Date(Math.max(...fechas))) : null);
 
   const limites = comprados
     .map((t) => limiteDeVenta(viaje.tramos[t.tramo].vuelo))
@@ -549,6 +550,9 @@ export function accionesDe(viaje: ViajeGuardado, ahora = Date.now()): Schemas["A
     return {
       estado: estadoVentana(vuelo.salida, ahora),
       abre: Date.parse(ventanaDeCheckin(vuelo.salida).abre_en),
+      cierra: Date.parse(ventanaDeCheckin(vuelo.salida).cierra_en),
+      // El servidor solo informa el cierre de un vuelo programado que no ha llegado (HU-38).
+      enCurso: vuelo.estado === "programado" && ahora < Date.parse(vuelo.llegada),
       id: t.id,
     };
   });
@@ -557,6 +561,10 @@ export function accionesDe(viaje: ViajeGuardado, ahora = Date.now()): Schemas["A
     acciones.checkin_abre_en = menor(
       ventanas.filter((w) => w.estado === "por_abrir").map((w) => w.abre),
     );
+    if (acciones.checkin_abre_en === null)
+      acciones.checkin_cierra_en = mayor(
+        ventanas.filter((w) => w.estado === "cerrada" && w.enCurso).map((w) => w.cierra),
+      );
   }
   acciones.cambiar_silla = ventanas.some(
     (w) => w.estado !== "cerrada" && !db.cambiosSilla.includes(w.id),

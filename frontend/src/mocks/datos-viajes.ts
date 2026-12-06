@@ -38,6 +38,7 @@ export const SIN_ACCIONES: Schemas["AccionesViaje"] = {
   decidir_hasta: null,
   checkin: false,
   checkin_abre_en: null,
+  checkin_cierra_en: null,
   cambiar_silla: false,
 };
 

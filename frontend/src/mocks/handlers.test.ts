@@ -1314,18 +1314,21 @@ describe("API simulada de la iteración 3 (MSW)", () => {
       decidir_hasta: null,
       checkin: false,
       checkin_abre_en: null,
+      checkin_cierra_en: expect.any(String),
       cambiar_silla: false,
     });
     // T3K9WE: check-in abierto; Marta y Jorge ya usaron o gastaron el cambio de silla.
     expect(await acciones("T3K9WE")).toMatchObject({
       cancelar: true,
       checkin: true,
+      checkin_cierra_en: null,
       cambiar_silla: false,
     });
     // V6N4JA: el check-in todavía no abre.
     const porAbrir = await acciones("V6N4JA");
     expect(porAbrir).toMatchObject({ cancelar: true, checkin: false, cambiar_silla: true });
     expect(porAbrir.checkin_abre_en).not.toBeNull();
+    expect(porAbrir.checkin_cierra_en).toBeNull();
     // F7M4YR ya decidió; G8T3VW también.
     expect(await acciones("F7M4YR")).toMatchObject({ decidir: false });
   });
