@@ -20,8 +20,8 @@ const CERRADAS: Viaje["estado"][] = ["cancelada", "reembolsada", "realizada"];
  *  clase y su estado, y lo que se puede hacer ahora. Las acciones (decidir, hacer el check-in,
  *  cambiar de silla, cancelar) salen de `compra.acciones`: el servidor las calcula, aquí no se
  *  recalculan. Fuera de la ventana, el check-in sale deshabilitado con la apertura o el cierre que
- *  da el servidor (HU-38). Ida y regreso se distinguen por `orden`, no por la posición: una reubicación agrega
- *  el vuelo nuevo al final con el `orden` del que reemplaza (HU-33). */
+ *  da el servidor (HU-38). Ida y regreso se distinguen por `orden`, no por la posición: una
+ *  reubicación agrega el vuelo nuevo al final con el `orden` del que reemplaza (HU-33). */
 export function TarjetaCompra({ compra, onCancelar }: { compra: Viaje; onCancelar: () => void }) {
   const ahora = useAhora();
   const idCheckin = useId();
