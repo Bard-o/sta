@@ -562,7 +562,7 @@ def test_perfil_refleja_la_baja_hecha_con_el_enlace_del_correo(
 def test_perfil_de_administrador_siempre_muestra_la_suscripcion_apagada(
     client: TestClient, db: Session, crear_usuario
 ):
-    """HU-08 y contrato de PerfilSalida: el administrador nunca aparece suscrito.
+    """HU-08, HU-45 y contrato de PerfilSalida: el administrador nunca aparece suscrito.
 
     La API no permite suscribir a un administrador; el valor se fuerza en la base de datos
     para comprobar que el perfil no depende solo de que ese estado sea inalcanzable.
@@ -578,6 +578,7 @@ def test_perfil_de_administrador_siempre_muestra_la_suscripcion_apagada(
     admin.genero = "masculino"
     admin.email_verificado = True
     admin.suscrito_noticias = True
+    admin.suscrito_recomendaciones = True
     admin.token_baja = "token-de-administrador"
     db.commit()
     assert (
@@ -585,7 +586,9 @@ def test_perfil_de_administrador_siempre_muestra_la_suscripcion_apagada(
         == 200
     )
 
-    assert client.get(PERFIL).json()["suscrito_noticias"] is False
+    perfil = client.get(PERFIL).json()
+    assert perfil["suscrito_noticias"] is False
+    assert perfil["suscrito_recomendaciones"] is False
 
 
 def test_administrador_ve_y_edita_su_perfil(
@@ -637,3 +640,14 @@ def test_hu45_un_cliente_nuevo_tiene_el_correo_de_recomendaciones_activo(client:
     assert _registrar(client).status_code == 201
 
     assert client.get(PERFIL).json()["suscrito_recomendaciones"] is True
+
+
+def test_hu45_el_perfil_refleja_la_preferencia_guardada(client: TestClient):
+    """HU-45: el perfil muestra la preferencia tal como quedó guardada, sin tocar noticias."""
+    assert _registrar(client).status_code == 201
+    assert client.put(SUSCRIPCION, json={"recomendaciones": False}).status_code == 200
+
+    perfil = client.get(PERFIL).json()
+
+    assert perfil["suscrito_recomendaciones"] is False
+    assert perfil["suscrito_noticias"] is False

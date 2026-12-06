@@ -5,9 +5,11 @@ se registra la búsqueda del cliente para la recomendación y se da forma a la r
 contrato en `docs/api/iteracion-2.md`.
 """
 
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from typing import Any, Protocol
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.auth import UsuarioActual
@@ -137,6 +139,37 @@ def buscar_regresos(
     ):
         db.commit()
     return _a_pagina(resultados)
+
+
+@dataclass(frozen=True)
+class BusquedaRegistrada:
+    """Una búsqueda del cliente con lo que necesita la recomendación (RF-60)."""
+
+    criterios: dict[str, Any]
+    total: int
+    registrada_en: datetime
+
+
+def busquedas_de(
+    db: Session, usuario_id: int, *, desde: datetime | None = None
+) -> list[BusquedaRegistrada]:
+    """Búsquedas registradas del cliente (RF-29, RF-60), de la más antigua a la más reciente.
+
+    Nunca devuelve las de otro cliente. `desde` filtra por la fecha de registro, inclusive.
+    Una sola consulta y sin commit: la recomendación las lee dentro de su transacción.
+    """
+    consulta = select(Busqueda).where(Busqueda.usuario_id == usuario_id)
+    if desde is not None:
+        consulta = consulta.where(Busqueda.registrada_en >= desde)
+    busquedas = db.scalars(consulta.order_by(Busqueda.registrada_en, Busqueda.id)).all()
+    return [
+        BusquedaRegistrada(
+            criterios=busqueda.criterios,
+            total=busqueda.total,
+            registrada_en=busqueda.registrada_en,
+        )
+        for busqueda in busquedas
+    ]
 
 
 def _registrar_busqueda(
