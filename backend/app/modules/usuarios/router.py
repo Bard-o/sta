@@ -13,7 +13,13 @@ from app.core.auth import (
     require_role,
 )
 from app.core.db import DbSession
-from app.core.errors import NoEncontrado, SinPermiso, respuestas_error
+from app.core.errors import (
+    DatosInvalidos,
+    NoEncontrado,
+    NoImplementado,
+    SinPermiso,
+    respuestas_error,
+)
 from app.core.security import Rol
 from app.modules.usuarios import catalogos, service
 from app.modules.usuarios.schemas import (
@@ -210,7 +216,14 @@ def eliminar_imagen_perfil(usuario: ClienteOAdmin, db: DbSession) -> None:
 def cambiar_suscripcion(
     datos: SuscripcionEntrada, usuario: Cliente, db: DbSession
 ) -> SuscripcionSalida:
-    """Suscribe o da de baja al cliente del correo de noticias (HU-08, RF-09)."""
+    """Cambia el correo de noticias (HU-08, RF-09), el semanal de recomendaciones (HU-45,
+    RF-63) o los dos. Solo cambia lo que llega."""
+    if datos.noticias is None and datos.recomendaciones is None:
+        # Mismo error que cuando `noticias` era obligatorio (IU-07).
+        raise DatosInvalidos(campos={"noticias": "Este campo es obligatorio."})
+    if datos.recomendaciones is not None:
+        # Stub de HU-45: la preferencia y su columna llegan con #232.
+        raise NoImplementado()
     return SuscripcionSalida(
         noticias=service.cambiar_suscripcion(db, usuario.id, noticias=datos.noticias)
     )
