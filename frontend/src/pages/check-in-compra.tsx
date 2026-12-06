@@ -109,6 +109,7 @@ function VueloDeLaCompra({ compraId, grupo: g }: { compraId: number; grupo: Vuel
   // Solo cuentan los que siguen pendientes: la lista se vuelve a leer tras cada operación.
   const seleccion = pendientes.filter((t) => elegidos.has(t.id)).map((t) => t.id);
   const n = seleccion.length;
+  const puedeElegirTodos = abierta && pendientes.length > 0 && !hacer.isPending;
   const todos = abierta && pendientes.length > 0 && n === pendientes.length;
   const volver = `?volver=${encodeURIComponent(`/mis-viajes/compras/${compraId}/check-in`)}`;
 
@@ -171,57 +172,76 @@ function VueloDeLaCompra({ compraId, grupo: g }: { compraId: number; grupo: Vuel
       />
 
       <div className="flex flex-col gap-2">
-        {/* Encabezado: en celular solo «Elegir a todos»; desde lg, los títulos de columna. */}
+        {/* Encabezado: en celular solo «Elegir a todos»; desde lg, los títulos de columna. Las
+            columnas son las mismas de cada fila. */}
         <div className="flex items-center gap-x-3 px-3 pb-2 lg:gap-x-4 lg:border-b lg:border-line">
-          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 lg:flex-none">
+          <label
+            className={cn(
+              "flex min-w-0 flex-1 items-center gap-3 lg:flex-none lg:gap-4",
+              puedeElegirTodos && "cursor-pointer",
+            )}
+          >
             <Checkbox
               aria-label="Elegir a todos los pendientes"
               checked={todos}
-              disabled={!abierta || pendientes.length === 0 || hacer.isPending}
+              disabled={!puedeElegirTodos}
               onChange={alternarTodos}
             />
-            <span className="label lg:sr-only">Elegir a todos los pendientes</span>
+            {pendientes.length > 0 && (
+              <span className="label lg:sr-only">Elegir a todos los pendientes</span>
+            )}
           </label>
           <span
             aria-hidden="true"
-            className="overline sta-muted hidden uppercase lg:block lg:flex-1"
+            className="overline sta-muted hidden uppercase lg:block lg:w-56 lg:flex-none"
           >
             Viajero
           </span>
-          <span aria-hidden="true" className="overline sta-muted hidden uppercase lg:block lg:w-16">
-            Silla
-          </span>
-          <span aria-hidden="true" className="overline sta-muted hidden uppercase lg:block lg:w-36">
-            Estado
-          </span>
-          <span aria-hidden="true" className="hidden lg:block lg:w-44" />
+          <div aria-hidden="true" className="hidden lg:flex lg:flex-1 lg:items-center lg:gap-x-4">
+            <span className="overline sta-muted uppercase lg:w-16">Silla</span>
+            <span className="overline sta-muted uppercase lg:flex-1">Estado</span>
+            <span className="lg:w-44" />
+          </div>
         </div>
-        <ul aria-label={`Viajeros de ${v.codigo}`} className="flex flex-col gap-2 lg:gap-0">
+        <ul
+          role="list"
+          aria-label={`Viajeros de ${v.codigo}`}
+          className="flex flex-col gap-2 lg:gap-0"
+        >
           {g.tiquetes.map((t) => {
             const nombre = `${t.nombres} ${t.apellidos}`;
             const elegido = !t.checkin && elegidos.has(t.id);
+            const puedeElegir = abierta && !t.checkin && !hacer.isPending;
             return (
               <li
                 key={t.id}
                 className={cn(
                   "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-line p-3",
-                  "lg:flex-nowrap lg:gap-x-4 lg:rounded-none lg:border-x-0 lg:border-t-0 lg:border-line-soft",
-                  elegido && "bg-accent-wash",
+                  "lg:flex-nowrap lg:gap-x-4 lg:rounded-none lg:border-x-0 lg:border-t-0 lg:border-line-soft lg:last:border-b-0",
+                  elegido ? "bg-accent-wash" : "hover:bg-glass-hover",
                 )}
               >
-                <Checkbox
-                  aria-label={nombre}
-                  checked={elegido}
-                  disabled={!abierta || t.checkin || hacer.isPending}
-                  onChange={() => alternar(t.id)}
-                />
-                <span className="body min-w-0 flex-1 break-words">{nombre}</span>
-                <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 lg:w-auto lg:flex-nowrap lg:gap-x-4">
+                <label
+                  className={cn(
+                    "flex min-w-0 flex-1 items-center gap-3 lg:flex-none lg:gap-4",
+                    puedeElegir && "cursor-pointer",
+                  )}
+                >
+                  <Checkbox
+                    checked={elegido}
+                    disabled={!puedeElegir}
+                    onChange={() => alternar(t.id)}
+                  />
+                  <span className="body min-w-0 flex-1 break-words lg:w-56 lg:flex-none">
+                    {nombre}
+                  </span>
+                </label>
+                <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 lg:w-auto lg:flex-1 lg:flex-nowrap lg:gap-x-4">
                   <span className="flex items-center gap-2 lg:w-16">
                     <span className="caption sta-muted lg:sr-only">Silla</span>
                     <span className="sta-flap">{t.silla}</span>
                   </span>
-                  <span className="lg:w-36">
+                  <span className="lg:flex-1">
                     {t.checkin ? (
                       <Badge tone="success" icon="check">
                         Check-in hecho

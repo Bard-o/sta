@@ -47,7 +47,7 @@ async function abrir(compraId: number) {
 const fila = (nombre: string) => screen.getByRole("checkbox", { name: nombre }).closest("li")!;
 
 describe("S25 · Check-in desde la cuenta con la API simulada (HU-38, HU-40)", () => {
-  it("HU-38: muestra el vuelo con la ventana y la tabla de viajeros con su silla y su estado", async () => {
+  it("HU-38: muestra el vuelo con la ventana y los viajeros con su silla y su estado", async () => {
     await abrir(916);
     expect(screen.getByRole("heading", { name: "Check-in de tu compra T3K9WE" })).toBeVisible();
     const pase = screen.getByRole("article", { name: "Vuelo STA-00213 Pereira a Bogotá" });
@@ -89,15 +89,26 @@ describe("S25 · Check-in desde la cuenta con la API simulada (HU-38, HU-40)", (
     const lista = screen.getByRole("list", { name: "Viajeros de STA-00213" });
     const tarjetas = within(lista).getAllByRole("listitem");
     expect(tarjetas).toHaveLength(5);
+    // vitest corre sin CSS: `toBeVisible()` no ve `hidden` ni `max-lg:*`. Por eso se comprueba que
+    // ningún elemento ni ancestro dentro de la tarjeta lleve una clase que lo oculte en celular.
+    // `lg:hidden` y `lg:sr-only` (solo en escritorio) no cuentan.
+    const ocultaEnCelular =
+      '[class~="hidden"], [class~="sr-only"], [class~="invisible"], [class*="max-lg:hidden"], [class*="max-lg:sr-only"], [class*="max-lg:invisible"]';
     for (const tarjeta of tarjetas) {
       const t = within(tarjeta);
-      expect(t.getByRole("checkbox")).toBeVisible();
-      expect(t.getByText(/^\d+[A-Z]$/)).toHaveClass("sta-flap");
-      expect(t.getByText(/^(Pendiente|Check-in hecho)$/)).toBeVisible();
-      expect(
+      const casilla = t.getByRole("checkbox");
+      const silla = t.getByText(/^\d+[A-Z]$/);
+      const estado = t.getByText(/^(Pendiente|Check-in hecho)$/);
+      const accion =
         t.queryByRole("link", { name: /^Cambiar silla de / }) ??
-          t.queryByRole("button", { name: /^Reenviar pasabordo de / }),
-      ).toBeVisible();
+        t.queryByRole("button", { name: /^Reenviar pasabordo de / });
+      expect(silla).toHaveClass("sta-flap");
+      expect(accion).not.toBeNull();
+      for (const el of [casilla, silla, estado, accion!]) {
+        expect(el).toBeVisible();
+        const oculto = el.closest(ocultaEnCelular);
+        expect(oculto === null || !tarjeta.contains(oculto)).toBe(true);
+      }
     }
     // «Elegir a todos» queda fuera de la lista y sigue al alcance en celular.
     expect(
