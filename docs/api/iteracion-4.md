@@ -350,6 +350,8 @@ Mismo endpoint. Herramientas de **solo lectura** para visitantes y clientes (#23
 | `buscar_vuelos` | `busqueda.service.buscar_vuelos(…, usuario=<sesión o None>, por_pagina=5)` | Código, ruta, salida en hora local, clase, precio vigente y sillas libres. |
 | `promociones_vigentes` | `vuelos.service.listar_promociones(estado="vigente")` | Vuelo, porcentaje, clases y fin de la promoción. |
 | `ciudades` | `vuelos.service.listar_ciudades` | Código, nombre y si es nacional o internacional. |
+| `vuelo_de_la_conversacion` | `vuelos.service.obtener_vuelo_detalle` sobre los `historial[].vuelo_ids` públicos | El vuelo que ya se le mostró al usuario, con su precio vigente y sus sillas libres de ahora. Solo se ofrece si el historial trae algún vuelo público; el `codigo` es un `enum` con esos vuelos. |
+| `ofrecer_enlaces` | Lista de rutas permitidas (arriba) | `enlaces` (los textos que se mostrarán), `ignorados` (los `tipo` que no son de la lista del rol) y una `nota`. El modelo pide los enlaces por `tipo`; el servidor arma la `ruta` y el modelo nunca la escribe. |
 
 - Con sesión de cliente, `buscar_vuelos` registra la búsqueda (RF-29): alimenta la recomendación, como dice S29 («pregúntale al asistente… y aprenderemos qué te gusta»).
 - El chatbot **no tiene ninguna herramienta que escriba**: no reserva, no compra, no cancela, no hace check-in ni cambia sillas (RF-68). Ante «resérvame ese vuelo» no crea nada: devuelve la tarjeta del vuelo en contexto, releída del sistema (de `historial[].vuelo_ids`, solo si es público), y su enlace `vuelo`. Si el contexto tiene varias tarjetas y la petición no dice cuál, usa la primera. Un enlace `vuelo` siempre apunta a un vuelo que va en `vuelos` de la misma respuesta.
