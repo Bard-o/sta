@@ -3,6 +3,7 @@
 Todos los tests usan `llm_falso`: ninguno sale a la red.
 """
 
+import logging
 from collections.abc import Callable
 from typing import Any
 
@@ -415,3 +416,19 @@ def test_rnf21_el_puesto_se_libera_aunque_el_proveedor_falle(
 
     assert estados == [503] * (service.MAX_MENSAJES_EN_CURSO + 2)
     assert len(llm_falso.peticiones) == service.MAX_MENSAJES_EN_CURSO + 2
+
+
+def test_rnf15_el_texto_de_los_mensajes_no_llega_al_log(
+    client: TestClient, llm_falso: LLMFalso, caplog: pytest.LogCaptureFixture
+):
+    """RNF-15: en una respuesta 200 ni el mensaje del usuario, ni el historial, ni la respuesta
+    del modelo quedan en el log."""
+    llm_falso.llamar("ciudades").responder("Respuesta-reservada-4321.")
+    historial = [{"rol": "usuario", "texto": "Historial-reservado-8765"}]
+
+    with caplog.at_level(logging.DEBUG):
+        respuesta = enviar(client, "Mensaje-reservado-1234", historial)
+
+    assert respuesta.status_code == 200
+    for texto in ("Mensaje-reservado-1234", "Historial-reservado-8765", "Respuesta-reservada-4321"):
+        assert texto not in caplog.text
