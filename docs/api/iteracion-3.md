@@ -901,7 +901,7 @@ Cada pantalla ya tiene su ruta y una página vacía, para que ningún issue de p
 - S10 (cancelar un vuelo por fuerza mayor) es un **diálogo** de `/admin/vuelos` (#187); S19 y S20 (histórico y cancelación de una compra) son de `/mis-viajes` (#188). No tienen ruta propia.
 - El menú no cambia: el visitante ya tiene «Check-in» (`/check-in`), el cliente «Muro» (`/muro`) y el administrador «Muros» (`/admin/muros`).
 - `/check-in/sillas/:tiqueteId` es pública porque la usa el viajero del check-in rápido; el cliente con sesión llega desde S25 con el mismo componente. `?volver` solo se acepta si es una ruta interna (empieza por `/` y no por `//`, ni lleva `\`, tabulador ni saltos de línea: la regla de `esRutaInterna`); si no, vuelve a `/check-in`.
-- **El acceso del check-in rápido.** S24 guarda el `acceso` de la consulta en `sessionStorage` (`sta-checkin-acceso`) y S26 lo manda en `X-Acceso-Checkin`. Un `403 acceso_vencido` borra el acceso y lleva a S24 sin cerrar la sesión de un cliente.
+- **El acceso del check-in rápido.** S24 guarda en `sessionStorage` (`sta-checkin-acceso`) el `acceso` de la consulta junto con los ids de sus tiquetes, y S26 manda `X-Acceso-Checkin` solo si el tiquete de la ruta está en esa consulta; si no, decide la sesión. Un `403 acceso_vencido` borra el acceso y lleva a S24 sin cerrar la sesión de un cliente.
 
 Flujos:
 
