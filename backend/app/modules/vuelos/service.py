@@ -772,6 +772,14 @@ def datos_de_vuelos_evento(
     }
 
 
+def codigos_de_vuelos(db: Session, vuelo_ids: Sequence[int]) -> dict[int, str]:
+    """Código STA-nnnnn de cada vuelo, en una consulta. Los ids que no existen no aparecen."""
+    ids = set(vuelo_ids)
+    if not ids:
+        return {}
+    return dict(db.execute(select(Vuelo.id, Vuelo.codigo).where(Vuelo.id.in_(ids))).all())
+
+
 def _clase_detalle(
     capacidad: int,
     vendidas: int,
