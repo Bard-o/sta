@@ -44,7 +44,7 @@ async function abrir(compraId: number) {
   expect(await screen.findByRole("heading", { name: /^Check-in de tu compra / })).toBeVisible();
 }
 
-const fila = (nombre: string) => screen.getByRole("checkbox", { name: nombre }).closest("tr")!;
+const fila = (nombre: string) => screen.getByRole("checkbox", { name: nombre }).closest("li")!;
 
 describe("S25 · Check-in desde la cuenta con la API simulada (HU-38, HU-40)", () => {
   it("HU-38: muestra el vuelo con la ventana y la tabla de viajeros con su silla y su estado", async () => {
@@ -73,6 +73,36 @@ describe("S25 · Check-in desde la cuenta con la API simulada (HU-38, HU-40)", (
       `/check-in/sillas/91620?volver=${encodeURIComponent("/mis-viajes/compras/916/check-in")}`,
     );
     expect(screen.getByRole("button", { name: "Hacer check-in" })).toBeDisabled();
+  });
+
+  // jsdom no calcula el layout: este test fija la estructura. Las medidas a 360, 768, 1280 y
+  // 1920 px van en el PR.
+  it("RNF-27 · HU-38: a 360 px cada viajero es una tarjeta con su silla, su estado y su acción, sin tabla con desplazamiento horizontal", async () => {
+    await abrir(916);
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(document.querySelector(".sta-board-wrap")).toBeNull();
+    expect(
+      document.querySelector(
+        '[class*="overflow-x"], [class*="overflow-auto"], [class*="overflow-scroll"]',
+      ),
+    ).toBeNull();
+    const lista = screen.getByRole("list", { name: "Viajeros de STA-00213" });
+    const tarjetas = within(lista).getAllByRole("listitem");
+    expect(tarjetas).toHaveLength(5);
+    for (const tarjeta of tarjetas) {
+      const t = within(tarjeta);
+      expect(t.getByRole("checkbox")).toBeVisible();
+      expect(t.getByText(/^\d+[A-Z]$/)).toHaveClass("sta-flap");
+      expect(t.getByText(/^(Pendiente|Check-in hecho)$/)).toBeVisible();
+      expect(
+        t.queryByRole("link", { name: /^Cambiar silla de / }) ??
+          t.queryByRole("button", { name: /^Reenviar pasabordo de / }),
+      ).toBeVisible();
+    }
+    // «Elegir a todos» queda fuera de la lista y sigue al alcance en celular.
+    expect(
+      screen.getByRole("checkbox", { name: "Elegir a todos los pendientes" }).closest("ul"),
+    ).toBeNull();
   });
 
   it("HU-38: elegir a todos marca solo a los pendientes y el botón los cuenta", async () => {
