@@ -8,7 +8,7 @@ Ninguna función hace commit: van en la transacción de quien llama.
 """
 
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from math import asin, ceil, cos, radians, sin, sqrt
@@ -253,6 +253,21 @@ class PrecioVigente:
     precio_base: int
     precio: int
     promocion: PromocionVigente | None
+
+
+@dataclass(frozen=True)
+class DatosDeVueloEvento:
+    """Datos del vuelo que alimentan los eventos de la recomendación (RF-60)."""
+
+    id: int
+    codigo: str
+    tipo: TipoVuelo
+    origen: str
+    destino: str
+    origen_zona_horaria: str
+    salida: datetime
+    precio_economica: int
+    precio_primera: int
 
 
 @dataclass(frozen=True)
@@ -700,6 +715,61 @@ def obtener_vuelo_detalle(
             promociones.get("primera"),
         ),
     )
+
+
+def datos_de_vuelos_evento(
+    db: Session, vuelo_ids: Collection[int]
+) -> dict[int, DatosDeVueloEvento]:
+    """Datos del vuelo que necesitan los eventos de la recomendación (RF-60).
+
+    Devuelve una entrada por cada vuelo existente de `vuelo_ids`, en una sola consulta y sin
+    N+1. Los ids que no existen se omiten. No hace commit.
+    """
+    ids = set(vuelo_ids)
+    if not ids:
+        return {}
+    origen = aliased(Ciudad)
+    destino = aliased(Ciudad)
+    filas = db.execute(
+        select(
+            Vuelo.id,
+            Vuelo.codigo,
+            Vuelo.tipo,
+            Vuelo.origen_codigo,
+            Vuelo.destino_codigo,
+            origen.zona_horaria,
+            Vuelo.salida,
+            Vuelo.precio_economica,
+            Vuelo.precio_primera,
+        )
+        .join(origen, Vuelo.origen_codigo == origen.codigo)
+        .join(destino, Vuelo.destino_codigo == destino.codigo)
+        .where(Vuelo.id.in_(ids))
+    )
+    return {
+        vuelo_id: DatosDeVueloEvento(
+            id=vuelo_id,
+            codigo=codigo,
+            tipo=tipo,
+            origen=origen_codigo,
+            destino=destino_codigo,
+            origen_zona_horaria=zona_horaria,
+            salida=salida,
+            precio_economica=precio_economica,
+            precio_primera=precio_primera,
+        )
+        for (
+            vuelo_id,
+            codigo,
+            tipo,
+            origen_codigo,
+            destino_codigo,
+            zona_horaria,
+            salida,
+            precio_economica,
+            precio_primera,
+        ) in filas
+    }
 
 
 def _clase_detalle(
