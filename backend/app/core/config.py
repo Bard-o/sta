@@ -32,6 +32,11 @@ REGLAS_DE_NEGOCIO: tuple[str, ...] = (
     "plazo_decision_fuerza_mayor_horas",
     "consultas_checkin_fallidas_max",
     "consultas_checkin_ventana_minutos",
+    "recomendaciones_max",
+    "recomendaciones_min_reservas",
+    "recomendaciones_min_busquedas",
+    "chatbot_mensajes_max",
+    "chatbot_mensajes_ventana_minutos",
 )
 
 
@@ -84,6 +89,16 @@ class Settings(BaseSettings):
     # RNF-13: consultas fallidas del check-in rápido por IP dentro de la ventana deslizante.
     consultas_checkin_fallidas_max: ReglaPositiva = 10
     consultas_checkin_ventana_minutos: ReglaPositiva = 10
+    # RF-62, SUP-33: recomendaciones del inicio del cliente y del correo semanal.
+    recomendaciones_max: ReglaPositiva = 4
+    # SUP-34, RF-64: historial suficiente: al menos estas compras o reservas…
+    recomendaciones_min_reservas: ReglaPositiva = 1
+    # …o al menos estas búsquedas.
+    recomendaciones_min_busquedas: ReglaPositiva = 3
+    # Contrato de la iteración 4: mensajes al chatbot por IP o sesión en la ventana deslizante
+    # (protege el presupuesto del proveedor).
+    chatbot_mensajes_max: ReglaPositiva = 30
+    chatbot_mensajes_ventana_minutos: ReglaPositiva = 10
 
     # ---------- IP real del cliente (RNF-13) ----------
     # IP o redes, separadas por coma, del proxy al que se le cree X-Forwarded-For. Es la misma
@@ -125,6 +140,10 @@ class Settings(BaseSettings):
     @property
     def ventana_consultas_checkin(self) -> timedelta:
         return timedelta(minutes=self.consultas_checkin_ventana_minutos)
+
+    @property
+    def ventana_mensajes_chatbot(self) -> timedelta:
+        return timedelta(minutes=self.chatbot_mensajes_ventana_minutos)
 
     @property
     def plazo_decision_fuerza_mayor(self) -> timedelta:

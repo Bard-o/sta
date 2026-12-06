@@ -19,7 +19,8 @@ from app.modules.checkin import service as checkin_service
 from app.modules.reservas import service as reservas_service
 from app.modules.vuelos import service as vuelos_service
 
-# RNF-23 · Apéndice C del SRS. Si se agrega una regla, se agrega aquí.
+# RNF-23 · Apéndice C del SRS y reglas de la iteración 4 (SUP-33, SUP-34, contrato #229).
+# Si se agrega una regla, se agrega aquí.
 APENDICE_C = {
     "vigencia_reserva_horas": 24,
     "limite_venta_nacional_horas": 1,
@@ -31,6 +32,11 @@ APENDICE_C = {
     "plazo_decision_fuerza_mayor_horas": 48,
     "consultas_checkin_fallidas_max": 10,
     "consultas_checkin_ventana_minutos": 10,
+    "recomendaciones_max": 4,
+    "recomendaciones_min_reservas": 1,
+    "recomendaciones_min_busquedas": 3,
+    "chatbot_mensajes_max": 30,
+    "chatbot_mensajes_ventana_minutos": 10,
 }
 
 SALIDA = datetime(2027, 3, 1, 15, 0, tzinfo=UTC)
@@ -56,6 +62,7 @@ def test_rnf23_sin_nada_en_el_env_cada_regla_vale_lo_del_srs(
     assert s.bloqueo_compra == timedelta(minutes=15)
     assert s.ventana_consultas_checkin == timedelta(minutes=10)
     assert s.plazo_decision_fuerza_mayor == timedelta(hours=48)
+    assert s.ventana_mensajes_chatbot == timedelta(minutes=10)
     assert s.forwarded_allow_ips == "127.0.0.1"
 
 
