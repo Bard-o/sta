@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { ApiError } from "@/api/client";
 import { borrarAccesoCheckin, type AvisoCheckin } from "@/auth/acceso-checkin";
 import { esRutaInterna } from "@/auth/roles";
+import { useSesion } from "@/auth/sesion";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -36,8 +37,8 @@ const SE_QUEDA = new Set([
 
 /** S26 · Cambiar o confirmar la silla (HU-39, RF-53, RF-54): el mapa de la cabina con la silla
  *  actual y la elegida, cuántos cambios quedan, «Cambiar a 9A» y «Confirmar 12C». Se llega desde
- *  el check-in rápido (S24, con el acceso de la consulta) o desde la cuenta (S25, con la sesión),
- *  y vuelve a `?volver`. */
+ *  el check-in rápido (S24, con el acceso de la consulta si el tiquete salió en ella) o desde la
+ *  cuenta (S25, con la sesión), y vuelve a `?volver`. */
 export function CambioSillaPage() {
   const tiqueteId = Number(useParams().tiqueteId);
   const [params] = useSearchParams();
@@ -50,13 +51,23 @@ export function CambioSillaPage() {
   const [confirmandoCambio, setConfirmandoCambio] = useState(false);
 
   // Sin acceso válido ni sesión no hay nada que mostrar: de vuelta a S24, sin cerrar la sesión de
-  // un cliente (el 403 `acceso_vencido` no es un 401).
+  // un cliente (el 403 `acceso_vencido` no es un 401). Si hay sesión, un acceso vencido (el de su
+  // propia consulta, de hace más de 30 min) se olvida y se reintenta con la sesión (HU-39, #220).
+  const sesion = useSesion();
+  const { refetch: releerMapa } = mapa;
+  const { reset: reiniciarCambio } = cambiar;
   const errorDeAcceso = [mapa.error, cambiar.error].find(
     (e) => e instanceof ApiError && (e.codigo === "acceso_vencido" || e.status === 401),
   );
   useEffect(() => {
     if (!(errorDeAcceso instanceof ApiError)) return;
+    if (errorDeAcceso.codigo === "acceso_vencido" && sesion.isPending) return;
     borrarAccesoCheckin();
+    if (errorDeAcceso.codigo === "acceso_vencido" && sesion.data) {
+      reiniciarCambio();
+      void releerMapa();
+      return;
+    }
     const aviso: AvisoCheckin = {
       avisoCheckin:
         errorDeAcceso.status === 401
@@ -64,7 +75,7 @@ export function CambioSillaPage() {
           : errorDeAcceso.message,
     };
     navigate("/check-in", { replace: true, state: aviso });
-  }, [errorDeAcceso, navigate]);
+  }, [errorDeAcceso, sesion.isPending, sesion.data, reiniciarCambio, releerMapa, navigate]);
 
   if (!Number.isInteger(tiqueteId) || tiqueteId <= 0) {
     return <Notice tone="danger">El tiquete no existe.</Notice>;
