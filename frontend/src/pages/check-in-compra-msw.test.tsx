@@ -44,10 +44,10 @@ async function abrir(compraId: number) {
   expect(await screen.findByRole("heading", { name: /^Check-in de tu compra / })).toBeVisible();
 }
 
-const fila = (nombre: string) => screen.getByRole("checkbox", { name: nombre }).closest("tr")!;
+const fila = (nombre: string) => screen.getByRole("checkbox", { name: nombre }).closest("li")!;
 
 describe("S25 · Check-in desde la cuenta con la API simulada (HU-38, HU-40)", () => {
-  it("HU-38: muestra el vuelo con la ventana y la tabla de viajeros con su silla y su estado", async () => {
+  it("HU-38: muestra el vuelo con la ventana y los viajeros con su silla y su estado", async () => {
     await abrir(916);
     expect(screen.getByRole("heading", { name: "Check-in de tu compra T3K9WE" })).toBeVisible();
     const pase = screen.getByRole("article", { name: "Vuelo STA-00213 Pereira a Bogotá" });
@@ -73,6 +73,47 @@ describe("S25 · Check-in desde la cuenta con la API simulada (HU-38, HU-40)", (
       `/check-in/sillas/91620?volver=${encodeURIComponent("/mis-viajes/compras/916/check-in")}`,
     );
     expect(screen.getByRole("button", { name: "Hacer check-in" })).toBeDisabled();
+  });
+
+  // jsdom no calcula el layout: este test fija la estructura. Las medidas a 360, 768, 1280 y
+  // 1920 px van en el PR.
+  it("RNF-27 · HU-38: a 360 px cada viajero es una tarjeta con su silla, su estado y su acción, sin tabla con desplazamiento horizontal", async () => {
+    await abrir(916);
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(document.querySelector(".sta-board-wrap")).toBeNull();
+    expect(
+      document.querySelector(
+        '[class*="overflow-x"], [class*="overflow-auto"], [class*="overflow-scroll"]',
+      ),
+    ).toBeNull();
+    const lista = screen.getByRole("list", { name: "Viajeros de STA-00213" });
+    const tarjetas = within(lista).getAllByRole("listitem");
+    expect(tarjetas).toHaveLength(5);
+    // vitest corre sin CSS: `toBeVisible()` no ve `hidden` ni `max-lg:*`. Por eso se comprueba que
+    // ningún elemento ni ancestro dentro de la tarjeta lleve una clase que lo oculte en celular.
+    // `lg:hidden` y `lg:sr-only` (solo en escritorio) no cuentan.
+    const ocultaEnCelular =
+      '[class~="hidden"], [class~="sr-only"], [class~="invisible"], [class*="max-lg:hidden"], [class*="max-lg:sr-only"], [class*="max-lg:invisible"]';
+    for (const tarjeta of tarjetas) {
+      const t = within(tarjeta);
+      const casilla = t.getByRole("checkbox");
+      const silla = t.getByText(/^\d+[A-Z]$/);
+      const estado = t.getByText(/^(Pendiente|Check-in hecho)$/);
+      const accion =
+        t.queryByRole("link", { name: /^Cambiar silla de / }) ??
+        t.queryByRole("button", { name: /^Reenviar pasabordo de / });
+      expect(silla).toHaveClass("sta-flap");
+      expect(accion).not.toBeNull();
+      for (const el of [casilla, silla, estado, accion!]) {
+        expect(el).toBeVisible();
+        const oculto = el.closest(ocultaEnCelular);
+        expect(oculto === null || !tarjeta.contains(oculto)).toBe(true);
+      }
+    }
+    // «Elegir a todos» queda fuera de la lista y sigue al alcance en celular.
+    expect(
+      screen.getByRole("checkbox", { name: "Elegir a todos los pendientes" }).closest("ul"),
+    ).toBeNull();
   });
 
   it("HU-38: elegir a todos marca solo a los pendientes y el botón los cuenta", async () => {

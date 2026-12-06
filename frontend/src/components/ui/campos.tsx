@@ -197,7 +197,7 @@ export function CampoFichas<T extends FieldValues>({
                         activa ? elegidas.filter((v) => v !== o.value) : [...elegidas, o.value],
                       )
                     }
-                    className="h-8 cursor-pointer rounded-pill border border-control-line bg-field px-3 text-sm font-semibold text-ink-muted aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:text-on-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    className="sta-ficha"
                   >
                     {o.label}
                   </button>
