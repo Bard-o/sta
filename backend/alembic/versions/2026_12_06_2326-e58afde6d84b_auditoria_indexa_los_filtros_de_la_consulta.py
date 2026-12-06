@@ -1,8 +1,8 @@
 """auditoria: indexa los filtros de la consulta
 
-Revision ID: 0a47788c1cf7
-Revises: b20bbc0265f3
-Create Date: 2026-12-06 22:41:02.126666
+Revision ID: e58afde6d84b
+Revises: 49da0f27bd95
+Create Date: 2026-12-06 23:26:21.764536
 
 """
 
@@ -10,8 +10,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0a47788c1cf7"
-down_revision: str | None = "b20bbc0265f3"
+revision: str = "e58afde6d84b"
+down_revision: str | None = "49da0f27bd95"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
