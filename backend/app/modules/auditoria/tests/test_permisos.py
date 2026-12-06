@@ -85,16 +85,29 @@ def test_rnf16_la_auditoria_solo_tiene_endpoints_de_lectura():
     assert all(metodos == {"get"} for metodos in de_auditoria.values())
 
 
-@pytest.mark.parametrize("ruta", [RUTA, f"{RUTA}/1", f"{RUTA}/usuarios"])
+@pytest.mark.parametrize("ruta", [RUTA, f"{RUTA}/usuarios"])
 @pytest.mark.parametrize("metodo", ["POST", "PUT", "PATCH", "DELETE"])
 @pytest.mark.parametrize("rol", [Rol.ADMIN, Rol.ROOT])
 def test_rnf16_la_api_no_permite_crear_editar_ni_borrar(
     client_como: Callable[[Rol], TestClient], rol: Rol, metodo: str, ruta: str
 ):
-    """RNF-16: ni el root puede crear, editar ni borrar registros por HTTP."""
+    """RNF-16: ni el root puede crear, editar ni borrar registros: 405 `metodo_no_permitido`."""
     respuesta = client_como(rol).request(metodo, ruta, json={})
 
-    assert respuesta.status_code in (404, 405)
+    assert respuesta.status_code == 405
+    assert respuesta.json()["error"]["codigo"] == "metodo_no_permitido"
+
+
+@pytest.mark.parametrize("metodo", ["PUT", "PATCH", "DELETE"])
+@pytest.mark.parametrize("rol", [Rol.ADMIN, Rol.ROOT])
+def test_rnf16_no_hay_ruta_para_modificar_un_registro_por_id(
+    client_como: Callable[[Rol], TestClient], rol: Rol, metodo: str
+):
+    """RNF-16: sobre `/auditoria/{id}` no hay ruta: 404 `no_encontrado`."""
+    respuesta = client_como(rol).request(metodo, f"{RUTA}/1", json={})
+
+    assert respuesta.status_code == 404
+    assert respuesta.json()["error"]["codigo"] == "no_encontrado"
 
 
 def test_rnf16_no_hay_consulta_de_un_registro_por_id(client_como: Callable[[Rol], TestClient]):
