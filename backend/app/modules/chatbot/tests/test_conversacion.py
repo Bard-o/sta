@@ -4,6 +4,7 @@ Todos los tests usan `llm_falso`: ninguno sale a la red.
 """
 
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -263,11 +264,9 @@ def test_rf71_un_solo_plazo_de_15_segundos_para_todas_las_rondas(
     assert plazos == [pytest.approx(15), pytest.approx(9), pytest.approx(3)]
 
 
-def test_hu46_como_maximo_3_rondas_y_la_ultima_sin_herramientas(
-    client: TestClient, llm_falso: LLMFalso
-):
-    """HU-46: 3 rondas de herramientas como máximo; la 4.ª llamada al modelo va sin herramientas
-    para forzar el texto."""
+def test_hu46_como_maximo_3_rondas_de_herramientas(client: TestClient, llm_falso: LLMFalso):
+    """HU-46: 3 rondas de herramientas como máximo, o sea 4 llamadas al modelo. Las herramientas
+    se ofrecen en todas: no se depende de lo que acepte cada proveedor sin `tools`."""
     for _ in range(3):
         llm_falso.llamar("ciudades")
     llm_falso.responder("Listo.")
@@ -276,23 +275,62 @@ def test_hu46_como_maximo_3_rondas_y_la_ultima_sin_herramientas(
 
     assert respuesta.json()["texto"] == "Listo."
     assert len(llm_falso.peticiones) == 4
-    assert all(p.herramientas for p in llm_falso.peticiones[:3])
-    assert llm_falso.peticiones[3].herramientas == ()
+    assert all(p.herramientas for p in llm_falso.peticiones)
 
 
-def test_hu46_si_la_ultima_llamada_pide_herramientas_no_se_ejecutan(
+def test_hu46_si_la_cuarta_llamada_pide_herramientas_no_se_ejecutan(
     client: TestClient, llm_falso: LLMFalso
 ):
-    """HU-46: si el modelo pide una 4.ª ronda de herramientas, no se ejecuta ni hay más llamadas."""
+    """HU-46: si la 4.ª llamada pide una herramienta no se ejecuta (aquí `ofrecer_enlaces` no deja
+    ningún enlace) y no hay una 5.ª llamada: se usa su texto."""
     for _ in range(3):
         llm_falso.llamar("ciudades")
-    llm_falso.llamar("ciudades", texto="Resumen.")
+    llm_falso.llamar("ofrecer_enlaces", {"tipos": ["login"]}, texto="Resumen.")
 
     respuesta = enviar(client, "Hola")
 
     assert respuesta.status_code == 200
-    assert respuesta.json()["texto"] == "Resumen."
+    assert respuesta.json() == {"texto": "Resumen.", "vuelos": [], "enlaces": []}
     assert len(llm_falso.peticiones) == 4
+
+
+def test_hu46_si_la_cuarta_llamada_solo_pide_herramientas_hay_texto_de_respaldo(
+    client: TestClient, llm_falso: LLMFalso
+):
+    """HU-46: una 4.ª llamada sin texto y con herramientas termina con el texto fijo."""
+    for _ in range(4):
+        llm_falso.llamar("ciudades")
+
+    respuesta = enviar(client, "Hola")
+
+    assert respuesta.json()["texto"] == service.TEXTO_SIN_RESPUESTA
+
+
+def test_rf71_el_plazo_se_revisa_tambien_despues_de_cada_herramienta(
+    client: TestClient, llm_falso: LLMFalso, monkeypatch: pytest.MonkeyPatch
+):
+    """RF-71: si el reloj avanza dentro de una herramienta y se agota el plazo, 503: no se
+    ejecutan las demás herramientas de la ronda ni se vuelve a llamar al proveedor."""
+    reloj = _Reloj()
+    monkeypatch.setattr(service, "_monotonico", reloj)
+    ejecuciones: list[str] = []
+
+    def _lenta(contexto: service._Contexto, argumentos: dict[str, Any]) -> dict[str, Any]:
+        ejecuciones.append("lenta")
+        reloj.ahora += 20
+        return {"ciudades": []}
+
+    monkeypatch.setattr(
+        service, "_CIUDADES", service._HerramientaChatbot(service._CIUDADES.definicion, _lenta)
+    )
+    llm_falso.llamar_varias(("ciudades", None), ("ciudades", None)).responder("Listo.")
+
+    respuesta = enviar(client, "Hola")
+
+    assert respuesta.status_code == 503
+    assert respuesta.json()["error"]["codigo"] == "chatbot_no_disponible"
+    assert ejecuciones == ["lenta"]
+    assert len(llm_falso.peticiones) == 1
 
 
 def test_hu47_las_herramientas_ofrecidas_son_de_solo_lectura(

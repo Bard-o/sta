@@ -975,7 +975,9 @@ def responder(
     """HU-46, HU-47: una respuesta con un solo plazo de LLM_TIMEOUT_SEGUNDOS para todas las
     rondas (RF-71). Lanza `ChatbotNoDisponible` si el proveedor falla o se acaba el plazo.
 
-    Hasta 3 rondas de herramientas: son hasta 4 llamadas al modelo. Solo atiende
+    Hasta 3 rondas de herramientas: son hasta 4 llamadas al modelo. Las herramientas se ofrecen
+    en todas, para no depender de lo que acepte cada proveedor, pero si la 4.ª llamada pide
+    herramientas no se ejecutan: se usa su texto. Solo atiende
     `MAX_MENSAJES_EN_CURSO` mensajes a la vez por proceso: si ya están ocupados todos los
     puestos responde 503 de inmediato, para no acaparar los hilos del servidor esperando al
     proveedor (RNF-21).
@@ -1013,12 +1015,13 @@ def _conversar(
         ),
         llm.Mensaje.usuario(datos.mensaje.strip()),
     ]
+    definiciones = [h.definicion for h in herramientas]
     rondas = 0
     while True:
         restante = fin - _monotonico()
         if restante < llm.TIEMPO_MINIMO_INTENTO:
             raise ChatbotNoDisponible()
-        ofrecer = rondas < MAX_RONDAS_HERRAMIENTAS
+        ejecutar = rondas < MAX_RONDAS_HERRAMIENTAS
         # Sin transacción abierta mientras se espera al proveedor (hasta 15 s): una conexión
         # `idle in transaction` por mensaje agotaría el pool (RNF-21). Los objetos ya leídos
         # siguen usables: la sesión no expira al confirmar.
@@ -1026,12 +1029,12 @@ def _conversar(
         try:
             respuesta = llm.completar(
                 mensajes,
-                herramientas=[h.definicion for h in herramientas] if ofrecer else None,
+                herramientas=definiciones,
                 plazo_segundos=restante,
             )
         except llm.ProveedorNoDisponible:
             raise ChatbotNoDisponible() from None
-        if not ofrecer or not respuesta.llamadas:
+        if not ejecutar or not respuesta.llamadas:
             break
         mensajes.append(respuesta.como_mensaje())
         for indice, llamada in enumerate(respuesta.llamadas):
@@ -1039,6 +1042,10 @@ def _conversar(
             mensajes.append(
                 llm.Mensaje.resultado(llamada.id, json.dumps(resultado, ensure_ascii=False))
             )
+            # El plazo también corre mientras se ejecutan las herramientas: si se agotó, no
+            # se ejecutan las demás ni se vuelve a llamar al proveedor.
+            if fin - _monotonico() < llm.TIEMPO_MINIMO_INTENTO:
+                raise ChatbotNoDisponible()
         rondas += 1
     return RespuestaConModelo(
         _armar_respuesta(contexto, respuesta.texto), _modelo_seguro(respuesta.modelo)
