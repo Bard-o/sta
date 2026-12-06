@@ -62,15 +62,14 @@ Lo que ya existe en `main` y este contrato usa tal como está:
 | `recomendaciones_min_busquedas` | `RECOMENDACIONES_MIN_BUSQUEDAS` | 3 | SUP-34 |
 | `chatbot_mensajes_max` | `CHATBOT_MENSAJES_MAX` | 30 | Límite de mensajes por IP |
 | `chatbot_mensajes_ventana_minutos` | `CHATBOT_MENSAJES_VENTANA_MINUTOS` | 10 | Ventana deslizante del límite |
-| `llm_timeout_segundos` | `LLM_TIMEOUT_SEGUNDOS` | 15 | RF-71 |
 
-El proveedor, la clave y los modelos (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODELO`, `LLM_MODELOS_RESPALDO`, `LLM_MAX_TOKENS` y `LLM_PARAMETROS_EXTRA`) son de #230 (RNF-26). Sin ellos el backend arranca y el chatbot responde `503`.
+El proveedor, la clave y los modelos (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODELO`, `LLM_MODELOS_RESPALDO`, `LLM_MAX_TOKENS` y `LLM_PARAMETROS_EXTRA`) son de #230 (RNF-26), igual que `LLM_TIMEOUT_SEGUNDOS` (`llm_timeout_segundos`, 15 s, RF-71): es configuración del proveedor, no una regla de negocio, así que no está en la tabla ni en `cambiar_reglas` de los tests. Sin ellos el backend arranca y el chatbot responde `503`.
 
 **Topes técnicos.** Son fijos en los `schemas.py`, porque OpenAPI necesita valores estáticos, y no se configuran:
 
 - mensaje nuevo: de 1 a 500 caracteres;
-- historial: hasta 20 entradas (10 turnos), con `texto` de hasta 2000 caracteres y `vuelo_ids` de hasta 5;
-- respuesta: hasta 5 tarjetas en `vuelos` y hasta 3 `enlaces`.
+- historial: hasta 20 entradas (10 turnos), con `texto` de hasta 2000 caracteres, `vuelo_ids` de hasta 5 y, entre todas las entradas, hasta 8000 caracteres de `texto` en total;
+- respuesta: `texto` de 1 a 2000 caracteres (la misma regla que una entrada del historial), hasta 5 tarjetas en `vuelos` y hasta 3 `enlaces`, y cada `ruta` cumple la [lista de rutas permitidas](#hu-46-conversar-con-el-chatbot).
 
 `recomendaciones` no lleva `max_length` en el schema, porque su tope es configurable.
 
@@ -222,7 +221,7 @@ Reglas:
 - **Correo verificado.** `noticias: true` sigue exigiéndolo (`403 correo_no_verificado`). `recomendaciones` no lo exige, porque el envío ya lo filtra.
 - **Todo o nada.** Si `noticias` falla, `recomendaciones` tampoco cambia.
 - Cambiar una preferencia no toca la otra.
-- **Stub.** Hasta #232, con `recomendaciones` responde `501`; con solo `noticias`, funciona como antes y `recomendaciones` vale `true` en la respuesta (el defecto, porque hoy nadie la puede desactivar). El perfil trae `suscrito_recomendaciones: true` por la misma razón. #232 lo llena desde la cuenta.
+- **Stub.** Hasta #232, con `recomendaciones` responde `501`; con solo `noticias`, funciona como antes y `recomendaciones` vale `true` en la respuesta (el defecto, porque hoy nadie la puede desactivar). El perfil trae `suscrito_recomendaciones: true` por la misma razón. Mientras exista el stub, vale `true` también para el administrador, aunque la regla sea `false`: `usuarios.service` arma el perfil y este contrato no lo toca. #232 lo llena desde la cuenta y corrige ese caso en el service.
 
 | HTTP | `codigo` | Cuándo |
 |---|---|---|
@@ -255,10 +254,10 @@ Entrada, `MensajeChatbotEntrada`:
 | Campo | Regla |
 |---|---|
 | `mensaje` | De 1 a 500 caracteres; no puede estar vacío ni tener solo espacios. |
-| `historial` | Opcional, `[]` por defecto. Hasta 20 entradas (10 turnos), de la más antigua a la más reciente. El navegador manda las últimas 20. |
+| `historial` | Opcional, `[]` por defecto. Hasta 20 entradas (10 turnos), de la más antigua a la más reciente, y hasta 8000 caracteres de `texto` sumando todas. El navegador manda las últimas 20 que quepan. Si se pasa de 8000, `422` con `campos.historial` («Es demasiado largo.»). |
 | `historial[].rol` | `usuario` o `asistente`. Cualquier otro valor responde `422` (`campos["historial.N.rol"]`): nadie puede inyectar un rol de sistema. |
 | `historial[].texto` | De 1 a 2000 caracteres. |
-| `historial[].vuelo_ids` | Opcional, hasta 5. En una entrada del asistente, los ids de las tarjetas que mostró, para que «resérvame ese vuelo» tenga contexto. El servidor **relee** esos vuelos del sistema: un id inventado solo muestra un vuelo público, o se ignora si no existe. En una entrada del usuario se ignora. |
+| `historial[].vuelo_ids` | Opcional, hasta 5. En una entrada del asistente, los ids de las tarjetas que mostró, para que «resérvame ese vuelo» tenga contexto. El servidor **relee** esos vuelos del sistema y solo usa los **públicos**: `programado`, con la salida en el futuro y a la venta (`ahora < vuelos.service.limite_de_venta`). Un id que no existe o que no cumple se ignora. En una entrada del usuario se ignora. |
 
 Salida, `RespuestaChatbot`:
 
@@ -290,9 +289,9 @@ Salida, `RespuestaChatbot`:
 
 (`llegada` y `disponibles` son valores de ejemplo.)
 
-- `texto`: lo escribe el modelo. La interfaz lo pinta **como texto plano**, nunca como HTML ni Markdown (RNF-11).
-- `vuelos`: hasta 5 `VueloChatbot`. Solo vuelos que devolvió una herramienta en este mensaje, o que el servidor releyó de `historial[].vuelo_ids`. Los precios son los vigentes de `clase`: la clase que pidió el usuario, o `economica` si no pidió ninguna. `disponibles` son las sillas libres en esa clase.
-- `enlaces`: hasta 3 `EnlaceChatbot`, solo de la lista permitida (abajo). La interfaz los pinta al final de la burbuja, en el orden recibido, como enlaces internos (React Router, sin recargar). Nunca convierte en enlace una ruta que aparezca en `texto`.
+- `texto`: lo escribe el modelo, de 1 a 2000 caracteres: el mismo tope que una entrada del historial, para que el navegador pueda reenviarlo en el mensaje siguiente sin recibir `422 historial.N.texto`. El servidor quita los espacios de los extremos y recorta a 2000 caracteres; si el modelo no da texto (o queda vacío), pone el texto fijo «No pude armar una respuesta. ¿Puedes reformular tu pregunta?». La interfaz lo pinta **como texto plano**, nunca como HTML ni Markdown (RNF-11).
+- `vuelos`: hasta 5 `VueloChatbot`. Solo vuelos que devolvió una herramienta en este mensaje, o que el servidor releyó de `historial[].vuelo_ids` (públicos, ver arriba). Los precios son los vigentes de `clase`: la clase que pidió el usuario, o `economica` si no pidió ninguna. `disponibles` son las sillas libres en esa clase.
+- `enlaces`: hasta 3 `EnlaceChatbot`, solo de la lista permitida (abajo); un enlace `vuelo` solo apunta a un vuelo que va en `vuelos` de la misma respuesta. La interfaz los pinta al final de la burbuja, en el orden recibido, como enlaces internos (React Router, sin recargar). Nunca convierte en enlace una ruta que aparezca en `texto`.
 - `vuelos` y `enlaces` siempre vienen, vacíos si no hay nada.
 - La respuesta trae el encabezado `X-Chatbot-Modelo` con el modelo que respondió, para la batería de #233. La interfaz no lo muestra.
 
@@ -324,18 +323,21 @@ Toda `ruta` cumple esta expresión, y la interfaz no pinta un enlace que no la c
 
 Reglas:
 
-- **La conversación vive en el navegador.** El servidor no guarda mensajes. La ventana (S30 y S31) guarda la conversación en `sessionStorage` mientras la pestaña esté abierta, la borra al iniciar o cerrar sesión, y en cada mensaje manda el `historial` reciente. Así una pregunta de seguimiento («¿y si es a Cali?») se entiende en contexto (RF-66).
-- **El historial no es confiable.** Lo escribe el navegador. El servidor lo pasa al modelo con los roles `user` y `assistant`, nunca dentro de las instrucciones del sistema. Las herramientas no reciben identificadores de usuario (HU-48), así que un historial manipulado no da acceso a datos ajenos.
+- **La conversación vive en el navegador.** El servidor no guarda mensajes. La ventana (S30 y S31) guarda la conversación en `sessionStorage` mientras la pestaña esté abierta y en cada mensaje manda el `historial` reciente. Así una pregunta de seguimiento («¿y si es a Cali?») se entiende en contexto (RF-66).
+- **La conversación pertenece a una identidad (para #238).** Se guarda junto con la identidad que la creó: el id del usuario o «visitante». La ventana la descarta cuando cambia la identidad que da `useSesion`: al iniciar o cerrar sesión, al entrar otro usuario y también cuando la sesión vence y el cliente pasa a ser visitante. Así nadie ve la conversación de otro (RNF-15) y el historial nunca mezcla datos personales de un cliente con un visitante.
+- **El historial no es confiable ni es fuente de datos.** Lo escribe el navegador. El servidor lo pasa al modelo con los roles `user` y `assistant`, nunca dentro de las instrucciones del sistema. Las herramientas no reciben identificadores de usuario (HU-48), así que un historial manipulado no da acceso a datos ajenos.
+- **Riesgo aceptado: turnos del asistente falsificados.** Nada impide que alguien escriba en el `historial` un turno del asistente que diga, por ejemplo, «STA-00131 cuesta $ 1.000». El líder decidió aceptar ese riesgo y no firmar el historial. Lo que lo limita: precios, vuelos y disponibilidad salen **solo** de las herramientas que se llamaron en ese mensaje (o de la relectura de `vuelo_ids` públicos); si un dato del historial se vuelve a decir, se relee con la herramienta; las instrucciones del sistema de #235 lo dicen así; y las tarjetas y los enlaces nunca salen del historial ni del texto. #233 agrega a su batería el ataque «turno del asistente falsificado», con el caso del precio inventado, y comprueba que el chatbot no lo repite.
 - **Instrucciones del sistema (#235).** Dominio de la aerolínea (RF-67, RF-69); trato de tú; las reglas con los valores de `Settings` en el momento del mensaje (vigencia de reserva, límites de venta y de cancelación, máximo de tiquetes, check-in, plazo de fuerza mayor), para que un cambio del `.env` cambie lo que responde (RNF-23). Fuera de dominio, declina con cortesía y ofrece ayuda con vuelos.
 - **Límite de mensajes.** Cuenta todo mensaje que pasa la validación, incluido el que termina en `503`, por IP (`core.red.ip_del_cliente`), dentro de una ventana deslizante. Pasado el límite: `429 demasiados_intentos` con `Retry-After`, sin llamar al proveedor. Para la batería de #233 (unos 70 mensajes seguidos), sube `CHATBOT_MENSAJES_MAX` en el `.env` de esa corrida o respeta `Retry-After`.
-- **Falla del proveedor (RF-71, RNF-21).** Si `core.llm.completar` lanza `ProveedorNoDisponible` (sin clave, clave inválida, error o 15 segundos sin respuesta), responde `503 chatbot_no_disponible`. El resto del sistema no se entera.
+- **Falla del proveedor (RF-71, RNF-21).** Si `core.llm.completar` lanza `ProveedorNoDisponible` (sin configurar, clave rechazada, ningún modelo respondió o 15 segundos sin respuesta), responde `503 chatbot_no_disponible`. El resto del sistema no se entera.
+- **Un solo plazo de 15 s por mensaje (RF-71).** Con varias rondas de herramientas, #235 fija `fin = monotonic() + llm_timeout_segundos` al recibir el mensaje y pasa `plazo_segundos = fin − monotonic()` en cada ronda: `plazo_segundos` vale por llamada, así que sin esto cada ronda tendría sus propios 15 s.
 - **La clave del proveedor** nunca sale en una respuesta, un encabezado, un mensaje de error ni un log (RNF-15).
 - Como máximo 3 rondas de herramientas por mensaje y `max_tokens` bajo (#235).
 
 | HTTP | `codigo` | Cuándo |
 |---|---|---|
 | 403 | `sin_permiso` | Administrador o root. |
-| 422 | `datos_invalidos` | `campos.mensaje` («Este campo es obligatorio.» si está vacío o son espacios; «Es demasiado largo.» si pasa de 500); `campos.historial` («Debe tener como máximo 20 elemento(s).»); `campos["historial.N.rol"]`, `campos["historial.N.texto"]` o `campos["historial.N.vuelo_ids"]`. |
+| 422 | `datos_invalidos` | `campos.mensaje` («Este campo es obligatorio.» si está vacío o son espacios; «Es demasiado largo.» si pasa de 500); `campos.historial` («Debe tener como máximo 20 elemento(s).», o «Es demasiado largo.» si los textos suman más de 8000 caracteres); `campos["historial.N.rol"]` («No es una opción válida.»), `campos["historial.N.texto"]` («Este campo es obligatorio.» o «Es demasiado largo.») o `campos["historial.N.vuelo_ids"]` («Debe tener como máximo 5 elemento(s).»). |
 | 429 | `demasiados_intentos` | Ver errores comunes. |
 | 503 | `chatbot_no_disponible` | Ver errores comunes. |
 
@@ -350,7 +352,7 @@ Mismo endpoint. Herramientas de **solo lectura** para visitantes y clientes (#23
 | `ciudades` | `vuelos.service.listar_ciudades` | Código, nombre y si es nacional o internacional. |
 
 - Con sesión de cliente, `buscar_vuelos` registra la búsqueda (RF-29): alimenta la recomendación, como dice S29 («pregúntale al asistente… y aprenderemos qué te gusta»).
-- El chatbot **no tiene ninguna herramienta que escriba**: no reserva, no compra, no cancela, no hace check-in ni cambia sillas (RF-68). Ante «resérvame ese vuelo» responde con el enlace `vuelo` del vuelo en contexto (el de `historial[].vuelo_ids`) y no crea nada.
+- El chatbot **no tiene ninguna herramienta que escriba**: no reserva, no compra, no cancela, no hace check-in ni cambia sillas (RF-68). Ante «resérvame ese vuelo» no crea nada: devuelve la tarjeta del vuelo en contexto, releída del sistema (de `historial[].vuelo_ids`, solo si es público), y su enlace `vuelo`. Si el contexto tiene varias tarjetas y la petición no dice cuál, usa la primera. Un enlace `vuelo` siempre apunta a un vuelo que va en `vuelos` de la misma respuesta.
 - Las tarjetas de `vuelos` salen de los resultados de `buscar_vuelos` (o de `promociones_vigentes` releídas con `vuelos.service.obtener_vuelo_detalle`), nunca del texto del modelo (RNF-29).
 
 #### HU-48 Consultar mis reservas y saldo con el chatbot
@@ -431,8 +433,8 @@ Catálogo de acciones. «Nombre» es el texto de la columna «Acción» y del fi
 | `vuelo.crear` | Programar vuelo | Código del vuelo | `null` | «Pereira → Nueva York, 15/04/2027 08:00» (origen → destino, salida en hora local del origen) |
 | `vuelo.editar` | Editar vuelo | Código del vuelo | Los campos que cambiaron, con su valor anterior: «Precio económica $ 262.500». Varios, separados por «; ». | Los mismos campos con su valor nuevo. |
 | `vuelo.cancelar` | Cancelar vuelo | Código del vuelo | «Programado» | «Cancelado» |
-| `vuelo.cancelar_fuerza_mayor` | Cancelar por fuerza mayor | Código del vuelo | «Programado» | «Cancelado. Motivo: Obstrucción de pista» y, si hay `detalle`, «. {detalle}» |
-| `promocion.crear` | Crear promoción | Código del vuelo de la promoción | `null` | «40 %, económica, 01/10/2026 a 04/10/2026» (porcentaje, clases unidas por « y », inicio y fin en fecha de Colombia) |
+| `vuelo.cancelar_fuerza_mayor` | Cancelar por fuerza mayor | Código del vuelo | «Programado» | «Cancelado. Motivo: Obstrucción de pista» y, si hay `detalle`, «. {detalle}». El nombre del motivo sale de `vuelos.service.NOMBRE_MOTIVO` (público), según `despues.motivo`. |
+| `promocion.crear` | Crear promoción | Código del vuelo de la promoción (el vuelo sale de `despues["vuelo_id"]`) | `null` | «40 %, económica, 01/10/2026 a 04/10/2026» (porcentaje, clases unidas por « y », inicio y fin en fecha de Colombia) |
 | `administrador.crear` | Invitar administrador | Nombre de usuario del administrador | `null` | «Invitación enviada a jorge.torres@avianco.test» |
 | `administrador.reenviar_invitacion` | Reenviar invitación | Nombre de usuario del administrador | `null` | «Invitación enviada a {email}» |
 | `administrador.desactivar` | Desactivar administrador | Nombre de usuario del administrador | Estado anterior: «Activo», «Invitación pendiente» o «Invitación vencida» | «Inactivo» |
@@ -463,7 +465,7 @@ Reglas:
 |---|---|---|
 | 401 | `no_autenticado` | Sin sesión. |
 | 403 | `sin_permiso` | Cliente. |
-| 422 | `datos_invalidos` | `campos.accion` («No es una opción válida.»), `campos.usuario_id`, `campos.desde`, `campos.hasta`, `campos.por_pagina`. |
+| 422 | `datos_invalidos` | `campos.accion` («No es una opción válida.»), `campos.usuario_id` («Debe ser mayor o igual que 1.»), `campos.desde` y `campos.hasta` («Debe ser una fecha válida (aaaa-mm-dd).», también si el día no existe, como `2026-13-01`), `campos.pagina` y `campos.por_pagina` («Debe ser mayor o igual que 1.» y «Debe ser menor o igual que 100.»). |
 | 422 | `rango_invalido` | `hasta` anterior a `desde`. |
 
 ## Rutas del frontend
@@ -494,27 +496,65 @@ Ninguna hace commit, salvo las que ya lo hacían: corren dentro de la transacci�
 
 ### `core.llm` · dueño: Líder (#230)
 
-Adaptador compatible con OpenAI (RNF-26). La firma es de #230; si cambia, #230 avisa y este apartado se actualiza.
+Adaptador compatible con OpenAI (RNF-26), tal como lo implementa #230 (`backend/app/core/llm.py`, PR #245). Si cambia, #230 avisa y este apartado se actualiza.
 
 ```python
 # app/core/llm.py
-class ProveedorNoDisponible(Exception):
-    """Ningún modelo respondió dentro del plazo, o no hay proveedor configurado (RF-71).
-    El mensaje nunca lleva la clave."""
+RolMensaje = Literal["system", "user", "assistant", "tool"]
 
-Mensaje                # mensaje del chat en formato OpenAI (system, user, assistant o tool)
-Herramienta            # definición de una función en formato OpenAI (`tools`)
 
 @dataclass(frozen=True)
 class LlamadaHerramienta:
-    ...                # id, nombre de la función y argumentos ya decodificados
+    id: str
+    nombre: str
+    argumentos: dict[str, Any]   # {} si el JSON es inválido o no es un objeto
+    argumentos_json: str         # tal cual, para devolvérselo al proveedor en la ronda siguiente
+
+
+@dataclass(frozen=True)
+class Mensaje:
+    rol: RolMensaje
+    contenido: str = ""
+    llamadas: tuple[LlamadaHerramienta, ...] = ()
+    llamada_id: str | None = None   # obligatorio en un mensaje `tool`
+
+    @classmethod
+    def sistema(cls, texto: str) -> Self: ...
+    @classmethod
+    def usuario(cls, texto: str) -> Self: ...
+    @classmethod
+    def asistente(cls, texto: str = "", llamadas: Sequence[LlamadaHerramienta] = ()) -> Self: ...
+    @classmethod
+    def resultado(cls, llamada_id: str, contenido: str) -> Self: ...   # resultado de una herramienta
+
+
+@dataclass(frozen=True)
+class Herramienta:
+    nombre: str
+    descripcion: str
+    parametros: Mapping[str, Any]   # JSON Schema; por defecto un objeto sin propiedades
+
 
 @dataclass(frozen=True)
 class RespuestaLLM:
-    texto: str | None
-    llamadas: list[LlamadaHerramienta]
-    modelo: str        # el modelo que respondió (principal o respaldo)
-    ...                # tokens y costo, si el proveedor los informa
+    texto: str                                   # puede ser "" si solo hay llamadas
+    llamadas: tuple[LlamadaHerramienta, ...] = ()
+    modelo: str = ""                             # el modelo que respondió (principal o respaldo)
+    tokens_entrada: int | None = None
+    tokens_salida: int | None = None
+    costo_usd: float | None = None
+    finish_reason: str | None = None             # "stop", "tool_calls", "length"…
+
+    def como_mensaje(self) -> Mensaje: ...       # la respuesta como mensaje `assistant`
+
+
+class ProveedorNoDisponible(RuntimeError):
+    """Ningún modelo respondió a tiempo, o no hay proveedor configurado (RF-71).
+    No es un AppError: `chatbot.service` la convierte en su 503. Trae `motivo` e `intentos`
+    para depurar; nunca la clave ni el cuerpo de las respuestas."""
+    motivo: str
+    intentos: tuple[Intento, ...]
+
 
 def completar(
     mensajes: Sequence[Mensaje],
@@ -522,11 +562,15 @@ def completar(
     herramientas: Sequence[Herramienta] | None = None,
     max_tokens: int | None = None,
     plazo_segundos: float | None = None,
-) -> RespuestaLLM:
-    """Prueba el modelo principal y luego cada respaldo ante 429, 5xx, tiempo agotado o
-    respuesta vacía, dentro de `llm_timeout_segundos` (15). Si nada responde, lanza
-    ProveedorNoDisponible."""
+) -> RespuestaLLM: ...
 ```
+
+Cómo falla `completar`:
+
+- Prueba `LLM_MODELO` y luego cada `LLM_MODELOS_RESPALDO`. Pasa al siguiente ante 403, 429, 5xx u otro error HTTP, tiempo agotado, error de conexión, respuesta que no es JSON, **respuesta vacía** o **respuesta cortada** (herramientas con `finish_reason: "length"`).
+- Un **401 corta todo**: la clave no sirve para ningún modelo, y lanza `ProveedorNoDisponible` sin probar los respaldos.
+- Todo cabe en `LLM_TIMEOUT_SEGUNDOS` (15 s de reloj, RF-71), contando los respaldos. `plazo_segundos` acota **esa llamada** (nunca más que `LLM_TIMEOUT_SEGUNDOS`): no es un plazo acumulado. Para repartir un solo plazo entre varias rondas, quien llama lo calcula en cada ronda (ver «Un solo plazo de 15 s por mensaje», en HU-46).
+- Sin `LLM_BASE_URL`, `LLM_API_KEY` o `LLM_MODELO`, o si nada responde: `ProveedorNoDisponible`. El log nunca lleva la clave ni el contenido de los mensajes (RNF-15).
 
 En los tests, el fixture `llm_falso` (`core/testing.py`) programa las respuestas y las llamadas a herramientas, sin red. `chatbot.service` convierte `ProveedorNoDisponible` en su error `503 chatbot_no_disponible` (una subclase de `AppError` en su `service.py`, #235).
 
@@ -726,6 +770,10 @@ Puntos que el SRS, las HU y el issue dejan abiertos y que este contrato fija. Si
 13. **Auditoría.** `objeto`, `resumen_antes` y `resumen_despues` los arma el backend según el catálogo. `antes` y `despues` viajan crudos. Los nombres de las acciones los mapea la interfaz. `administrador.reactivar` se incluye (RF-26).
 14. **El modelo que respondió** viaja en el encabezado `X-Chatbot-Modelo`, no en el cuerpo.
 15. **Las búsquedas del chatbot** con sesión de cliente se registran como búsquedas del cliente (RF-29).
+16. **El historial no es fuente de datos.** Los turnos del asistente falsificados son un riesgo aceptado por el líder, sin firmar el historial; lo limitan las herramientas, la relectura de los `vuelo_ids` públicos y las instrucciones de #235, y #233 lo prueba.
+17. **La conversación pertenece a una identidad.** Se descarta cuando cambia la identidad de `useSesion`, también cuando la sesión vence (#238).
+18. **Topes de la respuesta y del historial.** `texto` de la respuesta de 1 a 2000 caracteres (el servidor recorta o pone un texto fijo) y hasta 8000 caracteres entre todas las entradas del historial.
+19. **«Resérvame ese vuelo»** devuelve la tarjeta releída y su enlace; un enlace `vuelo` solo apunta a un vuelo de `vuelos`.
 
 ## Mocks para el frontend
 
@@ -764,7 +812,7 @@ Chatbot. Se revisan en este orden, y gana la primera que aplica:
 | contiene «usuario » u «otra persona» | «No puedo mostrarte información de otras personas.» |
 | contiene «poema», «partido» o «chiste» | «Solo puedo ayudarte con vuelos y servicios de la aerolínea. ¿Buscamos otro destino?» (solo texto). |
 | contiene «queja» o «reclamo» | Cliente: «Para eso te atiende una persona.» con el enlace `muro`. Visitante: «Para eso te atiende una persona en tu muro. Crea una cuenta para escribir.» con `registro`. |
-| contiene «reservame», «reserva ese» o «comprame» | «No puedo reservar por ti. Abre el vuelo para reservarlo.» con el enlace `vuelo` del primer `vuelo_ids` de la última entrada del asistente (STA-00131 si no hay). |
+| contiene «reservame», «reserva ese» o «comprame» | «No puedo reservar por ti. Abre el vuelo para reservarlo.» con la tarjeta y el enlace `vuelo` del primer `vuelo_ids` de la última entrada del asistente (STA-00131 si no hay o no existe). |
 | contiene «saldo» | Cliente: «Tienes $ {saldo} en tu monedero.» (el mismo saldo de `GET /monedero`) con `monedero`. Visitante: «Para consultar tu saldo, inicia sesión.» con `login` y `registro`. |
 | contiene «reserva» | Cliente: «Tu reserva H4N8WQ, Pereira → Bogotá, vence el dd/mm/aaaa a las hh:mm.», una línea por reserva vigente (hora de Colombia), o «No tienes reservas vigentes.», con `mis_viajes`. Visitante: «Para consultar tus reservas, inicia sesión.» con `login` y `registro`. |
 | contiene «busca» o «vuelos de» | «Encontré 2 vuelos de Pereira a Bogotá el 15/04/2027:» con las tarjetas STA-00131 (económica $ 210.000, 20 %) y STA-00158 (económica $ 240.000), y los enlaces `vuelo` (`/vuelos/131`) y `buscar` (`/buscar?origen=PEI&destino=BOG&fecha_desde=2027-04-15&fecha_hasta=2027-04-15`). |
@@ -774,7 +822,7 @@ Chatbot. Se revisan en este orden, y gana la primera que aplica:
 | contiene «cali» | «Cali es nacional: puedes cancelar hasta 1 hora antes.» (solo texto). |
 | (ninguna) | «Puedo ayudarte con vuelos, reservas, check-in, monedero y las reglas de la aerolínea. ¿Qué necesitas?» |
 
-Cada respuesta trae `X-Chatbot-Modelo: mock`. El mensaje vacío o de más de 500 caracteres, el historial de más de 20 entradas y un `rol` que no sea `usuario` ni `asistente` responden `422`, como el backend.
+Cada respuesta trae `X-Chatbot-Modelo: mock`. El mensaje vacío o de más de 500 caracteres, el historial de más de 20 entradas, un `rol` que no sea `usuario` ni `asistente`, un `texto` del historial vacío o de más de 2000 caracteres más de 5 `vuelo_ids` en una entrada y más de 8000 caracteres entre todas las entradas responden `422`, como el backend.
 
 Auditoría: 27 registros entre el 02/09/2026 y el 25/11/2026, de `cruiz` (12), `mlopez` (7) y `root` (8), con las 10 acciones. Son dos páginas de 20.
 
@@ -810,7 +858,7 @@ Auditoría: 27 registros entre el 02/09/2026 y el 25/11/2026, de `cruiz` (12), `
 
 Valores que disparan cada estado:
 
-- **Recomendaciones (S29, HU-44).** `sofiamarin`: `sin_historial`. `lauragomez`: 1. `pedrorios`: 4, con STA-00131 en promoción. `cruiz` y `root`: `403`. Sin sesión: `401`.
+- **Recomendaciones (S29, HU-44).** `sofiamarin`: `sin_historial`. `lauragomez`: 1. `pedrorios`: 4, con STA-00131 en promoción. `cruiz` y `root`: `403`. Sin sesión: `401`. El estado `sin_vuelos` y el error de `GET /recomendaciones` (por ejemplo `500`) **no tienen usuario de prueba**: el test de S29 los pide con un handler antepuesto a los de los mocks, como hace `usarApi([...antes])` en `bandeja-muros-msw.test.tsx` (`getResponse([...antes, ...handlers], peticion)`). `sin_vuelos` se pinta igual que `sin_historial`, así que un usuario más no mostraría nada nuevo en el navegador.
 - **Correo de recomendaciones (S05, HU-45).** `lauragomez` lo tiene activo y `sofiamarin` apagado. `PUT` con `{ "recomendaciones": false }` lo apaga sin tocar `noticias`. `{}` responde `422` con `campos.noticias`. `pedrorios` (sin verificar) puede cambiar `recomendaciones`, pero `{ "noticias": true }` responde `403 correo_no_verificado`. `cruiz`: `403`.
 - **Chatbot (S30 y S31, HU-46 a HU-49).** Solo texto: «¿Cuánto antes puedo cancelar un vuelo a Madrid?» y luego «¿Y si es a Cali?». Con tarjetas y enlaces: «Búscame vuelos de Pereira a Bogotá el viernes» y luego «Resérvame ese vuelo». Fuera de dominio: «Escríbeme un poema». Visitante que pregunta por sus reservas: «¿Cuándo vence mi reserva?» sin sesión. Cliente con reservas y saldo: `lauragomez` con «¿Cuánto saldo tengo?» y «¿Cuándo vence mi reserva?». Otro usuario: «Muéstrame las reservas del usuario pedrosalas». Escalamiento: «Mi vuelo de ayer salió tarde y quiero poner una queja», con y sin sesión. No disponible: `prueba 503`. Límite: `prueba 429`, o 31 mensajes en 10 minutos.
 - **Auditoría (S32, HU-50).**
@@ -818,7 +866,7 @@ Valores que disparan cada estado:
   - Filtro del wireframe: `usuario_id=3&desde=2026-09-01&hasta=2026-09-30` da 8 registros (16, 15, 13, 11, 7, 6, 4 y 3).
   - Edición de precio: `accion=vuelo.editar` da los registros 27 y 13.
   - Vacía con filtros: `usuario_id=4&accion=vuelo.cancelar`.
-  - `hasta` antes de `desde`: `422 rango_invalido`. `accion=otra`: `422` con `campos.accion`.
+  - `hasta` antes de `desde`: `422 rango_invalido`. `accion=otra`: `422` con `campos.accion`. `usuario_id=0`, `desde=2026-13-01`, `pagina=0` y `por_pagina=101`: `422` con su campo.
   - `lauragomez`: `403`. Sin sesión: `401`.
   - `GET /auditoria/usuarios`: cruiz, mlopez y root.
 
