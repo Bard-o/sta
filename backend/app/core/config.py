@@ -6,18 +6,27 @@ módulos las leen con `get_settings()` en cada uso, nunca al importar.
 """
 
 import ipaddress
+import json
 import sys
 import types
 from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Self
+from urllib.parse import urlsplit
 
-from pydantic import Field, ValidationError, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # RNF-23: una regla es un entero mayor que 0; cero o negativo hace fallar el arranque.
 ReglaPositiva = Annotated[int, Field(gt=0)]
+
+# Claves del cuerpo que arma app/core/llm.py; LLM_PARAMETROS_EXTRA no las puede pisar.
+CLAVES_RESERVADAS_LLM = frozenset({"model", "messages", "tools", "max_tokens", "stream"})
+
+# Con http la clave viajaría sin cifrar: solo se admite hacia la propia máquina o la red de
+# docker compose (un nombre sin puntos, como `mailpit`).
+HOSTS_HTTP_LLM = frozenset({"localhost", "127.0.0.1", "::1", "host.docker.internal"})
 
 # Campos de Settings que son reglas de negocio (RNF-23). `cambiar_reglas` (core/testing.py)
 # solo acepta estos nombres; .env.example lista cada uno con su valor por defecto.
@@ -32,6 +41,11 @@ REGLAS_DE_NEGOCIO: tuple[str, ...] = (
     "plazo_decision_fuerza_mayor_horas",
     "consultas_checkin_fallidas_max",
     "consultas_checkin_ventana_minutos",
+    "recomendaciones_max",
+    "recomendaciones_min_reservas",
+    "recomendaciones_min_busquedas",
+    "chatbot_mensajes_max",
+    "chatbot_mensajes_ventana_minutos",
 )
 
 
@@ -84,12 +98,115 @@ class Settings(BaseSettings):
     # RNF-13: consultas fallidas del check-in rápido por IP dentro de la ventana deslizante.
     consultas_checkin_fallidas_max: ReglaPositiva = 10
     consultas_checkin_ventana_minutos: ReglaPositiva = 10
+    # RF-62, SUP-33: recomendaciones del inicio del cliente y del correo semanal.
+    recomendaciones_max: ReglaPositiva = 4
+    # SUP-34, RF-64: historial suficiente: al menos estas compras o reservas…
+    recomendaciones_min_reservas: ReglaPositiva = 1
+    # …o al menos estas búsquedas.
+    recomendaciones_min_busquedas: ReglaPositiva = 3
+    # Contrato de la iteración 4: mensajes al chatbot por IP en la ventana deslizante
+    # (protege el presupuesto del proveedor).
+    chatbot_mensajes_max: ReglaPositiva = 30
+    chatbot_mensajes_ventana_minutos: ReglaPositiva = 10
+
+    # ---------- Modelo de lenguaje del chatbot (RNF-26, RF-71; app/core/llm.py) ----------
+    # Opcionales: sin URL, clave o modelo el backend arranca y el chatbot responde «no disponible».
+    llm_base_url: str | None = None
+    llm_api_key: SecretStr | None = None
+    llm_modelo: str | None = None
+    # Se prueban en orden si el principal falla. En el .env, separados por coma.
+    llm_modelos_respaldo: Annotated[tuple[str, ...], NoDecode] = ()
+    # RF-71: segundos en total para responder, contando los respaldos.
+    llm_timeout_segundos: ReglaPositiva = 15
+    llm_max_tokens: ReglaPositiva = 600
+    # JSON que se agrega al cuerpo de cada petición, p. ej. {"reasoning": {"enabled": false}}.
+    llm_parametros_extra: Annotated[dict[str, Any], NoDecode] = Field(default_factory=dict)
 
     # ---------- IP real del cliente (RNF-13) ----------
     # IP o redes, separadas por coma, del proxy al que se le cree X-Forwarded-For. Es la misma
     # variable que lee uvicorn con --forwarded-allow-ips. En docker compose son los contenedores
     # de la red (docker-compose.yml); fuera de él, solo 127.0.0.1, como uvicorn.
     forwarded_allow_ips: str = "127.0.0.1"
+
+    # Los validadores del LLM nunca repiten el valor en su mensaje: puede ser la clave.
+    @field_validator("llm_base_url", "llm_api_key", "llm_modelo", mode="before")
+    @classmethod
+    def _llm_vacio_es_sin_configurar(cls, valor: Any) -> Any:
+        if isinstance(valor, str):
+            return valor.strip() or None
+        return valor
+
+    @field_validator("llm_base_url")
+    @classmethod
+    def _llm_url_valida(cls, valor: str | None) -> str | None:
+        if valor is None:
+            return None
+        ejemplo = "https://openrouter.ai/api/v1"
+        try:
+            partes = urlsplit(valor)
+            host = partes.hostname
+            _ = partes.port  # un puerto inválido lanza ValueError
+        except ValueError:
+            raise ValueError(f"debe ser una URL http(s), por ejemplo {ejemplo}.") from None
+        if partes.scheme not in {"http", "https"} or not host:
+            raise ValueError(f"debe ser una URL http(s), por ejemplo {ejemplo}.")
+        if "@" in partes.netloc:
+            raise ValueError("no puede llevar usuario ni contraseña: la clave va en LLM_API_KEY.")
+        if "?" in valor or "#" in valor:
+            raise ValueError("no puede llevar parámetros (?) ni fragmento (#).")
+        if partes.scheme == "http" and host not in HOSTS_HTTP_LLM and "." in host:
+            raise ValueError(
+                "debe usar https; http solo se admite para localhost, 127.0.0.1, ::1, "
+                "host.docker.internal o un servicio de docker compose (nombre sin puntos)."
+            )
+        return valor.rstrip("/")
+
+    @field_validator("llm_modelo")
+    @classmethod
+    def _llm_modelo_sin_espacios(cls, valor: str | None) -> str | None:
+        if valor is not None and any(c.isspace() for c in valor):
+            raise ValueError("es un nombre de modelo sin espacios.")
+        return valor
+
+    @field_validator("llm_modelos_respaldo", mode="before")
+    @classmethod
+    def _llm_respaldos_validos(cls, valor: Any) -> Any:
+        if isinstance(valor, str):
+            if valor.lstrip().startswith("["):
+                try:
+                    valor = json.loads(valor)
+                except ValueError:
+                    raise ValueError(
+                        "no es una lista JSON válida; usa nombres separados por coma."
+                    ) from None
+            else:
+                valor = [parte for parte in (p.strip() for p in valor.split(",")) if parte]
+        if isinstance(valor, list | tuple):
+            for modelo in valor:
+                if not isinstance(modelo, str) or not modelo or any(c.isspace() for c in modelo):
+                    raise ValueError("cada modelo es un nombre sin espacios; sepáralos con coma.")
+            return tuple(valor)
+        return valor
+
+    @field_validator("llm_parametros_extra", mode="before")
+    @classmethod
+    def _llm_extra_valido(cls, valor: Any) -> Any:
+        ejemplo = '{"reasoning": {"enabled": false}}'
+        if isinstance(valor, str):
+            if not valor.strip():
+                return {}
+            try:
+                valor = json.loads(valor)
+            except ValueError:
+                raise ValueError(
+                    f"no es un JSON válido; escribe un objeto, por ejemplo {ejemplo}."
+                ) from None
+        if not isinstance(valor, dict):
+            raise ValueError(f"debe ser un objeto JSON, por ejemplo {ejemplo}.")
+        pisadas = sorted(CLAVES_RESERVADAS_LLM & set(valor))
+        if pisadas:
+            raise ValueError(f"no puede definir {', '.join(pisadas)}: las pone el adaptador.")
+        return valor
 
     @field_validator("forwarded_allow_ips")
     @classmethod
@@ -115,6 +232,16 @@ class Settings(BaseSettings):
         return self
 
     @property
+    def llm_configurado(self) -> bool:
+        return bool(self.llm_base_url and self.llm_api_key and self.llm_modelo)
+
+    @property
+    def llm_modelos(self) -> tuple[str, ...]:
+        """El principal y después los respaldos, en orden y sin repetir."""
+        modelos = (self.llm_modelo, *self.llm_modelos_respaldo) if self.llm_modelo else ()
+        return tuple(dict.fromkeys(modelos))
+
+    @property
     def vigencia_reserva(self) -> timedelta:
         return timedelta(hours=self.vigencia_reserva_horas)
 
@@ -125,6 +252,10 @@ class Settings(BaseSettings):
     @property
     def ventana_consultas_checkin(self) -> timedelta:
         return timedelta(minutes=self.consultas_checkin_ventana_minutos)
+
+    @property
+    def ventana_mensajes_chatbot(self) -> timedelta:
+        return timedelta(minutes=self.chatbot_mensajes_ventana_minutos)
 
     @property
     def plazo_decision_fuerza_mayor(self) -> timedelta:

@@ -8,6 +8,12 @@
 - `base_confirmada`: sesiones que confirman de verdad (una por hilo) para pruebas de concurrencia;
   borra lo confirmado y falla si quedan datos (#129).
 - `smtp_falso`: reemplaza el servidor SMTP de app.core.mail (correos enviados, fallos simulados).
+- `llm_falso`: reemplaza al modelo de lenguaje de app.core.llm con respuestas, llamadas a
+  herramientas y fallas programadas; guarda cada petición (#230).
+- `_sin_llm_real` (automática, de sesión): borra la configuración LLM_* del .env y hace fallar
+  cualquier petición HTTP real del adaptador (app/core/llm.py): ningún test habla con un
+  proveedor, aunque el .env tenga una clave (#230).
+- `_logger_del_llm_activo` (automática): reactiva el logger de app.core.llm para `caplog`.
 - `_sin_planificador_real` (automática): apaga el hilo del planificador en todos los tests.
 - `archivos_dir` (autouse): los archivos de app.core.archivos van a un tmp_path del test,
   nunca al volumen real.
@@ -21,16 +27,19 @@
 """
 
 import importlib
+import json
 import pkgutil
 import smtplib
 import threading
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, Self
 
+import httpx
 import pytest
 from alembic.config import Config
 from fastapi.testclient import TestClient
@@ -40,6 +49,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from alembic import command
 from app import modules
+from app.core import llm
 from app.core.config import REGLAS_DE_NEGOCIO, Settings, cargar_configuracion, get_settings
 from app.core.db import Base, get_db
 from app.core.security import Rol
@@ -78,6 +88,47 @@ def _sin_planificador_real() -> Iterator[None]:
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(get_settings(), "planificador_activo", False)
         yield
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _sin_llm_real() -> Iterator[None]:
+    """Ningún test habla con un proveedor real aunque el .env tenga LLM_API_KEY (#230)."""
+
+    def _sin_red(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(
+            f"Un test intentó llamar al modelo de lenguaje real ({request.url.host}). "
+            "Usa el fixture llm_falso."
+        )
+
+    with pytest.MonkeyPatch.context() as mp:
+        settings = get_settings()
+        sin_configurar: dict[str, Any] = {
+            "llm_base_url": None,
+            "llm_api_key": None,
+            "llm_modelo": None,
+            "llm_modelos_respaldo": (),
+            "llm_parametros_extra": {},
+            "llm_timeout_segundos": Settings.model_fields["llm_timeout_segundos"].default,
+            "llm_max_tokens": Settings.model_fields["llm_max_tokens"].default,
+        }
+        for campo, valor in sin_configurar.items():
+            mp.setattr(settings, campo, valor)
+        # Tampoco las lee un `cargar_configuracion()` de un test.
+        for campo in Settings.model_fields:
+            if campo.startswith("llm_"):
+                mp.delenv(campo.upper(), raising=False)
+        mp.setattr(llm, "_transporte", httpx.MockTransport(_sin_red))
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _logger_del_llm_activo() -> None:
+    """Los tests ven con `caplog` los logs de app.core.llm.
+
+    alembic/env.py llama a logging.config.fileConfig al migrar la base de tests y apaga los
+    loggers que ya existían.
+    """
+    llm.logger.disabled = False
 
 
 @pytest.fixture(scope="session")
@@ -226,6 +277,119 @@ class SmtpFalso:
             raise ConnectionRefusedError("SMTP simulado fuera de servicio")
         self.conexiones.append((host, port))
         return _ConexionSmtpFalsa(self.enviados, self.rechazados)
+
+
+@dataclass(frozen=True)
+class PeticionLLM:
+    """Lo que el código pidió al modelo de lenguaje en una llamada a `llm.completar`."""
+
+    mensajes: tuple[llm.Mensaje, ...]
+    herramientas: tuple[llm.Herramienta, ...]
+    max_tokens: int | None
+    plazo_segundos: float | None
+
+    @property
+    def nombres_de_herramientas(self) -> frozenset[str]:
+        return frozenset(h.nombre for h in self.herramientas)
+
+
+MODELO_FALSO = "modelo-falso"
+
+
+class LLMFalso:
+    """Modelo de lenguaje simulado que reemplaza a `llm.completar` (fixture `llm_falso`, #230).
+
+    Las respuestas se programan en orden, una por cada llamada que haga el código; una llamada
+    sin respuesta programada falla el test (`AssertionError`). Un chatbot que usa una
+    herramienta hace dos rondas:
+
+        def test_x(llm_falso):
+            llm_falso.llamar("buscar_vuelos", {"origen": "PEI"}).responder("Encontré 3 vuelos.")
+            ...
+            assert llm_falso.peticiones[0].nombres_de_herramientas == {"buscar_vuelos"}
+            assert llm_falso.ultima_peticion.mensajes[-1].rol == "tool"
+
+    peticiones: cada llamada recibida (mensajes, herramientas, max_tokens y plazo).
+    """
+
+    def __init__(self) -> None:
+        self.peticiones: list[PeticionLLM] = []
+        self._cola: deque[
+            llm.RespuestaLLM | llm.ProveedorNoDisponible | Callable[[PeticionLLM], llm.RespuestaLLM]
+        ] = deque()
+        self._llamadas = 0
+
+    @property
+    def ultima_peticion(self) -> PeticionLLM:
+        return self.peticiones[-1]
+
+    def responder(self, texto: str, *, modelo: str = MODELO_FALSO) -> Self:
+        """La siguiente llamada recibe este texto."""
+        return self.programar(llm.RespuestaLLM(texto=texto, modelo=modelo))
+
+    def llamar(
+        self, nombre: str, argumentos: dict[str, Any] | None = None, *, texto: str = ""
+    ) -> Self:
+        """La siguiente llamada recibe una llamada a la herramienta `nombre`."""
+        return self.llamar_varias((nombre, argumentos), texto=texto)
+
+    def llamar_varias(self, *llamadas: tuple[str, dict[str, Any] | None], texto: str = "") -> Self:
+        """La siguiente llamada recibe varias llamadas a herramientas a la vez."""
+        creadas = tuple(
+            llm.LlamadaHerramienta(
+                id=f"llamada_{i}",
+                nombre=nombre,
+                argumentos=dict(argumentos or {}),
+                argumentos_json=json.dumps(argumentos or {}, ensure_ascii=False),
+            )
+            for i, (nombre, argumentos) in enumerate(llamadas, start=1)
+        )
+        return self.programar(llm.RespuestaLLM(texto=texto, llamadas=creadas, modelo=MODELO_FALSO))
+
+    def fallar(self, motivo: str = "proveedor simulado sin respuesta") -> Self:
+        """La siguiente llamada lanza `llm.ProveedorNoDisponible` (RF-71)."""
+        return self.programar(llm.ProveedorNoDisponible(motivo))
+
+    def programar(
+        self,
+        respuesta: llm.RespuestaLLM
+        | llm.ProveedorNoDisponible
+        | Callable[[PeticionLLM], llm.RespuestaLLM],
+    ) -> Self:
+        """Encola una respuesta, una falla o una función que la arma a partir de la petición."""
+        self._cola.append(respuesta)
+        return self
+
+    def completar(
+        self,
+        mensajes: tuple[llm.Mensaje, ...],
+        *,
+        herramientas: tuple[llm.Herramienta, ...],
+        max_tokens: int | None,
+        plazo_segundos: float | None,
+    ) -> llm.RespuestaLLM:
+        peticion = PeticionLLM(mensajes, herramientas, max_tokens, plazo_segundos)
+        self.peticiones.append(peticion)
+        self._llamadas += 1
+        if not self._cola:
+            raise AssertionError(
+                f"llm_falso: la llamada {self._llamadas} no tiene respuesta programada; "
+                "usa responder(), llamar() o fallar()."
+            )
+        siguiente = self._cola.popleft()
+        if isinstance(siguiente, llm.ProveedorNoDisponible):
+            raise siguiente
+        if callable(siguiente):
+            return siguiente(peticion)
+        return siguiente
+
+
+@pytest.fixture
+def llm_falso(monkeypatch: pytest.MonkeyPatch) -> LLMFalso:
+    """`llm.completar` responde lo que programe el test, sin red (#230)."""
+    falso = LLMFalso()
+    monkeypatch.setattr(llm, "_proveedor", lambda: falso)
+    return falso
 
 
 @pytest.fixture
