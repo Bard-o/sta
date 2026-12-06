@@ -104,7 +104,7 @@ class Settings(BaseSettings):
     recomendaciones_min_reservas: ReglaPositiva = 1
     # …o al menos estas búsquedas.
     recomendaciones_min_busquedas: ReglaPositiva = 3
-    # Contrato de la iteración 4: mensajes al chatbot por IP o sesión en la ventana deslizante
+    # Contrato de la iteración 4: mensajes al chatbot por IP en la ventana deslizante
     # (protege el presupuesto del proveedor).
     chatbot_mensajes_max: ReglaPositiva = 30
     chatbot_mensajes_ventana_minutos: ReglaPositiva = 10
