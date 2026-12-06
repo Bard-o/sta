@@ -25,9 +25,7 @@ export function ListaAuditoria({ registros }: { registros: RegistroAuditoria[] }
             className="flex flex-wrap gap-x-4 gap-y-2 rounded-md border border-line p-3 hover:bg-glass-hover lg:flex-nowrap lg:items-start lg:rounded-none lg:border-x-0 lg:border-t-0 lg:border-line-soft lg:last:border-b-0"
           >
             <div className="w-full lg:w-40 lg:flex-none">
-              <span className="sta-flap">
-                {fechaHora(registro.creado_en, ZONA_COLOMBIA)}
-              </span>
+              <span className="sta-flap">{fechaHora(registro.creado_en, ZONA_COLOMBIA)}</span>
             </div>
 
             <div className="w-full lg:w-32 lg:flex-none">

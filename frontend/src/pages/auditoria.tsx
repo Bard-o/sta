@@ -152,9 +152,7 @@ export function AuditoriaPage() {
         <p className="body sta-muted">{textoVacio(filtros, usuarioElegido?.nombre_usuario)}</p>
       )}
 
-      {!filtros.periodoInvalido && registros.length > 0 && (
-        <ListaAuditoria registros={registros} />
-      )}
+      {!filtros.periodoInvalido && registros.length > 0 && <ListaAuditoria registros={registros} />}
 
       {!filtros.periodoInvalido && consulta.data && (
         <Pager
