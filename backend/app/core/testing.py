@@ -8,6 +8,9 @@
 - `base_confirmada`: sesiones que confirman de verdad (una por hilo) para pruebas de concurrencia;
   borra lo confirmado y falla si quedan datos (#129).
 - `smtp_falso`: reemplaza el servidor SMTP de app.core.mail (correos enviados, fallos simulados).
+- `_sin_llm_real` (automática, de sesión): borra la configuración LLM_* del .env y hace fallar
+  cualquier petición HTTP real del adaptador (app/core/llm.py): ningún test habla con un
+  proveedor, aunque el .env tenga una clave (#230).
 - `_sin_planificador_real` (automática): apaga el hilo del planificador en todos los tests.
 - `archivos_dir` (autouse): los archivos de app.core.archivos van a un tmp_path del test,
   nunca al volumen real.
@@ -31,6 +34,7 @@ from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, Self
 
+import httpx
 import pytest
 from alembic.config import Config
 from fastapi.testclient import TestClient
@@ -40,6 +44,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from alembic import command
 from app import modules
+from app.core import llm
 from app.core.config import REGLAS_DE_NEGOCIO, Settings, cargar_configuracion, get_settings
 from app.core.db import Base, get_db
 from app.core.security import Rol
@@ -77,6 +82,33 @@ def _sin_planificador_real() -> Iterator[None]:
     """El hilo del planificador nunca arranca en los tests (se prueba la clase con un reloj)."""
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(get_settings(), "planificador_activo", False)
+        yield
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _sin_llm_real() -> Iterator[None]:
+    """Ningún test habla con un proveedor real aunque el .env tenga LLM_API_KEY (#230)."""
+
+    def _sin_red(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(
+            f"Un test intentó llamar al modelo de lenguaje real ({request.url.host}). "
+            "Usa el fixture llm_falso."
+        )
+
+    with pytest.MonkeyPatch.context() as mp:
+        settings = get_settings()
+        sin_configurar: dict[str, Any] = {
+            "llm_base_url": None,
+            "llm_api_key": None,
+            "llm_modelo": None,
+            "llm_modelos_respaldo": (),
+            "llm_parametros_extra": {},
+            "llm_timeout_segundos": Settings.model_fields["llm_timeout_segundos"].default,
+            "llm_max_tokens": Settings.model_fields["llm_max_tokens"].default,
+        }
+        for campo, valor in sin_configurar.items():
+            mp.setattr(settings, campo, valor)
+        mp.setattr(llm, "_transporte", httpx.MockTransport(_sin_red))
         yield
 
 
