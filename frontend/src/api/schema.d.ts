@@ -268,7 +268,8 @@ export interface paths {
     get?: never;
     /**
      * Cambiar Suscripcion
-     * @description Suscribe o da de baja al cliente del correo de noticias (HU-08, RF-09).
+     * @description Cambia el correo de noticias (HU-08, RF-09), el semanal de recomendaciones (HU-45,
+     *     RF-63) o los dos. Solo cambia lo que llega.
      */
     put: operations["cambiar_suscripcion"];
     post?: never;
@@ -1468,6 +1469,89 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/recomendaciones": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Obtener Recomendaciones
+     * @description Vuelos recomendados al cliente según su perfil, cada uno con su motivo (HU-44, RF-62).
+     *     Sin historial suficiente no hay recomendaciones (RF-64).
+     */
+    get: operations["obtener_recomendaciones"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/chatbot/mensajes": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Enviar Mensaje Chatbot
+     * @description Responde un mensaje con texto, tarjetas de vuelos y enlaces internos (HU-46 a HU-49).
+     *     Si el proveedor del modelo falla, 503 `chatbot_no_disponible` (RF-71).
+     */
+    post: operations["enviar_mensaje_chatbot"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/auditoria": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Listar Auditoria
+     * @description Registros de auditoría, del más reciente al más antiguo, con filtros combinables
+     *     (HU-50, RF-26). Solo lectura (RNF-16).
+     */
+    get: operations["listar_auditoria"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/auditoria/usuarios": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Listar Usuarios Auditoria
+     * @description Usuarios con al menos un registro, para el filtro «Usuario» (HU-50).
+     */
+    get: operations["listar_usuarios_auditoria"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1825,6 +1909,15 @@ export interface components {
       /** Zona Horaria */
       zona_horaria: string;
     };
+    /** CiudadChatbot */
+    CiudadChatbot: {
+      /** Codigo */
+      codigo: string;
+      /** Nombre */
+      nombre: string;
+      /** Zona Horaria */
+      zona_horaria: string;
+    };
     /** CiudadCheckin */
     CiudadCheckin: {
       /** Codigo */
@@ -1836,6 +1929,15 @@ export interface components {
     };
     /** CiudadNoticia */
     CiudadNoticia: {
+      /** Codigo */
+      codigo: string;
+      /** Nombre */
+      nombre: string;
+      /** Zona Horaria */
+      zona_horaria: string;
+    };
+    /** CiudadRecomendacion */
+    CiudadRecomendacion: {
       /** Codigo */
       codigo: string;
       /** Nombre */
@@ -2038,6 +2140,33 @@ export interface components {
        * @description Tiquetes o reservas activas en vuelos futuros que impiden desactivar (HU-09).
        */
       bloqueos: components["schemas"]["BloqueoDesactivacion"][];
+    };
+    /** EnlaceChatbot */
+    EnlaceChatbot: {
+      /**
+       * Tipo
+       * @enum {string}
+       */
+      tipo:
+        | "buscar"
+        | "vuelo"
+        | "check_in"
+        | "noticias"
+        | "mis_viajes"
+        | "monedero"
+        | "muro"
+        | "registro"
+        | "login";
+      /**
+       * Texto
+       * @description Texto del enlace, p. ej. «Abrir STA-00131 para reservar».
+       */
+      texto: string;
+      /**
+       * Ruta
+       * @description Ruta interna de la lista permitida, armada por el servidor; nunca una URL externa.
+       */
+      ruta: string;
     };
     /** ErrorDetalle */
     ErrorDetalle: {
@@ -2293,6 +2422,34 @@ export interface components {
       respuestas: components["schemas"]["RespuestaMuro"][];
       cliente: components["schemas"]["ClienteMuro"];
     };
+    /**
+     * MensajeChatbotEntrada
+     * @description HU-46 a HU-49, RF-66.
+     */
+    MensajeChatbotEntrada: {
+      /** Mensaje */
+      mensaje: string;
+      /**
+       * Historial
+       * @description Las últimas 20 entradas de la conversación (10 turnos), de la más antigua a la más reciente. Los textos suman hasta 8000 caracteres.
+       */
+      historial?: components["schemas"]["MensajeHistorial"][];
+    };
+    /** MensajeHistorial */
+    MensajeHistorial: {
+      /**
+       * Rol
+       * @enum {string}
+       */
+      rol: "usuario" | "asistente";
+      /** Texto */
+      texto: string;
+      /**
+       * Vuelo Ids
+       * @description En una respuesta del asistente, los ids de las tarjetas que mostró. El servidor los relee del sistema y solo usa los vuelos públicos (programados, con salida futura y a la venta); en un mensaje del usuario se ignoran.
+       */
+      vuelo_ids?: number[];
+    };
     /** MensajeMuro */
     MensajeMuro: {
       /** Id */
@@ -2467,6 +2624,17 @@ export interface components {
       reservadas: number;
       /** Disponibles */
       disponibles: number;
+    };
+    /** PaginaAuditoria */
+    PaginaAuditoria: {
+      /** Items */
+      items: components["schemas"]["RegistroAuditoriaSalida"][];
+      /** Total */
+      total: number;
+      /** Pagina */
+      pagina: number;
+      /** Por Pagina */
+      por_pagina: number;
     };
     /** PaginaBandejaMuros */
     PaginaBandejaMuros: {
@@ -2750,6 +2918,12 @@ export interface components {
        * @description Siempre false para administradores.
        */
       suscrito_noticias: boolean;
+      /**
+       * Suscrito Recomendaciones
+       * @description Correo semanal de recomendaciones (HU-45). Activo por defecto; siempre false para administradores.
+       * @default true
+       */
+      suscrito_recomendaciones: boolean;
     };
     /** Promocion */
     Promocion: {
@@ -2885,6 +3059,56 @@ export interface components {
        */
       valor: number;
     };
+    /** Recomendacion */
+    Recomendacion: {
+      vuelo: components["schemas"]["VueloRecomendado"];
+      /**
+       * Clase
+       * @description La clase sugerida por el perfil (RF-61).
+       * @enum {string}
+       */
+      clase: "economica" | "primera";
+      /**
+       * Precio Base
+       * @description COP, sin promoción.
+       */
+      precio_base: number;
+      /**
+       * Precio Vigente
+       * @description COP, con la promoción vigente de la clase si la hay (RF-24).
+       */
+      precio_vigente: number;
+      /**
+       * Porcentaje Descuento
+       * @description Porcentaje de la promoción vigente; null sin promoción.
+       */
+      porcentaje_descuento: number | null;
+      /**
+       * Dimension
+       * @description La dimensión del perfil que más aportó a la puntuación.
+       * @enum {string}
+       */
+      dimension:
+        "destino" | "ruta" | "origen" | "franja" | "dia_semana" | "precio" | "clase" | "antelacion";
+      /**
+       * Motivo
+       * @description Texto para mostrar, con la plantilla de `dimension`.
+       */
+      motivo: string;
+    };
+    /** RecomendacionesSalida */
+    RecomendacionesSalida: {
+      /**
+       * Estado
+       * @enum {string}
+       */
+      estado: "sin_historial" | "sin_vuelos" | "con_recomendaciones";
+      /**
+       * Recomendaciones
+       * @description Entre 1 y RECOMENDACIONES_MAX (4) con `con_recomendaciones`; vacía en los demás estados (RF-62, RF-64).
+       */
+      recomendaciones: components["schemas"]["Recomendacion"][];
+    };
     /**
      * ReenviarInvitacionEntrada
      * @description Correo para completar cuentas antiguas que quedaron sin uno (HU-10).
@@ -2899,6 +3123,69 @@ export interface components {
       tiquete_id: number;
       /** Correo Enmascarado */
       correo_enmascarado: string;
+    };
+    /** RegistroAuditoriaSalida */
+    RegistroAuditoriaSalida: {
+      /** Id */
+      id: number;
+      /**
+       * Creado En
+       * Format: date-time
+       * @description UTC.
+       */
+      creado_en: string;
+      usuario: components["schemas"]["UsuarioAuditoria"];
+      /**
+       * Accion
+       * @enum {string}
+       */
+      accion:
+        | "vuelo.crear"
+        | "vuelo.editar"
+        | "vuelo.cancelar"
+        | "vuelo.cancelar_fuerza_mayor"
+        | "promocion.crear"
+        | "administrador.crear"
+        | "administrador.reenviar_invitacion"
+        | "administrador.desactivar"
+        | "administrador.reactivar"
+        | "muro.responder";
+      /**
+       * Entidad
+       * @enum {string}
+       */
+      entidad: "vuelo" | "promocion" | "usuario" | "mensaje_muro";
+      /** Entidad Id */
+      entidad_id: number;
+      /**
+       * Objeto
+       * @description Lo que se tocó, para mostrar: «STA-00031», «Muro de Laura Gómez», «jtorres».
+       */
+      objeto: string;
+      /**
+       * Antes
+       * @description Valores anteriores guardados (RF-26).
+       */
+      antes: {
+        [key: string]: unknown;
+      } | null;
+      /**
+       * Despues
+       * @description Valores nuevos guardados (RF-26).
+       */
+      despues: {
+        [key: string]: unknown;
+      } | null;
+      /**
+       * Resumen Antes
+       * @description «Antes» para mostrar, armado por el backend; null se muestra como «—».
+       */
+      resumen_antes: string | null;
+      /**
+       * Resumen Despues
+       * @description «Después» para mostrar, armado por el backend; null se muestra como «—».
+       */
+      resumen_despues: string | null;
     };
     /**
      * RegistroClienteEntrada
@@ -2954,6 +3241,24 @@ export interface components {
        * @description COP.
        */
       valor_pagado: number;
+    };
+    /** RespuestaChatbot */
+    RespuestaChatbot: {
+      /**
+       * Texto
+       * @description Texto del asistente, de 1 a 2000 caracteres: el mismo tope que una entrada del historial, que el navegador reenvía. El servidor recorta a 2000 y, si el modelo no da texto, pone uno fijo. Se muestra como texto plano, nunca como HTML ni Markdown (RNF-11).
+       */
+      texto: string;
+      /**
+       * Vuelos
+       * @description Hasta 5 tarjetas, solo de vuelos que devolvió una herramienta (RNF-29).
+       */
+      vuelos: components["schemas"]["VueloChatbot"][];
+      /**
+       * Enlaces
+       * @description Hasta 3 enlaces internos de la lista permitida. Un enlace `vuelo` solo apunta a un vuelo de `vuelos`.
+       */
+      enlaces: components["schemas"]["EnlaceChatbot"][];
     };
     /** RespuestaMuro */
     RespuestaMuro: {
@@ -3139,15 +3444,35 @@ export interface components {
       /** Numero Silla */
       numero_silla: number;
     };
-    /** SuscripcionEntrada */
+    /**
+     * SuscripcionEntrada
+     * @description HU-08, HU-45. Llega al menos uno; lo que no llega no cambia.
+     */
     SuscripcionEntrada: {
-      /** Noticias */
-      noticias: boolean;
+      /**
+       * Noticias
+       * @description Correo de noticias y promociones (HU-08). Activarlo exige el correo verificado.
+       */
+      noticias?: boolean | null;
+      /**
+       * Recomendaciones
+       * @description Correo semanal de recomendaciones (HU-45). No exige el correo verificado.
+       */
+      recomendaciones?: boolean | null;
     };
-    /** SuscripcionSalida */
+    /**
+     * SuscripcionSalida
+     * @description Las dos preferencias después del cambio.
+     */
     SuscripcionSalida: {
       /** Noticias */
       noticias: boolean;
+      /**
+       * Recomendaciones
+       * @description Correo semanal de recomendaciones (HU-45).
+       * @default true
+       */
+      recomendaciones: boolean;
     };
     /** Tarjeta */
     Tarjeta: {
@@ -3483,6 +3808,19 @@ export interface components {
     TramoViajeEntrada: {
       /** Vuelo Id */
       vuelo_id: number;
+    };
+    /** UsuarioAuditoria */
+    UsuarioAuditoria: {
+      /** Id */
+      id: number;
+      /** Nombre Usuario */
+      nombre_usuario: string;
+      /**
+       * Nombre
+       * @description Nombres y apellidos; el nombre de usuario si la cuenta no los tiene.
+       */
+      nombre: string;
+      rol: components["schemas"]["Rol"];
     };
     /** UsuarioSalida */
     UsuarioSalida: {
@@ -3891,6 +4229,54 @@ export interface components {
        */
       estado: "programado" | "realizado" | "cancelado";
     };
+    /** VueloChatbot */
+    VueloChatbot: {
+      /** Id */
+      id: number;
+      /** Codigo */
+      codigo: string;
+      /**
+       * Tipo
+       * @enum {string}
+       */
+      tipo: "nacional" | "internacional";
+      origen: components["schemas"]["CiudadChatbot"];
+      destino: components["schemas"]["CiudadChatbot"];
+      /**
+       * Salida
+       * Format: date-time
+       * @description UTC.
+       */
+      salida: string;
+      /**
+       * Llegada
+       * Format: date-time
+       * @description UTC.
+       */
+      llegada: string;
+      /**
+       * Clase
+       * @enum {string}
+       */
+      clase: "economica" | "primera";
+      /**
+       * Precio Base
+       * @description COP, sin promoción.
+       */
+      precio_base: number;
+      /**
+       * Precio Vigente
+       * @description COP, con la promoción vigente si la hay (RF-24).
+       */
+      precio_vigente: number;
+      /** Porcentaje Descuento */
+      porcentaje_descuento: number | null;
+      /**
+       * Disponibles
+       * @description Sillas libres en `clase`.
+       */
+      disponibles: number;
+    };
     /** VueloCheckin */
     VueloCheckin: {
       /** Id */
@@ -4011,6 +4397,26 @@ export interface components {
        * @description COP, entero.
        */
       precio_primera: number;
+    };
+    /** VueloRecomendado */
+    VueloRecomendado: {
+      /** Id */
+      id: number;
+      /** Codigo */
+      codigo: string;
+      /**
+       * Tipo
+       * @enum {string}
+       */
+      tipo: "nacional" | "internacional";
+      origen: components["schemas"]["CiudadRecomendacion"];
+      destino: components["schemas"]["CiudadRecomendacion"];
+      /**
+       * Salida
+       * Format: date-time
+       * @description UTC.
+       */
+      salida: string;
     };
     /** VueloViaje */
     VueloViaje: {
@@ -9698,6 +10104,274 @@ export interface operations {
       };
       /** @description No existe */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  obtener_recomendaciones: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RecomendacionesSalida"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  enviar_mensaje_chatbot: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MensajeChatbotEntrada"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RespuestaChatbot"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Demasiados intentos */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Error */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  listar_auditoria: {
+    parameters: {
+      query?: {
+        usuario_id?: number | null;
+        accion?:
+          | (
+              | "vuelo.crear"
+              | "vuelo.editar"
+              | "vuelo.cancelar"
+              | "vuelo.cancelar_fuerza_mayor"
+              | "promocion.crear"
+              | "administrador.crear"
+              | "administrador.reenviar_invitacion"
+              | "administrador.desactivar"
+              | "administrador.reactivar"
+              | "muro.responder"
+            )
+          | null;
+        /** @description Día del registro, en hora de Colombia; ambos extremos incluidos. */
+        desde?: string | null;
+        /** @description Día del registro, en hora de Colombia; ambos extremos incluidos. */
+        hasta?: string | null;
+        pagina?: number;
+        por_pagina?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PaginaAuditoria"];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Datos inválidos */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+    };
+  };
+  listar_usuarios_auditoria: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["UsuarioAuditoria"][];
+        };
+      };
+      /** @description Solicitud inválida */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description Sin sesión o sesión vencida */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorRespuesta"];
+        };
+      };
+      /** @description El rol no tiene permiso */
+      403: {
         headers: {
           [name: string]: unknown;
         };

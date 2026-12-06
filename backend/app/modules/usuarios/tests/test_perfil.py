@@ -630,3 +630,10 @@ def test_administrador_sin_registro_completo_no_tiene_perfil(client: TestClient,
     )
 
     _assert_error(client.get(PERFIL), 404, "no_encontrado", "El recurso no existe.")
+
+
+def test_hu45_un_cliente_nuevo_tiene_el_correo_de_recomendaciones_activo(client: TestClient):
+    """HU-45: el correo semanal de recomendaciones está activo por defecto."""
+    assert _registrar(client).status_code == 201
+
+    assert client.get(PERFIL).json()["suscrito_recomendaciones"] is True

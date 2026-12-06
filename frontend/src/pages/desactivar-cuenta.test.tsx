@@ -42,6 +42,7 @@ const PERFIL: Schemas["PerfilSalida"] = {
   telefono: null,
   imagen_url: null,
   suscrito_noticias: false,
+  suscrito_recomendaciones: true,
 };
 
 const SESION = "GET /api/v1/auth/me";

@@ -176,6 +176,9 @@ class PerfilEntrada(DatosEditables):
 
 
 class PerfilSalida(BaseModel):
+    # Los campos con valor por defecto igual figuran como requeridos en los tipos generados.
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
     id: int
     nombre_usuario: str
     rol: Literal["cliente", "admin"]
@@ -198,6 +201,12 @@ class PerfilSalida(BaseModel):
     telefono: str | None
     imagen_url: str | None
     suscrito_noticias: bool = Field(description="Siempre false para administradores.")
+    # HU-45: #232 la llena desde la cuenta; mientras tanto vale el defecto (activa para todos).
+    suscrito_recomendaciones: bool = Field(
+        default=True,
+        description="Correo semanal de recomendaciones (HU-45). Activo por defecto; siempre "
+        "false para administradores.",
+    )
 
 
 # ---------- Correo y contraseña (HU-02, HU-05, HU-06) ----------
@@ -233,11 +242,29 @@ class MensajeSalida(BaseModel):
 
 
 class SuscripcionEntrada(BaseModel):
-    noticias: bool
+    """HU-08, HU-45. Llega al menos uno; lo que no llega no cambia."""
+
+    noticias: bool | None = Field(
+        default=None,
+        description="Correo de noticias y promociones (HU-08). Activarlo exige el correo "
+        "verificado.",
+    )
+    recomendaciones: bool | None = Field(
+        default=None,
+        description="Correo semanal de recomendaciones (HU-45). No exige el correo verificado.",
+    )
 
 
 class SuscripcionSalida(BaseModel):
+    """Las dos preferencias después del cambio."""
+
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
     noticias: bool
+    # Defecto mientras #232 no guarde la preferencia: hoy nadie la puede desactivar.
+    recomendaciones: bool = Field(
+        default=True, description="Correo semanal de recomendaciones (HU-45)."
+    )
 
 
 class BloqueoDesactivacion(BaseModel):

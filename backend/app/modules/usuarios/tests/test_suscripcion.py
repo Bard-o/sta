@@ -8,6 +8,7 @@ destinatarios, el cambio de estado y la baja sin sesión.
 from collections.abc import Callable
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -181,7 +182,10 @@ def test_cliente_sin_correo_verificado_no_puede_suscribirse(
     # Tras verificar el correo, la suscripción ya se permite.
     usuario.email_verificado = True
     db.commit()
-    assert client.put(SUSCRIPCION, json={"noticias": True}).json() == {"noticias": True}
+    assert client.put(SUSCRIPCION, json={"noticias": True}).json() == {
+        "noticias": True,
+        "recomendaciones": True,
+    }
 
 
 def test_cliente_verificado_se_suscribe_con_efecto_inmediato(
@@ -194,7 +198,7 @@ def test_cliente_verificado_se_suscribe_con_efecto_inmediato(
     respuesta = client.put(SUSCRIPCION, json={"noticias": True})
 
     assert respuesta.status_code == 200
-    assert respuesta.json() == {"noticias": True}
+    assert respuesta.json() == {"noticias": True, "recomendaciones": True}
     guardado = _suscripcion_de(usuario, db)
     assert guardado.suscrito_noticias is True
     assert guardado.token_baja
@@ -213,7 +217,7 @@ def test_darse_de_baja_se_permite_sin_correo_verificado(
     respuesta = client.put(SUSCRIPCION, json={"noticias": False})
 
     assert respuesta.status_code == 200
-    assert respuesta.json() == {"noticias": False}
+    assert respuesta.json() == {"noticias": False, "recomendaciones": True}
 
 
 def test_suscripcion_es_idempotente_y_conserva_el_token(
@@ -249,3 +253,22 @@ def test_suscripcion_sin_el_campo_noticias_responde_422_datos_invalidos(
         "Revisa los campos marcados.",
         {"noticias": "Este campo es obligatorio."},
     )
+
+
+@pytest.mark.parametrize("rol", [Rol.ADMIN, Rol.ROOT])
+def test_hu45_administrador_y_root_no_cambian_el_correo_de_recomendaciones(
+    rol: Rol, client_como: Callable[[Rol], TestClient]
+) -> None:
+    """HU-45: la preferencia del correo de recomendaciones es solo del cliente."""
+    respuesta = client_como(rol).put(SUSCRIPCION, json={"recomendaciones": False})
+
+    _assert_error(respuesta, 403, "sin_permiso", "Tu rol no tiene permiso para esta acción.")
+
+
+def test_hu45_el_cliente_llega_a_cambiar_el_correo_de_recomendaciones(
+    client_como: Callable[[Rol], TestClient],
+) -> None:
+    """HU-45: el cliente pasa la dependencia de rol; el cambio llega con #232 (501)."""
+    respuesta = client_como(Rol.CLIENTE).put(SUSCRIPCION, json={"recomendaciones": False})
+
+    assert respuesta.status_code not in (401, 403)

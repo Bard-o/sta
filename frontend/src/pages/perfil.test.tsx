@@ -46,6 +46,7 @@ const PERFIL_LAURA: Perfil = {
   telefono: "310 555 0192",
   imagen_url: null,
   suscrito_noticias: false,
+  suscrito_recomendaciones: true,
 };
 
 const SESION = "GET /api/v1/auth/me";
@@ -504,7 +505,7 @@ describe("S05 · Correos que recibes (HU-08)", () => {
       [SESION]: sesionDe(CLIENTE),
       [DESACTIVACION]: LIBRE,
       [PERFIL]: { status: 200, body: PERFIL_LAURA },
-      [SUSCRIPCION]: { status: 200, body: { noticias: true } },
+      [SUSCRIPCION]: { status: 200, body: { noticias: true, recomendaciones: true } },
     });
     renderRutas(rutas, "/perfil");
     const interruptor = await screen.findByRole("switch", {
@@ -523,7 +524,7 @@ describe("S05 · Correos que recibes (HU-08)", () => {
       [SESION]: sesionDe(CLIENTE),
       [DESACTIVACION]: LIBRE,
       [PERFIL]: { status: 200, body: { ...PERFIL_LAURA, suscrito_noticias: true } },
-      [SUSCRIPCION]: { status: 200, body: { noticias: false } },
+      [SUSCRIPCION]: { status: 200, body: { noticias: false, recomendaciones: true } },
     });
     renderRutas(rutas, "/perfil");
     const interruptor = await screen.findByRole("switch", {

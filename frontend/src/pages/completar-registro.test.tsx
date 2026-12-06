@@ -65,6 +65,7 @@ const PERFIL: Schemas["PerfilSalida"] = {
   telefono: null,
   imagen_url: null,
   suscrito_noticias: false,
+  suscrito_recomendaciones: false,
 };
 
 function peticiones(llave: string) {

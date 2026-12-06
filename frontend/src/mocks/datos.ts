@@ -15,6 +15,8 @@
 // el check-in, en datos-checkin.ts y el muro, en datos-muro.ts. Los valores de prueba, en
 // docs/api/iteracion-3.md («Mocks para el frontend»). Los vuelos 210, 213 y 214 y varios viajes se
 // miden desde que cargan los mocks (`desdeCarga`).
+// Iteración 4: las recomendaciones están en datos-recomendaciones.ts y la auditoría, en
+// datos-auditoria.ts; los valores de prueba, en docs/api/iteracion-4.md («Mocks para el frontend»).
 import type { Schemas } from "@/api/client";
 import { aIso, desdeCarga, sumarMinutos } from "./tiempo";
 
@@ -652,6 +654,7 @@ const laura: Perfil = {
   telefono: "310 555 0192",
   imagen_url: null,
   suscrito_noticias: true,
+  suscrito_recomendaciones: true,
 };
 
 const pedro: Perfil = {
@@ -667,6 +670,7 @@ const pedro: Perfil = {
   email_verificado: false,
   telefono: null,
   suscrito_noticias: false,
+  suscrito_recomendaciones: true,
 };
 
 const sofia: Perfil = {
@@ -680,6 +684,7 @@ const sofia: Perfil = {
   email: "sofia.marin@correo.co",
   telefono: "311 444 0123",
   suscrito_noticias: false,
+  suscrito_recomendaciones: false,
 };
 
 const carlos: Perfil = {
@@ -709,6 +714,7 @@ const carlos: Perfil = {
   telefono: "315 222 0101",
   imagen_url: null,
   suscrito_noticias: false,
+  suscrito_recomendaciones: false,
 };
 
 export function usuarioDe(perfil: Perfil): Usuario {

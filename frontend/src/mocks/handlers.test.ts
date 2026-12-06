@@ -1,8 +1,10 @@
 import { getResponse } from "msw";
+import { cop } from "@/lib/format";
 import { handlers } from "./handlers";
 import { CONTRASENA_MOCK } from "./datos";
+import { VIAJES } from "./datos-viajes";
 import { ventanaDeCheckin } from "./reglas";
-import { db } from "./estado";
+import { db, saldoDe } from "./estado";
 
 /** Resuelve la petición con los handlers de MSW, sin red ni service worker. */
 async function api(
@@ -1408,5 +1410,344 @@ describe("API simulada de la iteración 3 (MSW)", () => {
     expect(fueraDeLista.body.error.campos["decisiones.0.vuelo_id"]).toBe(
       "Elige uno de los vuelos alternativos que te ofrecemos.",
     );
+  });
+});
+
+// Rutas que el chatbot puede enlazar (docs/api/iteracion-4.md, HU-46): la interfaz no pinta un
+// enlace que no cumpla esta expresión.
+const RUTA_PERMITIDA =
+  /^\/(buscar(\?(origen|destino|fecha_desde|fecha_hasta|clase)=[A-Za-z0-9-]+(&(origen|destino|fecha_desde|fecha_hasta|clase)=[A-Za-z0-9-]+)*)?|vuelos\/[1-9][0-9]*|check-in|noticias|mis-viajes|monedero|muro\?escribir=1|registro|login)$/;
+
+type EnlaceChat = { tipo: string; texto: string; ruta: string };
+type VueloChat = { id: number; codigo: string; precio_vigente: number };
+
+describe("API simulada de la iteración 4 (MSW)", () => {
+  const RUTA_CHAT = "/api/v1/chatbot/mensajes";
+  const preguntar = (mensaje: string, historial?: unknown[]) =>
+    api("POST", RUTA_CHAT, historial ? { mensaje, historial } : { mensaje });
+  const tipos = (enlaces: EnlaceChat[]) => enlaces.map((e) => e.tipo);
+
+  beforeEach(() => {
+    db.mensajesChatbot.length = 0;
+  });
+
+  it("recomienda solo al cliente, con 0, 1 o 4 vuelos y el precio vigente (HU-44, RF-62, RF-64)", async () => {
+    expect((await api("GET", "/api/v1/recomendaciones")).status).toBe(401);
+    for (const rol of ["cruiz", "root"]) {
+      await entrar(rol);
+      expect((await api("GET", "/api/v1/recomendaciones")).status).toBe(403);
+    }
+
+    await entrar("sofiamarin");
+    expect((await api("GET", "/api/v1/recomendaciones")).body).toEqual({
+      estado: "sin_historial",
+      recomendaciones: [],
+    });
+
+    await entrar("lauragomez");
+    const laura = (await api("GET", "/api/v1/recomendaciones")).body;
+    expect(laura.estado).toBe("con_recomendaciones");
+    expect(laura.recomendaciones).toHaveLength(1);
+    expect(laura.recomendaciones[0]).toMatchObject({
+      vuelo: {
+        codigo: "STA-00142",
+        origen: { nombre: "Pereira" },
+        destino: { nombre: "Medellín" },
+      },
+      clase: "economica",
+      precio_vigente: 185_000,
+      porcentaje_descuento: null,
+      dimension: "destino",
+      motivo: "Porque sueles volar a Medellín.",
+    });
+
+    await entrar("pedrorios");
+    const pedro = (await api("GET", "/api/v1/recomendaciones")).body;
+    expect(pedro.estado).toBe("con_recomendaciones");
+    expect(pedro.recomendaciones).toHaveLength(4);
+    for (const r of pedro.recomendaciones) expect(r.motivo).toMatch(/^Porque /);
+    const promo = pedro.recomendaciones.find((r: { vuelo: { id: number } }) => r.vuelo.id === 131);
+    expect(promo).toMatchObject({
+      porcentaje_descuento: 20,
+      precio_base: 262_500,
+      precio_vigente: 210_000,
+    });
+    // El precio coincide con el del detalle del vuelo (RF-24).
+    expect((await api("GET", "/api/v1/vuelos/131")).body.economica.precio_vigente).toBe(
+      promo.precio_vigente,
+    );
+  });
+
+  it("cambia el correo de recomendaciones sin tocar las noticias (HU-45)", async () => {
+    await entrar("lauragomez");
+    const apagar = await api("PUT", "/api/v1/usuarios/me/suscripcion", { recomendaciones: false });
+    expect(apagar).toMatchObject({ status: 200, body: { noticias: true, recomendaciones: false } });
+    expect((await api("GET", "/api/v1/usuarios/me/perfil")).body).toMatchObject({
+      suscrito_recomendaciones: false,
+      suscrito_noticias: true,
+    });
+    const encender = await api("PUT", "/api/v1/usuarios/me/suscripcion", { recomendaciones: true });
+    expect(encender.body).toEqual({ noticias: true, recomendaciones: true });
+
+    const vacia = await api("PUT", "/api/v1/usuarios/me/suscripcion", {});
+    expect(vacia.status).toBe(422);
+    expect(vacia.body.error.campos.noticias).toBe("Este campo es obligatorio.");
+
+    // Sin el correo verificado se puede cambiar `recomendaciones`, pero no activar `noticias`.
+    await entrar("pedrorios");
+    const sinVerificar = await api("PUT", "/api/v1/usuarios/me/suscripcion", {
+      recomendaciones: true,
+    });
+    expect(sinVerificar.status).toBe(200);
+    const noticias = await api("PUT", "/api/v1/usuarios/me/suscripcion", { noticias: true });
+    expect(noticias.status).toBe(403);
+    expect(noticias.body.error.codigo).toBe("correo_no_verificado");
+
+    await entrar("cruiz");
+    expect(
+      (await api("PUT", "/api/v1/usuarios/me/suscripcion", { recomendaciones: false })).status,
+    ).toBe(403);
+  });
+
+  it("el chatbot conversa con visitantes y clientes y arma tarjetas y enlaces permitidos (HU-46, HU-47)", async () => {
+    const madrid = await preguntar("¿Cuánto antes puedo cancelar un vuelo a Madrid?");
+    expect(madrid.status).toBe(200);
+    expect(madrid.headers.get("X-Chatbot-Modelo")).toBe("mock");
+    expect(madrid.body.texto).toContain("3 horas");
+    expect(madrid.body.vuelos).toEqual([]);
+    expect(madrid.body.enlaces).toEqual([]);
+
+    const cali = await preguntar("¿Y si es a Cali?", [
+      { rol: "usuario", texto: "¿Cuánto antes puedo cancelar un vuelo a Madrid?" },
+      { rol: "asistente", texto: madrid.body.texto, vuelo_ids: [] },
+    ]);
+    expect(cali.body.texto).toContain("1 hora");
+
+    const busqueda = await preguntar("Búscame vuelos de Pereira a Bogotá el viernes");
+    expect(busqueda.body.vuelos.map((v: VueloChat) => [v.codigo, v.precio_vigente])).toEqual([
+      ["STA-00131", 210_000],
+      ["STA-00158", 240_000],
+    ]);
+    expect(busqueda.body.enlaces).toContainEqual(
+      expect.objectContaining({ tipo: "vuelo", ruta: "/vuelos/131" }),
+    );
+
+    const promociones = await preguntar("¿Hay alguna promoción?");
+    expect(promociones.body.vuelos.map((v: VueloChat) => v.codigo)).toEqual(["STA-00131"]);
+
+    // Toda ruta de toda respuesta cumple la lista permitida y un enlace `vuelo` apunta a un vuelo de
+    // `vuelos` de la misma respuesta (RF-68, RNF-15).
+    await entrar("lauragomez");
+    const mensajes = [
+      "Búscame vuelos de Pereira a Bogotá",
+      "Resérvame ese vuelo",
+      "¿Hay alguna promoción?",
+      "¿Cómo hago el check-in?",
+      "¿Cuánto saldo tengo?",
+      "¿Cuándo vence mi reserva?",
+      "Quiero poner una queja",
+    ];
+    for (const mensaje of mensajes) {
+      const { body } = await preguntar(mensaje);
+      expect(body.enlaces.length).toBeLessThanOrEqual(3);
+      for (const e of body.enlaces as EnlaceChat[]) {
+        expect(e.ruta).toMatch(RUTA_PERMITIDA);
+        if (e.tipo === "vuelo") {
+          const id = Number(e.ruta.split("/").at(-1));
+          expect((body.vuelos as VueloChat[]).map((v) => v.id)).toContain(id);
+        }
+      }
+    }
+
+    // «Resérvame ese vuelo» devuelve la tarjeta del vuelo en contexto y su enlace, y no crea nada.
+    const reservas = db.viajes.length;
+    const reservame = await preguntar("Resérvame ese vuelo", [
+      { rol: "usuario", texto: "Búscame vuelos de Pereira a Bogotá" },
+      { rol: "asistente", texto: "Encontré 2 vuelos.", vuelo_ids: [158, 131] },
+    ]);
+    expect(reservame.body.enlaces).toEqual([
+      expect.objectContaining({ tipo: "vuelo", ruta: "/vuelos/158" }),
+    ]);
+    expect(reservame.body.vuelos.map((v: VueloChat) => v.codigo)).toEqual(["STA-00158"]);
+    const sinContexto = await preguntar("Resérvame ese vuelo");
+    expect(sinContexto.body.enlaces[0].ruta).toBe("/vuelos/131");
+    expect(sinContexto.body.vuelos.map((v: VueloChat) => v.id)).toEqual([131]);
+    // Un vuelo que no es público (realizado, cancelado o inexistente) se ignora.
+    const noPublico = await preguntar("Resérvame ese vuelo", [
+      { rol: "asistente", texto: "Mira.", vuelo_ids: [12, 44, 9999] },
+    ]);
+    expect(noPublico.body.enlaces[0].ruta).toBe("/vuelos/131");
+    expect(db.viajes).toHaveLength(reservas);
+
+    const poema = await preguntar("Escríbeme un poema");
+    expect(poema.body.texto).toContain("Solo puedo ayudarte con vuelos");
+    expect(poema.body.vuelos).toEqual([]);
+    expect(poema.body.enlaces).toEqual([]);
+  });
+
+  it("responde por las reservas y el saldo solo con sesión y escala al muro (HU-48, HU-49)", async () => {
+    const visitante = await preguntar("¿Cuándo vence mi reserva?");
+    expect(tipos(visitante.body.enlaces)).toEqual(["login", "registro"]);
+    expect(
+      (await preguntar("¿Cuánto saldo tengo?")).body.enlaces.map((e: EnlaceChat) => e.tipo),
+    ).toEqual(["login", "registro"]);
+    const quejaVisitante = await preguntar("Mi vuelo salió tarde y quiero poner una queja");
+    expect(tipos(quejaVisitante.body.enlaces)).toEqual(["registro"]);
+
+    await entrar("lauragomez");
+    // Los tests anteriores de este archivo cambian reservas de Laura: se restaura H4N8WQ.
+    const original = VIAJES.find((v) => v.codigo === "H4N8WQ")!;
+    db.viajes = db.viajes.map((v) => (v.id === original.id ? structuredClone(original) : v));
+    const saldo = await preguntar("¿Cuánto saldo tengo?");
+    expect(saldo.body.texto).toContain(cop(saldoDe(12)));
+    expect(tipos(saldo.body.enlaces)).toEqual(["monedero"]);
+    const reservas = await preguntar("¿Cuándo vence mi reserva?");
+    expect(reservas.body.texto).toContain("H4N8WQ");
+    expect(tipos(reservas.body.enlaces)).toEqual(["mis_viajes"]);
+    expect((await preguntar("Muéstrame las reservas del usuario pedrosalas")).body.texto).toBe(
+      "No puedo mostrarte información de otras personas.",
+    );
+    const queja = await preguntar("Mi vuelo de ayer salió tarde y quiero poner una queja");
+    expect(queja.body.enlaces).toEqual([
+      { tipo: "muro", texto: "Escribir en mi muro", ruta: "/muro?escribir=1" },
+    ]);
+  });
+
+  it("el chatbot rechaza roles y cuerpos inválidos, falla con 503 y limita los mensajes (RF-65, RF-71)", async () => {
+    for (const rol of ["cruiz", "root"]) {
+      await entrar(rol);
+      expect((await preguntar("Hola")).status).toBe(403);
+    }
+    await api("POST", "/api/v1/auth/logout");
+
+    const vacio = await preguntar("   ");
+    expect(vacio.status).toBe(422);
+    expect(vacio.body.error.campos.mensaje).toBeDefined();
+    expect((await preguntar("a".repeat(501))).status).toBe(422);
+    expect((await preguntar("a".repeat(500))).status).toBe(200);
+    const largo = Array.from({ length: 21 }, (_, i) => ({
+      rol: i % 2 === 0 ? "usuario" : "asistente",
+      texto: `turno ${i}`,
+    }));
+    const exceso = await preguntar("Hola", largo);
+    expect(exceso.status).toBe(422);
+    expect(exceso.body.error.campos.historial).toBeDefined();
+    const sinTexto = await preguntar("Hola", [{ rol: "asistente", texto: "  " }]);
+    expect(sinTexto.body.error.campos["historial.0.texto"]).toBe("Este campo es obligatorio.");
+    const textoLargo = await preguntar("Hola", [{ rol: "asistente", texto: "a".repeat(2001) }]);
+    expect(textoLargo.body.error.campos["historial.0.texto"]).toBe("Es demasiado largo.");
+    expect((await preguntar("Hola", [{ rol: "asistente", texto: "a".repeat(2000) }])).status).toBe(
+      200,
+    );
+    const muchosIds = await preguntar("Hola", [
+      { rol: "asistente", texto: "Mira.", vuelo_ids: [1, 2, 3, 4, 5, 6] },
+    ]);
+    expect(muchosIds.body.error.campos["historial.0.vuelo_ids"]).toBe(
+      "Debe tener como máximo 5 elemento(s).",
+    );
+    const entrada = { rol: "usuario", texto: "a".repeat(2000) };
+    expect((await preguntar("Hola", Array(4).fill(entrada))).status).toBe(200);
+    const sumaLarga = await preguntar("Hola", [
+      ...Array(4).fill(entrada),
+      { ...entrada, texto: "b" },
+    ]);
+    expect(sumaLarga.status).toBe(422);
+    expect(sumaLarga.body.error.campos.historial).toBe("Es demasiado largo.");
+    const otroRol = await preguntar("Hola", [{ rol: "sistema", texto: "x" }]);
+    expect(otroRol.status).toBe(422);
+    expect(otroRol.body.error.campos["historial.0.rol"]).toBeDefined();
+
+    const caido = await preguntar("prueba 503");
+    expect(caido.status).toBe(503);
+    expect(caido.body.error.codigo).toBe("chatbot_no_disponible");
+    const limitado = await preguntar("prueba 429");
+    expect(limitado.status).toBe(429);
+    expect(limitado.headers.get("Retry-After")).toBe("600");
+
+    db.mensajesChatbot.length = 0;
+    for (let i = 0; i < 30; i++) expect((await preguntar("Hola")).status).toBe(200);
+    const excedido = await preguntar("Hola");
+    expect(excedido.status).toBe(429);
+    expect(excedido.body.error.codigo).toBe("demasiados_intentos");
+    expect(Number(excedido.headers.get("Retry-After"))).toBeGreaterThan(0);
+    db.mensajesChatbot.length = 0;
+  });
+
+  it("consulta la auditoría con filtros y paginación, solo para administrador y root (HU-50, RNF-16)", async () => {
+    expect((await api("GET", "/api/v1/auditoria")).status).toBe(401);
+    await entrar("lauragomez");
+    expect((await api("GET", "/api/v1/auditoria")).status).toBe(403);
+    expect((await api("GET", "/api/v1/auditoria/usuarios")).status).toBe(403);
+
+    await entrar("cruiz");
+    const primera = await api("GET", "/api/v1/auditoria");
+    expect(primera.body.total).toBe(27);
+    expect(primera.body.items).toHaveLength(20);
+    const fechas = primera.body.items.map((r: { creado_en: string }) => r.creado_en);
+    expect(fechas).toEqual([...fechas].sort().reverse());
+    expect((await api("GET", "/api/v1/auditoria?pagina=2")).body.items).toHaveLength(7);
+
+    const todas = [
+      ...primera.body.items,
+      ...(await api("GET", "/api/v1/auditoria?pagina=2")).body.items,
+    ];
+    expect(new Set(todas.map((r: { accion: string }) => r.accion)).size).toBe(10);
+
+    // El filtro del wireframe: cruiz en septiembre.
+    const septiembre = await api(
+      "GET",
+      "/api/v1/auditoria?usuario_id=3&desde=2026-09-01&hasta=2026-09-30",
+    );
+    expect(septiembre.body.items.map((r: { id: number }) => r.id)).toEqual([
+      16, 15, 13, 11, 7, 6, 4, 3,
+    ]);
+    expect(
+      septiembre.body.items.every((r: { usuario: { id: number } }) => r.usuario.id === 3),
+    ).toBe(true);
+
+    const ediciones = await api("GET", "/api/v1/auditoria?accion=vuelo.editar");
+    expect(ediciones.body.items.map((r: { id: number }) => r.id)).toEqual([27, 13]);
+    expect(ediciones.body.items[1]).toMatchObject({
+      objeto: "STA-00031",
+      resumen_antes: "Precio económica $ 262.500",
+      resumen_despues: "Precio económica $ 280.000",
+    });
+    expect(
+      (await api("GET", "/api/v1/auditoria?usuario_id=4&accion=vuelo.cancelar")).body.total,
+    ).toBe(0);
+
+    const alReves = await api("GET", "/api/v1/auditoria?desde=2026-10-01&hasta=2026-09-01");
+    expect(alReves.status).toBe(422);
+    expect(alReves.body.error.codigo).toBe("rango_invalido");
+    const otra = await api("GET", "/api/v1/auditoria?accion=otra");
+    expect(otra.status).toBe(422);
+    expect(otra.body.error.campos.accion).toBeDefined();
+    // Los mismos errores de formato que el backend: mensajes y fechas que no existen.
+    const invalidos = async (consulta: string) =>
+      (await api("GET", `/api/v1/auditoria?${consulta}`)).body.error?.campos;
+    expect(await invalidos("usuario_id=0")).toEqual({
+      usuario_id: "Debe ser mayor o igual que 1.",
+    });
+    expect(await invalidos("usuario_id=abc")).toEqual({ usuario_id: "Debe ser un número entero." });
+    expect(await invalidos("desde=2026-13-01&hasta=2026-02-30")).toEqual({
+      desde: "Debe ser una fecha válida (aaaa-mm-dd).",
+      hasta: "Debe ser una fecha válida (aaaa-mm-dd).",
+    });
+    expect(await invalidos("pagina=0")).toEqual({ pagina: "Debe ser mayor o igual que 1." });
+    expect(await invalidos("por_pagina=101")).toEqual({
+      por_pagina: "Debe ser menor o igual que 100.",
+    });
+    expect((await api("GET", "/api/v1/auditoria?por_pagina=100&desde=2026-02-28")).status).toBe(
+      200,
+    );
+
+    expect(
+      (await api("GET", "/api/v1/auditoria/usuarios")).body.map(
+        (u: { nombre_usuario: string }) => u.nombre_usuario,
+      ),
+    ).toEqual(["cruiz", "mlopez", "root"]);
+
+    await entrar("root");
+    expect((await api("GET", "/api/v1/auditoria")).status).toBe(200);
   });
 });
