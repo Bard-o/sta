@@ -23,7 +23,7 @@
 - Cada estado lleva palabra o ícono además del color (`Badge`).
 - Toda acción irreversible (cancelar compra, cancelar vuelo, cambiar silla) pide confirmación con `Dialog` (IU-07).
 - Formatos: dinero `$ 1.250.000` (IU-06), fecha `dd/mm/aaaa`, hora 24 h en la hora local de la ciudad con su zona cuando importa (IU-05), código de vuelo `STA-00021`, silla `12C`.
-- Responsive a 360, 768 y 1280 px sin scroll horizontal (IU-01).
+- Responsive a 360, 768, 1280 y 1920 px sin desplazamiento horizontal de la página (IU-01, RNF-27). En celular todo control táctil mide al menos 44 × 44 px (`touch-min`); la única excepción es el desplazamiento interno del mapa de sillas (ver Responsive).
 - Tema por atributo: `<html data-theme="claro">` (por defecto), `data-theme="noche"` o `data-theme="dia"`.
 
 ## Guía de marca
@@ -97,9 +97,13 @@ Dentro de `Shell` (la ventana) los paneles ya son tiles: no se apila vidrio sobr
 
 360, 768 y 1280 px sin desplazamiento horizontal. Bajo 720 px la ventana `Shell` ocupa la pantalla, el nav muestra solo el avatar del usuario y las rejillas de dos columnas pasan a una. Bajo ~1.100 px el nav pasa a dos filas: arriba la placa y el usuario, debajo los items, de modo que todos quedan al alcance (también el carrito con su contador); bajo 720 px los items pasan a varias líneas en vez de desplazarse. Bajo 560 px de ancho, el talón del `FlightPass` baja debajo de la ruta.
 
+**Objetivos táctiles (RNF-27).** En celular (hasta 720 px de ancho o con puntero grueso), botones (también `sm`), enlaces `sta-link`, items del menú, placa, chip del usuario, casillas y botones de opción, opciones del segmentado, campos, botones de paginación y sillas miden al menos `touch-min` (44 × 44 px). La regla está una sola vez, al final de `components.css`; un componente nuevo con un control táctil se agrega a esa lista. Las casillas y los botones de opción conservan su dibujo de 20 px y crecen solo en el área táctil.
+
+**Excepción: el mapa de sillas.** Decisión del líder (issues #221 y #223): en celular cada silla mide 44 × 44 px y la cabina compacta pasillos, números de fila y márgenes con tokens. La nacional (2-3) cabe a 360 px; si la cabina no cabe, como la económica 3-4-3 internacional (unos 540 px), se desplaza dentro de su contenedor (`.sta-cabin__scroll`, enfocable con el teclado cuando tiene `maxHeight`) y la página nunca se desplaza.
+
 ### Componentes
 
-`Backdrop`, `Shell`, `TopNav`, `Glass`, `Button`, `Badge`, `Segmented`, `Field`, `SearchPill`, `StatTile`, `FlightPass`, `Board` (+ `Board.Flap`), `Meter`, `SeatMap` (+ `SeatMap.Legend`), `Dialog`, `ChatFab`, `Pasos`, `Icon` y el formateador `STA.cop()`. Su implementación de referencia está en `design/reference/components.reference.js` (React 18, `window.STA`); los estilos están en `design/components.css` y leen solo variables de `design/tokens.css`.
+`Backdrop`, `Shell`, `TopNav`, `Glass`, `Button`, `Badge`, `Segmented`, `Field`, `SearchPill`, `StatTile`, `FlightPass`, `Board` (+ `Board.Flap`), `Meter`, `SeatMap` (+ `SeatMap.Legend`), `Dialog`, `ChatFab`, `Pasos`, `Checkbox`, `Radio`, `Icon` y el formateador `STA.cop()`. Su implementación de referencia está en `design/reference/components.reference.js` (React 18, `window.STA`); los estilos están en `design/components.css` y leen solo variables de `design/tokens.css`.
 
 Las cuatro **Pantallas** son ejemplos armados con esos componentes a partir de los wireframes del documento de historias de usuario: S14 Resultados de búsqueda, S22 Monedero, S26 Cambio de silla y S09 Vuelos programados del administrador.
 
@@ -202,6 +206,7 @@ Familias: `--font-display` = Barlow Condensed, Arial Narrow, sans-serif · `--fo
 | `--space-6` | `24px` | Gap entre paneles; margen interior de la ventana. |
 | `--space-8` | `32px` | Separación entre secciones de una pantalla. |
 | `--space-12` | `48px` | Margen de la ventana sobre el fondo en escritorio. |
+| `--touch-min` | `44px` | Lado mínimo de un objetivo táctil en celular (RNF-27). |
 
 ### Radios
 
@@ -271,7 +276,7 @@ El panel de vidrio: `glass` + `blur-md` + `radius-lg` + `shadow-glass`, con bord
 
 ### Button
 
-Píldora de 40 px (`sm`: 32 px). **Primary** (amarillo `accent`, texto `on-accent`) solo para la acción por la que existe la vista: Agregar, Pagar, Programar vuelo, Cambiar a 9A.
+Píldora de 40 px (`sm`: 32 px); en celular los dos miden al menos 44 px (`touch-min`). **Primary** (amarillo `accent`, texto `on-accent`) solo para la acción por la que existe la vista: Agregar, Pagar, Programar vuelo, Cambiar a 9A.
 
 - `variant`: `primary` · `secondary` (vidrio con borde `control-line`, la opción por defecto) · `ghost` (acciones de barra: Carrito, Eliminar) · `danger` (borde y texto `danger`: Cancelar vuelo, Fuerza mayor).
 - `icon`, `iconAfter`: nombre de `Icon`. `block`: ancho completo. `disabled`: queda al 45 %.
@@ -291,14 +296,19 @@ Filtro de pocas opciones excluyentes en una píldora (`field`); la activa se pin
 
 - `options`: `['Todos','Recargas',…]` o `[{value,label}]`; `value`/`onChange` para controlarlo, o `defaultValue`.
 - `label`: nombre accesible del grupo. Máximo 5 opciones; más, use un `Field` select.
+- En celular cada opción mide al menos 44 × 44 px.
 
 ### Field
 
-Etiqueta + control + mensaje. Input o select (`options`) de 40 px, `radius-md`, fondo `field`, borde `control-line`.
+Etiqueta + control + mensaje. Input o select (`options`) de 40 px (44 px en celular), `radius-md`, fondo `field`, borde `control-line`.
 
 - Props: `label`, `value`, `placeholder`, `hint`, `error`, `icon`, `options`, `type`.
 - `error` pinta el borde `danger` y muestra junto al campo qué está mal y cómo corregirlo, en español (IU-07): «Debe ser mayor que el mínimo.»
 - Fechas `dd/mm/aaaa`, horas 24 h, dinero `$ 1.250.000` (IU-05, IU-06).
+
+### Checkbox y Radio
+
+Casilla (`sta-check`) y botón de opción (`sta-radio`): control nativo sin la apariencia del navegador; caja de 20 px con borde `control-line` sobre `field`; marcado en `accent` con borde y marca `on-accent`; deshabilitado al 45 %; foco con el anillo `focus`. En celular el área táctil es de 44 × 44 px. Siempre con nombre accesible (`<label>` o `aria-label`).
 
 ### SearchPill
 
@@ -344,7 +354,7 @@ El mapa de la cabina vista desde arriba (IU-04), con la distribución del Apénd
 - Props: `tipo` (`nacional`, por defecto, o `internacional`; no está en la referencia, que solo dibuja la nacional), `current` («12C»), `selected`, `onSelect(code)`, `taken` (lista de códigos), `ticketClass` (`economica` atenúa y bloquea primera; `primera`, al revés), `fromRow`/`toRow`, `maxHeight` (desplazamiento), `footer`.
 - Estados: libre (borde `control-line`), ocupada (rayada, no seleccionable), tu silla actual (`seat-current`), la que eliges (`accent` con anillo interior `on-accent`).
 - `SeatMap.Legend` muestra las cuatro convenciones; póngala al lado del mapa.
-- Cada silla es un botón con nombre accesible («Silla 12C, libre»). Las ocupadas y las de la otra clase quedan deshabilitadas; la otra clase se atenúa. Con `maxHeight` la zona de filas se desplaza dentro del mapa y recibe el foco para hacerlo con el teclado; a 360 px la cabina internacional también se desplaza dentro de su contenedor, sin scroll horizontal de la página.
+- Cada silla es un botón con nombre accesible («Silla 12C, libre»). Las ocupadas y las de la otra clase quedan deshabilitadas; la otra clase se atenúa. Con `maxHeight` la zona de filas se desplaza dentro del mapa y recibe el foco para hacerlo con el teclado; En celular cada silla mide 44 × 44 px (`touch-min`); si la cabina no cabe en el ancho (3-4-3 a 360 px) se desplaza dentro de su contenedor y la página nunca (excepción documentada en Responsive).
 - Con dos disposiciones distintas (internacional) cada clase lleva sus letras; con una sola (nacional), un encabezado arriba.
 - Las conversiones entre número interno y fila + letra están en `src/lib/sillas.ts`.
 
@@ -393,6 +403,7 @@ Ejemplos armados con estos componentes a partir de los wireframes de las histori
 - [ ] ¿Se ve bien en Claro (el de por defecto) y en Noche?
 - [ ] ¿Los paneles se distinguen del fondo en Claro a simple vista, y cada estado es una `Badge` con palabra y no texto suelto?
 - [ ] ¿Funciona a 360 px sin scroll horizontal?
+- [ ] ¿Todo control táctil mide al menos 44 × 44 px a 360 px?
 - [ ] ¿Los errores aparecen junto al campo, en español, diciendo cómo corregirlos?
 - [ ] ¿Dinero, fechas y horas siguen los formatos de IU-05 e IU-06?
 - [ ] ¿Las acciones irreversibles piden confirmación?
