@@ -2431,7 +2431,7 @@ export interface components {
       mensaje: string;
       /**
        * Historial
-       * @description Las últimas 20 entradas de la conversación (10 turnos), de la más antigua a la más reciente.
+       * @description Las últimas 20 entradas de la conversación (10 turnos), de la más antigua a la más reciente. Los textos suman hasta 8000 caracteres.
        */
       historial?: components["schemas"]["MensajeHistorial"][];
     };
@@ -2446,7 +2446,7 @@ export interface components {
       texto: string;
       /**
        * Vuelo Ids
-       * @description En una respuesta del asistente, los ids de las tarjetas que mostró. El servidor los relee del sistema; en un mensaje del usuario se ignoran.
+       * @description En una respuesta del asistente, los ids de las tarjetas que mostró. El servidor los relee del sistema y solo usa los vuelos públicos (programados, con salida futura y a la venta); en un mensaje del usuario se ignoran.
        */
       vuelo_ids?: number[];
     };
@@ -3246,7 +3246,7 @@ export interface components {
     RespuestaChatbot: {
       /**
        * Texto
-       * @description Texto del asistente. Se muestra como texto plano, nunca como HTML ni Markdown (RNF-11).
+       * @description Texto del asistente, de 1 a 2000 caracteres: el mismo tope que una entrada del historial, que el navegador reenvía. El servidor recorta a 2000 y, si el modelo no da texto, pone uno fijo. Se muestra como texto plano, nunca como HTML ni Markdown (RNF-11).
        */
       texto: string;
       /**
@@ -3256,7 +3256,7 @@ export interface components {
       vuelos: components["schemas"]["VueloChatbot"][];
       /**
        * Enlaces
-       * @description Hasta 3 enlaces internos de la lista permitida.
+       * @description Hasta 3 enlaces internos de la lista permitida. Un enlace `vuelo` solo apunta a un vuelo de `vuelos`.
        */
       enlaces: components["schemas"]["EnlaceChatbot"][];
     };
