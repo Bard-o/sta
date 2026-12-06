@@ -1,8 +1,8 @@
 """chatbot: crea la tabla del límite de mensajes
 
-Revision ID: 0be1c7c9a7c2
-Revises: b20bbc0265f3
-Create Date: 2026-12-06 22:14:07.536062
+Revision ID: 49da0f27bd95
+Revises: b391441eb5f6
+Create Date: 2026-12-06 23:04:20.311845
 
 """
 
@@ -12,8 +12,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0be1c7c9a7c2"
-down_revision: str | None = "b20bbc0265f3"
+revision: str = "49da0f27bd95"
+down_revision: str | None = "b391441eb5f6"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
