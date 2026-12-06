@@ -370,6 +370,32 @@ class TiqueteDeViaje:
     cliente_id: int
 
 
+@dataclass(frozen=True)
+class EventoDeCliente:
+    """Evento de comportamiento de un cliente para la recomendación (RF-60, HU-44).
+
+    Es una reserva, una compra o una cancelación asociada al cliente. `fecha` es el momento
+    del evento en UTC; `salida` es la salida del vuelo, también en UTC, y `antelacion` es
+    `salida - fecha`. `origen` y `destino` son códigos de ciudad; `origen_zona_horaria` permite
+    calcular la franja horaria en la hora local de la salida.
+    """
+
+    tipo: Literal["reserva", "compra", "cancelacion"]
+    fecha: datetime
+    vuelo_id: int
+    vuelo_codigo: str
+    origen: str
+    destino: str
+    origen_zona_horaria: str
+    tipo_vuelo: Literal["nacional", "internacional"]
+    salida: datetime
+    clase: Clase
+    cantidad_tiquetes: int
+    precio: int
+    con_promocion: bool
+    antelacion: timedelta
+
+
 # ---------- Consultas públicas (HU-09, HU-15, HU-16, HU-18, HU-22) ----------
 
 
@@ -428,6 +454,182 @@ def ocupacion_de_vuelos(db: Session, vuelo_ids: Sequence[int]) -> dict[int, Ocup
         acumulado["reservas_activas"] = max(acumulado["reservas_activas"], reservas_activas)
 
     return {vuelo_id: OcupacionVuelo(**valores[vuelo_id]) for vuelo_id in set(vuelo_ids)}
+
+
+def eventos_de_cliente(
+    db: Session, cliente_id: int, *, desde: datetime | date | None = None
+) -> list[EventoDeCliente]:
+    """Reservas, compras y cancelaciones del cliente para la recomendación (RF-60, HU-44).
+
+    Un evento por reserva, uno por compra pagada y uno aparte por cada cancelación, con su
+    fecha. Cada compra de un trayecto completo genera un evento por vuelo (y por clase, cuando
+    el mismo vuelo lleva viajeros en las dos). El precio es el congelado por tiquete, con el
+    descuento de la promoción; `con_promocion` compara ese precio con el base del vuelo.
+    `desde` filtra por la fecha del evento. No hace commit.
+
+    Las consultas son una para las transacciones del cliente y otra batch para los datos de
+    sus vuelos: nunca una por vuelo.
+    """
+    from app.modules.vuelos import service as vuelos_service
+
+    filas = db.execute(
+        select(
+            Transaccion.id,
+            Transaccion.tipo,
+            Transaccion.creado_en,
+            Transaccion.pagada_en,
+            Tramo.id,
+            Tramo.vuelo_id,
+            Tramo.clase,
+            Tramo.precio,
+            Tiquete.estado,
+            Tiquete.cancelado_en,
+        )
+        .join(Tramo, Tramo.transaccion_id == Transaccion.id)
+        .join(Tiquete, Tiquete.tramo_id == Tramo.id)
+        .where(Transaccion.cliente_id == cliente_id)
+        .order_by(Transaccion.id, Tramo.orden, Tramo.clase, Tiquete.id)
+    ).all()
+
+    grupos: dict[tuple[int, int], dict[str, Any]] = {}
+    for (
+        transaccion_id,
+        tipo,
+        creado_en,
+        pagada_en,
+        tramo_id,
+        vuelo_id,
+        clase,
+        precio,
+        estado_tiquete,
+        cancelado_en,
+    ) in filas:
+        grupo = grupos.setdefault(
+            (transaccion_id, tramo_id),
+            {
+                "tipo": tipo,
+                "creado_en": creado_en,
+                "pagada_en": pagada_en,
+                "vuelo_id": vuelo_id,
+                "clase": clase,
+                "precio": precio,
+                "tiquetes": [],
+            },
+        )
+        grupo["tiquetes"].append((estado_tiquete, cancelado_en))
+
+    datos_de_vuelo = vuelos_service.datos_de_vuelos_evento(
+        db, {grupo["vuelo_id"] for grupo in grupos.values()}
+    )
+
+    eventos: list[EventoDeCliente] = []
+    for grupo in grupos.values():
+        datos = datos_de_vuelo.get(grupo["vuelo_id"])
+        tiquetes: list[tuple[EstadoTiquete, datetime | None]] = grupo["tiquetes"]
+        if datos is None or not tiquetes:
+            continue
+
+        # Una reserva pagada completa movió sus tiquetes a la compra: no deja evento propio.
+        fecha = grupo["creado_en"] if grupo["tipo"] == "reserva" else grupo["pagada_en"]
+        if fecha is None:
+            continue
+        eventos.append(
+            _evento_de_cliente(
+                tipo=grupo["tipo"],
+                fecha=fecha,
+                datos=datos,
+                clase=grupo["clase"],
+                precio=grupo["precio"],
+                cantidad_tiquetes=len(tiquetes),
+            )
+        )
+
+        cancelaciones: dict[datetime, int] = {}
+        for estado_tiquete, cancelado_en in tiquetes:
+            if estado_tiquete in ("cancelado", "reembolsado") and cancelado_en is not None:
+                cancelaciones[cancelado_en] = cancelaciones.get(cancelado_en, 0) + 1
+        for fecha_cancelacion, cantidad in cancelaciones.items():
+            eventos.append(
+                _evento_de_cliente(
+                    tipo="cancelacion",
+                    fecha=fecha_cancelacion,
+                    datos=datos,
+                    clase=grupo["clase"],
+                    precio=grupo["precio"],
+                    cantidad_tiquetes=cantidad,
+                )
+            )
+
+    if desde is not None:
+        limite = (
+            datetime(desde.year, desde.month, desde.day, tzinfo=UTC)
+            if isinstance(desde, date) and not isinstance(desde, datetime)
+            else desde
+        )
+        eventos = [evento for evento in eventos if evento.fecha >= limite]
+
+    return sorted(eventos, key=lambda evento: (evento.fecha, evento.vuelo_codigo, evento.clase))
+
+
+def vuelos_de_cliente(db: Session, cliente_id: int) -> set[int]:
+    """Vuelos que el cliente ya reservó o compró y la recomendación excluye (RF-62, HU-44).
+
+    Incluye las reservas vigentes con tiquetes reservados y las compras activas o reubicadas
+    con tiquetes comprados o pendientes de decisión. Las canceladas, vencidas y reembolsadas
+    no aparecen, y los vuelos de otros clientes tampoco. No hace commit.
+    """
+    return set(
+        db.scalars(
+            select(Tiquete.vuelo_id)
+            .join(Tramo, Tiquete.tramo_id == Tramo.id)
+            .join(Transaccion, Tramo.transaccion_id == Transaccion.id)
+            .where(
+                Transaccion.cliente_id == cliente_id,
+                or_(
+                    and_(
+                        Transaccion.tipo == "reserva",
+                        Transaccion.estado == "vigente",
+                        Tiquete.estado == "reservado",
+                    ),
+                    and_(
+                        Transaccion.tipo == "compra",
+                        Transaccion.estado.in_(("activa", "reubicada")),
+                        Tiquete.estado.in_(_ESTADOS_VIGENTES_DE_COMPRA),
+                    ),
+                ),
+            )
+            .distinct()
+        )
+    )
+
+
+def _evento_de_cliente(
+    *,
+    tipo: Literal["reserva", "compra", "cancelacion"],
+    fecha: datetime,
+    datos: Any,
+    clase: Clase,
+    precio: int,
+    cantidad_tiquetes: int,
+) -> EventoDeCliente:
+    """Arma el evento con los datos del vuelo y el precio congelado del tramo (RF-60)."""
+    precio_base = datos.precio_economica if clase == "economica" else datos.precio_primera
+    return EventoDeCliente(
+        tipo=tipo,
+        fecha=fecha,
+        vuelo_id=datos.id,
+        vuelo_codigo=datos.codigo,
+        origen=datos.origen,
+        destino=datos.destino,
+        origen_zona_horaria=datos.origen_zona_horaria,
+        tipo_vuelo=datos.tipo,
+        salida=datos.salida,
+        clase=clase,
+        cantidad_tiquetes=cantidad_tiquetes,
+        precio=precio,
+        con_promocion=precio < precio_base,
+        antelacion=datos.salida - fecha,
+    )
 
 
 def bloquear_ventas_de_vuelo(db: Session, vuelo_id: int) -> None:
