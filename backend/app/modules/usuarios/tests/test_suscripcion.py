@@ -1,8 +1,9 @@
-"""HU-08, RF-09 y RF-56: suscripción a noticias y baja por enlace.
+"""HU-08, HU-45, RF-09, RF-56 y RF-63: preferencias del correo y baja por enlace.
 
-Cada test cita el criterio de aceptación que cubre. El envío del correo dentro de los 5
-minutos posteriores a la publicación es del issue #32 (noticias); aquí se prueba la lista de
-destinatarios, el cambio de estado y la baja sin sesión.
+Cada test cita el criterio de aceptación que cubre. El envío del correo de noticias dentro de
+los 5 minutos posteriores a la publicación es del issue #32 (noticias); aquí se prueba la
+lista de destinatarios, el cambio de estado y la baja sin sesión. El correo semanal de
+recomendaciones (HU-45) comparte endpoint y perfil con las noticias.
 """
 
 from collections.abc import Callable
@@ -10,6 +11,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.security import Rol
@@ -265,10 +267,72 @@ def test_hu45_administrador_y_root_no_cambian_el_correo_de_recomendaciones(
     _assert_error(respuesta, 403, "sin_permiso", "Tu rol no tiene permiso para esta acción.")
 
 
-def test_hu45_el_cliente_llega_a_cambiar_el_correo_de_recomendaciones(
-    client_como: Callable[[Rol], TestClient],
+def test_hu45_desactivar_y_reactivar_solo_cambia_recomendaciones(
+    client: TestClient, db: Session, crear_usuario: Callable[..., Any]
 ) -> None:
-    """HU-45: el cliente pasa la dependencia de rol; el cambio llega con #232 (501)."""
-    respuesta = client_como(Rol.CLIENTE).put(SUSCRIPCION, json={"recomendaciones": False})
+    # HU-45: desactivar y reactivar el correo de recomendaciones no toca el de noticias.
+    usuario = _cliente(db, crear_usuario)
+    _iniciar_sesion(client, usuario)
+    assert client.put(SUSCRIPCION, json={"noticias": True}).status_code == 200
 
-    assert respuesta.status_code not in (401, 403)
+    apagado = client.put(SUSCRIPCION, json={"recomendaciones": False})
+
+    assert apagado.status_code == 200
+    assert apagado.json() == {"noticias": True, "recomendaciones": False}
+    guardado = _suscripcion_de(usuario, db)
+    assert guardado.suscrito_noticias is True
+    assert guardado.suscrito_recomendaciones is False
+
+    encendido = client.put(SUSCRIPCION, json={"recomendaciones": True})
+
+    assert encendido.status_code == 200
+    assert encendido.json() == {"noticias": True, "recomendaciones": True}
+    assert _suscripcion_de(usuario, db).suscrito_noticias is True
+
+
+def test_hu45_activar_recomendaciones_no_exige_correo_verificado(
+    client: TestClient, db: Session, crear_usuario: Callable[..., Any]
+) -> None:
+    # HU-45: solo `noticias: true` exige el correo verificado; recomendaciones nace activa.
+    usuario = _cliente(db, crear_usuario, verificado=False)
+    _iniciar_sesion(client, usuario)
+
+    assert client.put(SUSCRIPCION, json={"recomendaciones": False}).json() == {
+        "noticias": False,
+        "recomendaciones": False,
+    }
+    respuesta = client.put(SUSCRIPCION, json={"recomendaciones": True})
+
+    assert respuesta.status_code == 200
+    assert respuesta.json() == {"noticias": False, "recomendaciones": True}
+    assert _suscripcion_de(usuario, db).suscrito_recomendaciones is True
+
+
+def test_hu45_noticias_y_recomendaciones_son_todo_o_nada(
+    client: TestClient, db: Session, crear_usuario: Callable[..., Any]
+) -> None:
+    # HU-45: si `noticias` falla, `recomendaciones` tampoco cambia.
+    usuario = _cliente(db, crear_usuario, verificado=False)
+    _iniciar_sesion(client, usuario)
+
+    respuesta = client.put(SUSCRIPCION, json={"noticias": True, "recomendaciones": False})
+
+    _assert_error(respuesta, 403, "correo_no_verificado", MENSAJE_CORREO_NO_VERIFICADO)
+    guardado = _suscripcion_de(usuario, db)
+    assert guardado.suscrito_noticias is False
+    assert guardado.suscrito_recomendaciones is True
+    assert guardado.token_baja is None
+
+
+def test_hu45_una_cuenta_existente_queda_activa_tras_la_migracion(db: Session) -> None:
+    # HU-45: la columna nace con `server_default true`, así que las filas que ya existían
+    # cuando se agregó quedan activas. Se simula con un insert que no menciona la columna.
+    db.execute(
+        text("INSERT INTO usuarios (nombre_usuario, rol) VALUES ('cuenta-vieja', 'cliente')")
+    )
+
+    valor = db.execute(
+        text("SELECT suscrito_recomendaciones FROM usuarios WHERE nombre_usuario = 'cuenta-vieja'")
+    ).scalar_one()
+
+    assert valor is True
