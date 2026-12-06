@@ -257,8 +257,29 @@ describe("S26 · Cambio o confirmación de silla con la API simulada (HU-39)", (
   });
 
   it("HU-39: sin sesión, el acceso de otra consulta no se manda y lleva a S24", async () => {
+    const enviados = usarApi();
     await consultarRapido("M2Z6RD");
     renderRutas(rutas, "/check-in/sillas/91620");
     expect(await screen.findByText(/^S24 Check-in\. Busca tu tiquete/)).toBeVisible();
+    expect(enviados.length).toBeGreaterThan(0);
+    expect(enviados.every((acceso) => acceso === null)).toBe(true);
+  });
+
+  it("HU-39, HU-38: con sesión y el acceso vencido de su propia consulta, S26 reintenta con la sesión y no pasa por S24", async () => {
+    // Un cliente consultó su compra en S24 y, más de 30 min después, abre S26 desde S25: el 403
+    // `acceso_vencido` borra el acceso y se reintenta con la sesión, sin el aviso de S24 (#220).
+    const enviados = usarApi();
+    await entrarComoLaura();
+    guardarAccesoCheckin("vencido", [91640]);
+    renderRutas(rutas, `/check-in/sillas/91640${DESDE_S25}`);
+
+    expect(
+      await screen.findByText(
+        "Ya usaste el cambio de silla de este vuelo. Puedes confirmar la silla que tienes.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/^S24 Check-in\./)).not.toBeInTheDocument();
+    expect(enviados).toEqual(["vencido", null]);
+    expect(leerAccesoCheckin()).toBeNull();
   });
 });
