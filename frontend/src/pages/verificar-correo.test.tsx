@@ -45,6 +45,7 @@ const perfil = (cambios: Partial<Schemas["PerfilSalida"]> = {}): Schemas["Perfil
   telefono: null,
   imagen_url: null,
   suscrito_noticias: false,
+  suscrito_recomendaciones: true,
   ...cambios,
 });
 
