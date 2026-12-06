@@ -1,8 +1,8 @@
 """RF-65, RNF-10, Apéndice B: el chatbot es del visitante y del cliente.
 
-Contrato en docs/api/iteracion-4.md (HU-46 a HU-49). El endpoint es un stub (#235): quien tiene
-permiso y manda un cuerpo válido recibe 501. Administrador y root reciben 403 antes de que se
-valide el cuerpo, y sin sesión se atiende como visitante: nunca hay 401.
+Contrato en docs/api/iteracion-4.md (HU-46 a HU-49). Quien tiene permiso y manda un cuerpo válido
+recibe 200 (con `llm_falso`: ningún test sale a la red). Administrador y root reciben 403 antes de
+que se valide el cuerpo, y sin sesión se atiende como visitante: nunca hay 401.
 """
 
 from collections.abc import Callable
@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from app.core.config import get_settings
 from app.core.security import Rol
+from app.core.testing import LLMFalso
 from app.modules.chatbot.schemas import EnlaceChatbot, RespuestaChatbot
 
 RUTA = "/api/v1/chatbot/mensajes"
@@ -30,26 +31,33 @@ def _historial(n: int) -> list[dict[str, str]]:
 
 @pytest.mark.parametrize("rol", [None, *Rol], ids=lambda r: r or "visitante")
 def test_matriz_de_permisos(
-    rol: Rol | None, client: TestClient, client_como: Callable[[Rol], TestClient]
+    rol: Rol | None,
+    client: TestClient,
+    client_como: Callable[[Rol], TestClient],
+    llm_falso: LLMFalso,
 ):
     """RF-65, Apéndice B: visitante y cliente conversan; administrador y root reciben 403."""
+    llm_falso.responder("Hola.")
     cliente_http = client_como(rol) if rol else client
 
     respuesta = cliente_http.post(RUTA, json=VALIDO)
 
     if rol in (None, Rol.CLIENTE):
-        assert respuesta.status_code not in (401, 403)
+        assert respuesta.status_code == 200
     else:
         assert respuesta.status_code == 403
         assert respuesta.json()["error"]["codigo"] == "sin_permiso"
+        assert llm_falso.peticiones == []
 
 
-def test_rf65_un_visitante_sin_sesion_conversa(client: TestClient):
-    """RF-65: sin sesión se atiende como visitante; llega al stub (501), nunca a un 401."""
+def test_rf65_un_visitante_sin_sesion_conversa(client: TestClient, llm_falso: LLMFalso):
+    """RF-65: sin sesión se atiende como visitante, nunca con un 401."""
+    llm_falso.responder("Hola.")
+
     respuesta = client.post(RUTA, json=VALIDO)
 
-    assert respuesta.status_code == 501
-    assert respuesta.json()["error"]["codigo"] == "no_implementado"
+    assert respuesta.status_code == 200
+    assert respuesta.json()["texto"] == "Hola."
 
 
 @pytest.mark.parametrize("rol", [Rol.ADMIN, Rol.ROOT])
@@ -70,9 +78,10 @@ def test_hu46_un_mensaje_vacio_no_es_valido(client: TestClient, mensaje: str):
     assert "mensaje" in respuesta.json()["error"]["campos"]
 
 
-def test_hu46_el_mensaje_admite_hasta_500_caracteres(client: TestClient):
+def test_hu46_el_mensaje_admite_hasta_500_caracteres(client: TestClient, llm_falso: LLMFalso):
     """HU-46: 500 caracteres pasan; 501 responden 422 en `mensaje`."""
-    assert client.post(RUTA, json={"mensaje": "a" * 500}).status_code == 501
+    llm_falso.responder("Hola.")
+    assert client.post(RUTA, json={"mensaje": "a" * 500}).status_code == 200
 
     respuesta = client.post(RUTA, json={"mensaje": "a" * 501})
 
@@ -80,9 +89,10 @@ def test_hu46_el_mensaje_admite_hasta_500_caracteres(client: TestClient):
     assert "mensaje" in respuesta.json()["error"]["campos"]
 
 
-def test_rf66_el_historial_admite_hasta_20_entradas(client: TestClient):
+def test_rf66_el_historial_admite_hasta_20_entradas(client: TestClient, llm_falso: LLMFalso):
     """RF-66: 10 turnos (20 entradas) pasan; 21 responden 422 en `historial`."""
-    assert client.post(RUTA, json={**VALIDO, "historial": _historial(20)}).status_code == 501
+    llm_falso.responder("Hola.")
+    assert client.post(RUTA, json={**VALIDO, "historial": _historial(20)}).status_code == 200
 
     respuesta = client.post(RUTA, json={**VALIDO, "historial": _historial(21)})
 
@@ -100,8 +110,9 @@ def test_rnf15_el_historial_no_acepta_otro_rol(client: TestClient):
     assert "historial.0.rol" in respuesta.json()["error"]["campos"]
 
 
-def test_hu47_una_entrada_admite_hasta_5_vuelo_ids(client: TestClient):
+def test_hu47_una_entrada_admite_hasta_5_vuelo_ids(client: TestClient, llm_falso: LLMFalso):
     """HU-47: hasta 5 `vuelo_ids` por entrada; 6 responden 422."""
+    llm_falso.responder("Hola.")
     entrada = {"rol": "asistente", "texto": "Encontré vuelos."}
 
     ok = client.post(
@@ -111,28 +122,34 @@ def test_hu47_una_entrada_admite_hasta_5_vuelo_ids(client: TestClient):
         RUTA, json={**VALIDO, "historial": [{**entrada, "vuelo_ids": [1, 2, 3, 4, 5, 6]}]}
     )
 
-    assert ok.status_code == 501
+    assert ok.status_code == 200
     assert mal.status_code == 422
     assert "historial.0.vuelo_ids" in mal.json()["error"]["campos"]
 
 
-def test_rf66_el_historial_admite_hasta_8000_caracteres_en_total(client: TestClient):
+def test_rf66_el_historial_admite_hasta_8000_caracteres_en_total(
+    client: TestClient, llm_falso: LLMFalso
+):
     """RF-66: 4 entradas de 2000 caracteres (8000) pasan; un carácter más responde 422."""
+    llm_falso.responder("Hola.")
     entrada = {"rol": "usuario", "texto": "a" * 2000}
     ok = client.post(RUTA, json={**VALIDO, "historial": [entrada] * 4})
     mal = client.post(
         RUTA, json={**VALIDO, "historial": [entrada] * 4 + [{**entrada, "texto": "b"}]}
     )
 
-    assert ok.status_code == 501
+    assert ok.status_code == 200
     assert mal.status_code == 422
     assert mal.json()["error"]["campos"]["historial"] == "Es demasiado largo."
 
 
-def test_rnf15_cada_entrada_del_historial_admite_hasta_2000_caracteres(client: TestClient):
+def test_rnf15_cada_entrada_del_historial_admite_hasta_2000_caracteres(
+    client: TestClient, llm_falso: LLMFalso
+):
     """RNF-15: 2000 caracteres pasan; 2001 o un texto en blanco responden 422 en esa entrada."""
+    llm_falso.responder("Hola.")
     entrada = {"rol": "asistente", "texto": "a" * 2000}
-    assert client.post(RUTA, json={**VALIDO, "historial": [entrada]}).status_code == 501
+    assert client.post(RUTA, json={**VALIDO, "historial": [entrada]}).status_code == 200
 
     for texto in ("a" * 2001, "   "):
         respuesta = client.post(RUTA, json={**VALIDO, "historial": [{**entrada, "texto": texto}]})
@@ -142,9 +159,10 @@ def test_rnf15_cada_entrada_del_historial_admite_hasta_2000_caracteres(client: T
 
 
 def test_rf65_con_la_sesion_vencida_se_atiende_como_visitante(
-    client: TestClient, crear_usuario: Callable[..., Any]
+    client: TestClient, crear_usuario: Callable[..., Any], llm_falso: LLMFalso
 ):
-    """RF-65: una cookie vencida o inválida es un visitante: llega al stub (501), nunca un 401."""
+    """RF-65: una cookie vencida o inválida es un visitante: se atiende (200), nunca un 401."""
+    llm_falso.responder("Hola.").responder("Hola.")
     usuario = crear_usuario(Rol.CLIENTE)
     settings = get_settings()
     hace_una_hora = datetime.now(UTC) - timedelta(hours=1)
@@ -165,8 +183,8 @@ def test_rf65_con_la_sesion_vencida_se_atiende_como_visitante(
             RUTA, json=VALIDO, headers={"Cookie": f"{settings.cookie_name}={cookie}"}
         )
 
-        assert respuesta.status_code == 501
-        assert respuesta.json()["error"]["codigo"] == "no_implementado"
+        assert respuesta.status_code == 200
+        assert respuesta.json()["texto"] == "Hola."
 
 
 def _respuesta(**cambios: Any) -> dict[str, Any]:

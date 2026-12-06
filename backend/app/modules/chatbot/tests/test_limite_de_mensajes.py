@@ -1,19 +1,22 @@
 """Límite de mensajes por IP del chatbot (docs/api/iteracion-4.md, HU-46; RNF-23).
 
-Contra el service, con la hora fija y una IP dada. El test por HTTP está en `test_conversacion`:
-el cliente de pruebas llega siempre con la misma IP.
+Contra el service, con la hora fija y una IP dada; el cliente de pruebas llega siempre con la
+misma IP, así que el test por HTTP solo comprueba el 429 y que no se llama al proveedor.
 """
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import DemasiadosIntentos
+from app.core.testing import LLMFalso
 from app.modules.chatbot import service
 from app.modules.chatbot.models import MensajeChatbot
+from app.modules.chatbot.tests.apoyo import enviar
 
 AHORA = datetime(2099, 1, 10, 15, 0, tzinfo=UTC)
 IP = "203.0.113.10"
@@ -103,3 +106,21 @@ def test_limite_exige_ip_y_hora_con_zona(db: Session):
         service.registrar_mensaje(db, "  ", ahora=AHORA)
     with pytest.raises(ValueError):
         service.registrar_mensaje(db, IP, ahora=datetime(2099, 1, 10, 15, 0))
+
+
+def test_limite_pasado_el_limite_no_llama_al_proveedor(
+    client: TestClient, llm_falso: LLMFalso, cambiar_reglas: Callable[..., object]
+):
+    """HU-46: el mensaje que pasa el límite da 429 con Retry-After, sin llamar al proveedor."""
+    cambiar_reglas(chatbot_mensajes_max=2)
+    llm_falso.responder("Uno.").responder("Dos.")
+
+    estados = [enviar(client, "Hola").status_code for _ in range(2)]
+    tercero = enviar(client, "Hola")
+
+    assert estados == [200, 200]
+    assert tercero.status_code == 429
+    assert tercero.json()["error"]["codigo"] == "demasiados_intentos"
+    assert tercero.json()["error"]["mensaje"] == service.MENSAJE_LIMITE
+    assert int(tercero.headers["Retry-After"]) > 0
+    assert len(llm_falso.peticiones) == 2
