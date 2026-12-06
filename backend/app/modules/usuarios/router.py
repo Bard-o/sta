@@ -16,7 +16,6 @@ from app.core.db import DbSession
 from app.core.errors import (
     DatosInvalidos,
     NoEncontrado,
-    NoImplementado,
     SinPermiso,
     respuestas_error,
 )
@@ -221,11 +220,15 @@ def cambiar_suscripcion(
     if datos.noticias is None and datos.recomendaciones is None:
         # Mismo error que cuando `noticias` era obligatorio (IU-07).
         raise DatosInvalidos(campos={"noticias": "Este campo es obligatorio."})
-    if datos.recomendaciones is not None:
-        # Stub de HU-45: la preferencia y su columna llegan con #232.
-        raise NoImplementado()
+    suscripciones = service.cambiar_suscripcion(
+        db,
+        usuario.id,
+        noticias=datos.noticias,
+        recomendaciones=datos.recomendaciones,
+    )
     return SuscripcionSalida(
-        noticias=service.cambiar_suscripcion(db, usuario.id, noticias=datos.noticias)
+        noticias=suscripciones.noticias,
+        recomendaciones=suscripciones.recomendaciones,
     )
 
 
