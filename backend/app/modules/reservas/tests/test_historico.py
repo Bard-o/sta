@@ -522,11 +522,30 @@ def test_hu38_sin_viajeros_pendientes_no_hay_apertura_ni_cierre(
     assert viaje.acciones.checkin_cierra_en is None
 
 
-def test_hu38_vuelos_llegados_o_cancelados_y_tiquetes_cancelados_no_traen_cierre(
+def test_hu38_un_vuelo_realizado_o_cancelado_sin_llegar_no_trae_cierre(
     db: Session, crear_usuario: Callable[..., Any]
 ) -> None:
-    """HU-38: el cierre solo se informa de un tiquete comprado en un vuelo programado que no ha
-    llegado; en los demás casos no hay nada que mostrar."""
+    """HU-38: el cierre solo se informa si el vuelo sigue `programado`; un vuelo realizado o
+    cancelado, aunque no haya llegado según su hora, no lo trae con un tiquete comprado."""
+    cliente = cliente_verificado(db, crear_usuario, nombre_usuario="historico_cierre_estado")
+    for estado, codigo in (("realizado", "RE38ST"), ("cancelado", "CA38ST")):
+        vuelo = _vuelo(db, AHORA - timedelta(minutes=10), estado=estado)
+        assert vuelo.llegada > AHORA
+        compra = crear_compra(
+            db, cliente.id, vuelo, estado="activa", pagada_en=AHORA, codigo=codigo
+        )
+
+        viaje = service.viaje_de(db, compra, ahora=AHORA)
+
+        assert viaje.acciones.checkin is False
+        assert viaje.acciones.checkin_cierra_en is None
+
+
+def test_hu38_un_vuelo_que_ya_llego_o_un_tiquete_que_no_esta_comprado_no_traen_cierre(
+    db: Session, crear_usuario: Callable[..., Any]
+) -> None:
+    """HU-38: tampoco hay cierre si el vuelo ya llegó (aunque el planificador no lo marcó), si el
+    tiquete está cancelado o si está pendiente de decisión."""
     cliente = cliente_verificado(db, crear_usuario, nombre_usuario="historico_cierre_nulo")
 
     realizado = _vuelo(db, AHORA - timedelta(hours=3), estado="realizado")
@@ -567,6 +586,70 @@ def test_hu38_vuelos_llegados_o_cancelados_y_tiquetes_cancelados_no_traen_cierre
         codigo="PE38DE",
     )
     assert service.viaje_de(db, compra_pendiente, ahora=AHORA).acciones.checkin_cierra_en is None
+
+
+@pytest.mark.parametrize(
+    ("antes", "abierto"),
+    [(timedelta(0), False), (timedelta(microseconds=1), True)],
+    ids=["en_el_cierre", "un_microsegundo_antes"],
+)
+def test_hu38_el_borde_del_cierre_es_exacto(
+    db: Session, crear_usuario: Callable[..., Any], antes: timedelta, abierto: bool
+) -> None:
+    """HU-38 · RF-50: la ventana es [apertura, cierre): con `ahora == cierre` ya está cerrada y se
+    informa el cierre; un microsegundo antes sigue abierta y no hay cierre."""
+    cliente = cliente_verificado(db, crear_usuario, nombre_usuario=f"historico_borde_{abierto}")
+    vuelo = _vuelo(db, AHORA + timedelta(hours=1) + antes)
+    compra = crear_compra(db, cliente.id, vuelo, estado="activa", pagada_en=AHORA, codigo="BO38DE")
+
+    viaje = service.viaje_de(db, compra, ahora=AHORA)
+
+    assert viaje.acciones.checkin is abierto
+    assert viaje.acciones.checkin_cierra_en == (None if abierto else AHORA)
+
+
+def test_hu38_una_reubicacion_trae_el_cierre_del_vuelo_nuevo(
+    db: Session, crear_usuario: Callable[..., Any]
+) -> None:
+    """HU-38: en una compra reubicada solo cuenta el tiquete nuevo: sale el cierre de su vuelo
+    si ya cerró y no ha llegado."""
+    cliente = cliente_verificado(db, crear_usuario, nombre_usuario="historico_cierre_reubicada")
+    original = _vuelo(db, SALIDA, estado="cancelado")
+    compra = crear_compra(
+        db, cliente.id, original, estado="activa", pagada_en=AHORA, codigo="RU38BI"
+    )
+    nuevo_vuelo = _vuelo(db, AHORA + timedelta(minutes=30))
+    _reubicar(db, compra, nuevo_vuelo)
+
+    viaje = service.viaje_de(db, compra, ahora=AHORA)
+
+    assert viaje.acciones.checkin is False
+    assert viaje.acciones.checkin_abre_en is None
+    assert viaje.acciones.checkin_cierra_en == nuevo_vuelo.salida - timedelta(hours=1)
+
+
+def test_hu38_con_un_tiquete_cancelado_cuenta_solo_el_que_sigue_comprado(
+    db: Session, crear_usuario: Callable[..., Any]
+) -> None:
+    """HU-38: en una compra con un tiquete cancelado y otro comprado, el cierre es el del comprado
+    sin check-in; si ese ya hizo el check-in, no queda nada que informar."""
+    cliente = cliente_verificado(db, crear_usuario, nombre_usuario="historico_cierre_parcial")
+    vuelo = _vuelo(db, AHORA + timedelta(minutes=30))
+    compra = crear_compra(
+        db, cliente.id, vuelo, estado="activa", pagada_en=AHORA, cantidad=2, codigo="PA38RC"
+    )
+    cancelado, comprado = tiquetes_de(db, compra)
+    cancelado.estado = "cancelado"
+    db.flush()
+
+    viaje = service.viaje_de(db, compra, ahora=AHORA)
+    assert viaje.acciones.checkin is False
+    assert viaje.acciones.checkin_cierra_en == vuelo.salida - timedelta(hours=1)
+
+    crear_checkin(db, comprado.id)
+
+    viaje_hecho = service.viaje_de(db, compra, ahora=AHORA)
+    assert viaje_hecho.acciones.checkin_cierra_en is None
 
 
 def test_hu38_rnf23_el_cierre_sigue_la_regla_configurable(
