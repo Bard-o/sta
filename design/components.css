@@ -285,6 +285,29 @@ select.sta-input option { color: #15171a; }
 .sta-chatfab__dot { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: var(--on-accent); }
 .sta-chatfab--static { position: static; }
 
+/* ---------- Ventana del chatbot (S30 y S31) ---------- */
+/* Flota abajo a la derecha sobre el botón «Información»; en pantallas angostas ocupa toda la pantalla. */
+.sta-chat { position: fixed; right: var(--space-6); bottom: var(--space-6); z-index: 20; display: flex; flex-direction: column; width: min(400px, calc(100vw - 2 * var(--space-6))); height: min(640px, calc(100dvh - 2 * var(--space-6))); overflow: hidden; border-radius: var(--radius-xl); background: var(--glass-strong); border: 1px solid var(--glass-edge); box-shadow: var(--shadow-float); color: var(--ink); -webkit-backdrop-filter: blur(var(--blur-lg)) saturate(150%); backdrop-filter: blur(var(--blur-lg)) saturate(150%); }
+.sta-chat__head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4); border-bottom: 1px solid var(--glass-edge); }
+.sta-chat__dot { display: inline-grid; place-items: center; flex-shrink: 0; width: 32px; height: 32px; border-radius: var(--radius-sm); background: var(--accent); color: var(--on-accent); }
+.sta-chat__title { flex: 1; margin: 0; font-family: var(--font-display); font-size: 20px; line-height: 26px; font-weight: 600; }
+.sta-chat__log { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); overflow-y: auto; overscroll-behavior: contain; }
+.sta-chat__hint { margin: 0; font: 400 14px/20px var(--font-sans); color: var(--ink-muted); }
+.sta-bubble { max-width: 88%; min-width: 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); border: 1px solid var(--glass-edge); background: var(--glass); font: 400 14px/20px var(--font-sans); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sta-bubble--user { align-self: flex-end; background: var(--invert); border-color: var(--invert); color: var(--on-invert); }
+.sta-bubble--assistant { align-self: flex-start; }
+.sta-bubble--wide { max-width: 100%; align-self: stretch; }
+.sta-bubble__text { margin: 0; }
+.sta-bubble__links { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: var(--space-2) 0 0; padding: 0; list-style: none; white-space: normal; }
+.sta-chat__flights { display: flex; flex-direction: column; gap: var(--space-2); margin: var(--space-2) 0 0; padding: 0; list-style: none; white-space: normal; }
+.sta-chat__flight { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); border: 1px solid var(--glass-edge); background: var(--surface-inset); }
+.sta-chat__flight-code { font: 600 14px/18px var(--font-display); letter-spacing: 0.04em; }
+.sta-chat__flight-price { text-align: right; font: 600 16px/20px var(--font-display); }
+.sta-chat__flight-old { display: block; font: 400 12px/16px var(--font-sans); color: var(--ink-muted); text-decoration: line-through; }
+.sta-chat__flight-meta { grid-column: 1 / -1; margin: 0; font: 500 12px/16px var(--font-sans); color: var(--ink-muted); }
+.sta-chat__form { display: flex; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-top: 1px solid var(--glass-edge); }
+.sta-chat__form .sta-input { flex: 1; min-width: 0; }
+
 /* ---------- Layout helpers used by the screens ---------- */
 .sta-h1 { margin: 0; font-family: var(--font-display); font-size: 30px; line-height: 36px; font-weight: 600; }
 .sta-sub { margin: 4px 0 0; font: 500 13px/18px var(--font-sans); color: var(--ink-muted); }
@@ -305,6 +328,7 @@ select.sta-input option { color: #15171a; }
   .sta-nav .sta-search { display: none; }
   .sta-nav__item { padding: 0 var(--space-2); }
   .sta-seg { max-width: 100%; overflow-x: auto; }
+  .sta-chat { inset: 0; width: 100%; height: 100dvh; border-radius: 0; border: 0; }
 }
 /* Menú en dos filas cuando los items no caben junto a la placa y el usuario (≈1.100 px con el menú
    del cliente o del administrador): arriba la placa y el usuario, debajo los items. Así nada queda
@@ -320,7 +344,7 @@ select.sta-input option { color: #15171a; }
   .sta-nav__items { flex-wrap: wrap; overflow: visible; }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .sta-glass, .sta-pass__main, .sta-pass__stub, .sta-nav, .sta-dialog, .sta-chatfab { background: var(--glass-strong); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .sta-glass, .sta-pass__main, .sta-pass__stub, .sta-nav, .sta-dialog, .sta-chatfab, .sta-chat { background: var(--glass-strong); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 
 /* ---------- Tema claro: superficies sólidas, sin vidrio ---------- */
@@ -334,6 +358,7 @@ select.sta-input option { color: #15171a; }
 [data-theme="claro"] .sta-nav,
 [data-theme="claro"] .sta-dialog,
 [data-theme="claro"] .sta-chatfab,
+[data-theme="claro"] .sta-chat,
 [data-theme="claro"] .sta-btn--secondary { -webkit-backdrop-filter: none; backdrop-filter: none; }
 [data-theme="claro"] .sta-shell.sta-glass { border-color: var(--line); }
 /* Sombra suave en paneles y tarjetas, también los anidados en la ventana (la marcada es shadow-float). */
@@ -365,11 +390,15 @@ select.sta-input option { color: #15171a; }
 [data-theme="claro"] .sta-nav .sta-btn--ghost:hover { color: var(--on-signage); background: var(--signage-hover); }
 [data-theme="claro"] .sta-nav .sta-btn--secondary { background: transparent; color: var(--on-signage); border-color: var(--on-signage-muted); }
 [data-theme="claro"] .sta-nav .sta-btn--secondary:hover { background: var(--signage-hover); }
+[data-theme="claro"] .sta-chat__head { background: var(--signage); border-bottom-color: var(--signage); color: var(--on-signage); }
+[data-theme="claro"] .sta-chat__head .sta-btn--ghost { color: var(--on-signage-muted); }
+[data-theme="claro"] .sta-chat__head .sta-btn--ghost:hover { color: var(--on-signage); background: var(--signage-hover); }
 [data-theme="claro"] .sta-nav .sta-search { background: var(--signage-hover); border-color: var(--signage-line); color: var(--on-signage); }
 [data-theme="claro"] .sta-nav .sta-search input { color: var(--on-signage); }
 [data-theme="claro"] .sta-nav .sta-search input::placeholder { color: var(--on-signage-muted); }
 [data-theme="claro"] .sta-nav .sta-search__btn { background: var(--signage-line); color: var(--on-signage); }
 [data-theme="claro"] .sta-nav :focus-visible,
+[data-theme="claro"] .sta-chat__head :focus-visible,
 [data-theme="claro"] .sta-nav .sta-search:focus-within { outline-color: var(--accent); }
 
 /* Insignias: fondo teñido y sin borde, también la neutra. */
