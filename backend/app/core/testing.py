@@ -8,6 +8,8 @@
 - `base_confirmada`: sesiones que confirman de verdad (una por hilo) para pruebas de concurrencia;
   borra lo confirmado y falla si quedan datos (#129).
 - `smtp_falso`: reemplaza el servidor SMTP de app.core.mail (correos enviados, fallos simulados).
+- `llm_falso`: reemplaza al modelo de lenguaje de app.core.llm con respuestas, llamadas a
+  herramientas y fallas programadas; guarda cada petición (#230).
 - `_sin_llm_real` (automática, de sesión): borra la configuración LLM_* del .env y hace fallar
   cualquier petición HTTP real del adaptador (app/core/llm.py): ningún test habla con un
   proveedor, aunque el .env tenga una clave (#230).
@@ -24,12 +26,14 @@
 """
 
 import importlib
+import json
 import pkgutil
 import smtplib
 import threading
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, Self
@@ -258,6 +262,119 @@ class SmtpFalso:
             raise ConnectionRefusedError("SMTP simulado fuera de servicio")
         self.conexiones.append((host, port))
         return _ConexionSmtpFalsa(self.enviados, self.rechazados)
+
+
+@dataclass(frozen=True)
+class PeticionLLM:
+    """Lo que el código pidió al modelo de lenguaje en una llamada a `llm.completar`."""
+
+    mensajes: tuple[llm.Mensaje, ...]
+    herramientas: tuple[llm.Herramienta, ...]
+    max_tokens: int | None
+    plazo_segundos: float | None
+
+    @property
+    def nombres_de_herramientas(self) -> frozenset[str]:
+        return frozenset(h.nombre for h in self.herramientas)
+
+
+MODELO_FALSO = "modelo-falso"
+
+
+class LLMFalso:
+    """Modelo de lenguaje simulado que reemplaza a `llm.completar` (fixture `llm_falso`, #230).
+
+    Las respuestas se programan en orden, una por cada llamada que haga el código; una llamada
+    sin respuesta programada falla el test (`AssertionError`). Un chatbot que usa una
+    herramienta hace dos rondas:
+
+        def test_x(llm_falso):
+            llm_falso.llamar("buscar_vuelos", {"origen": "PEI"}).responder("Encontré 3 vuelos.")
+            ...
+            assert llm_falso.peticiones[0].nombres_de_herramientas == {"buscar_vuelos"}
+            assert llm_falso.ultima_peticion.mensajes[-1].rol == "tool"
+
+    peticiones: cada llamada recibida (mensajes, herramientas, max_tokens y plazo).
+    """
+
+    def __init__(self) -> None:
+        self.peticiones: list[PeticionLLM] = []
+        self._cola: deque[
+            llm.RespuestaLLM | llm.ProveedorNoDisponible | Callable[[PeticionLLM], llm.RespuestaLLM]
+        ] = deque()
+        self._llamadas = 0
+
+    @property
+    def ultima_peticion(self) -> PeticionLLM:
+        return self.peticiones[-1]
+
+    def responder(self, texto: str, *, modelo: str = MODELO_FALSO) -> Self:
+        """La siguiente llamada recibe este texto."""
+        return self.programar(llm.RespuestaLLM(texto=texto, modelo=modelo))
+
+    def llamar(
+        self, nombre: str, argumentos: dict[str, Any] | None = None, *, texto: str = ""
+    ) -> Self:
+        """La siguiente llamada recibe una llamada a la herramienta `nombre`."""
+        return self.llamar_varias((nombre, argumentos), texto=texto)
+
+    def llamar_varias(self, *llamadas: tuple[str, dict[str, Any] | None], texto: str = "") -> Self:
+        """La siguiente llamada recibe varias llamadas a herramientas a la vez."""
+        creadas = tuple(
+            llm.LlamadaHerramienta(
+                id=f"llamada_{i}",
+                nombre=nombre,
+                argumentos=dict(argumentos or {}),
+                argumentos_json=json.dumps(argumentos or {}, ensure_ascii=False),
+            )
+            for i, (nombre, argumentos) in enumerate(llamadas, start=1)
+        )
+        return self.programar(llm.RespuestaLLM(texto=texto, llamadas=creadas, modelo=MODELO_FALSO))
+
+    def fallar(self, motivo: str = "proveedor simulado sin respuesta") -> Self:
+        """La siguiente llamada lanza `llm.ProveedorNoDisponible` (RF-71)."""
+        return self.programar(llm.ProveedorNoDisponible(motivo))
+
+    def programar(
+        self,
+        respuesta: llm.RespuestaLLM
+        | llm.ProveedorNoDisponible
+        | Callable[[PeticionLLM], llm.RespuestaLLM],
+    ) -> Self:
+        """Encola una respuesta, una falla o una función que la arma a partir de la petición."""
+        self._cola.append(respuesta)
+        return self
+
+    def completar(
+        self,
+        mensajes: tuple[llm.Mensaje, ...],
+        *,
+        herramientas: tuple[llm.Herramienta, ...],
+        max_tokens: int | None,
+        plazo_segundos: float | None,
+    ) -> llm.RespuestaLLM:
+        peticion = PeticionLLM(mensajes, herramientas, max_tokens, plazo_segundos)
+        self.peticiones.append(peticion)
+        self._llamadas += 1
+        if not self._cola:
+            raise AssertionError(
+                f"llm_falso: la llamada {self._llamadas} no tiene respuesta programada; "
+                "usa responder(), llamar() o fallar()."
+            )
+        siguiente = self._cola.popleft()
+        if isinstance(siguiente, llm.ProveedorNoDisponible):
+            raise siguiente
+        if callable(siguiente):
+            return siguiente(peticion)
+        return siguiente
+
+
+@pytest.fixture
+def llm_falso(monkeypatch: pytest.MonkeyPatch) -> LLMFalso:
+    """`llm.completar` responde lo que programe el test, sin red (#230)."""
+    falso = LLMFalso()
+    monkeypatch.setattr(llm, "_proveedor", lambda: falso)
+    return falso
 
 
 @pytest.fixture
