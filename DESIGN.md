@@ -103,7 +103,7 @@ Dentro de `Shell` (la ventana) los paneles ya son tiles: no se apila vidrio sobr
 
 ### Componentes
 
-`Backdrop`, `Shell`, `TopNav`, `Glass`, `Button`, `Badge`, `Segmented`, `Field`, `SearchPill`, `StatTile`, `FlightPass`, `Board` (+ `Board.Flap`), `Meter`, `SeatMap` (+ `SeatMap.Legend`), `Dialog`, `ChatFab`, `Pasos`, `Checkbox`, `Radio`, `Switch`, `Icon` y el formateador `STA.cop()`. Su implementación de referencia está en `design/reference/components.reference.js` (React 18, `window.STA`; `Checkbox`, `Radio` y `Switch` solo están tipados en `components.d.ts`, su implementación vive en `frontend/src/components/ui/`); los estilos están en `design/components.css` y leen solo variables de `design/tokens.css`.
+`Backdrop`, `Shell`, `TopNav`, `Glass`, `Button`, `Badge`, `Segmented`, `Field`, `SearchPill`, `StatTile`, `FlightPass`, `Board` (+ `Board.Flap`), `Meter`, `SeatMap` (+ `SeatMap.Legend`), `Dialog`, `ChatFab`, `ChatWindow`, `Pasos`, `Checkbox`, `Radio`, `Switch`, `Icon` y el formateador `STA.cop()`. Su implementación de referencia está en `design/reference/components.reference.js` (React 18, `window.STA`; `ChatWindow`, `Checkbox`, `Radio` y `Switch` solo están tipados en `components.d.ts`, su implementación vive en `frontend/src/components/ui/`); los estilos están en `design/components.css` y leen solo variables de `design/tokens.css`.
 
 Las cuatro **Pantallas** son ejemplos armados con esos componentes a partir de los wireframes del documento de historias de usuario: S14 Resultados de búsqueda, S22 Monedero, S26 Cambio de silla y S09 Vuelos programados del administrador.
 
@@ -376,6 +376,17 @@ El botón flotante «Información» que abre el chatbot (IU-03), abajo a la dere
 
 - Props: `onClick`, `label`, `static` (en flujo, para documentación).
 - Disco `accent` con el ícono `info` sobre píldora `glass-strong`. No lo muestre a administradores ni root.
+
+### ChatWindow
+
+La ventana del chatbot (S30 y S31, IU-03) que abre `ChatFab`. Flota abajo a la derecha sobre el botón, que se oculta mientras está abierta; a 720 px o menos ocupa toda la pantalla.
+
+- Props: `mensajes` (`MensajeChat[]`: `rol`, `texto`, `vuelos`, `enlaces`), `pendiente` (el mensaje que se envía, con «Escribiendo…» debajo), `aviso` (bloque bajo la conversación: indisponibilidad o error del servidor), `borrador`, `onBorrador`, `onEnviar`, `onCerrar`, `onNavegar` e `inputRef`.
+- Vidrio `glass-strong` con `blur-lg`, `radius-xl` y `shadow-float`. En el tema Claro la cabecera es `signage`, como la barra. Burbuja del usuario en `invert`; la del asistente en `glass` con borde `glass-edge`.
+- Tarjeta de vuelo (`sta-chat__flight`): hora local del origen en `sta-flap`, código, precio vigente con el anterior tachado si hay promoción y una línea con ruta, fecha, clase y sillas libres. No es un enlace: el enlace al vuelo es el de `enlaces`.
+- El texto del asistente se pinta como texto (`white-space: pre-wrap`), nunca como HTML. Solo es enlace lo que viene en `enlaces` y cumple la lista de rutas permitidas (`lib/chatbot.ts`).
+- Accesibilidad: `role="dialog"` con nombre «Información»; la conversación es un `role="log"` con `aria-live="polite"`; el foco va al campo al abrir y vuelve a quien abrió al cerrar; `Escape` cierra. Los controles heredan los 44 × 44 px de `sta-btn` y `sta-input`.
+- El contenedor con la conversación, el envío y el foco es `layouts/chatbot-ventana.tsx`; `layouts/chat-abrir.ts` expone `useAbrirChat()` para abrirla desde una pantalla.
 
 ### Pasos
 

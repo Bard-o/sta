@@ -57,6 +57,12 @@ export declare function Dialog(props: DialogProps): React.ReactElement;
 export interface ChatFabProps { onClick?: () => void; label?: string; static?: boolean; className?: string; style?: React.CSSProperties }
 export declare function ChatFab(props: ChatFabProps): React.ReactElement;
 
+export interface ChatMessage { rol: 'usuario' | 'asistente'; texto: string; vuelos: ChatFlight[]; enlaces: { tipo: string; texto: string; ruta: string }[] }
+export interface ChatFlight { id: number; codigo: string; origen: { nombre: string; zona_horaria: string }; destino: { nombre: string }; salida: string; clase: 'economica' | 'primera'; precio_base: number; precio_vigente: number; porcentaje_descuento: number | null; disponibles: number }
+export interface ChatWindowProps { mensajes: ChatMessage[]; pendiente?: string | null; aviso?: React.ReactNode; borrador: string; onBorrador: (texto: string) => void; onEnviar: () => void; onCerrar: () => void; onNavegar?: () => void; inputRef?: React.Ref<HTMLInputElement> }
+/** Solo tipado: la implementación vive en `frontend/src/components/ui/chat-window.tsx`. */
+export declare function ChatWindow(props: ChatWindowProps): React.ReactElement;
+
 export interface CheckboxProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'> { /** Siempre con nombre accesible: <label> o aria-label. */ 'aria-label'?: string }
 export declare function Checkbox(props: CheckboxProps): React.ReactElement;
 
