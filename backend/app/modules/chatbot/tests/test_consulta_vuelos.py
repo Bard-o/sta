@@ -380,18 +380,117 @@ def test_hu47_ciudades_devuelve_el_catalogo(client: TestClient, llm_falso: LLMFa
 
 
 def test_hu47_como_maximo_5_tarjetas(client: TestClient, llm_falso: LLMFalso, db: Session):
-    """HU-47: la respuesta trae hasta 5 tarjetas aunque las búsquedas den más."""
+    """HU-47: la respuesta trae hasta 5 tarjetas aunque las herramientas den más."""
     for horas in range(5):
         crear_vuelo_publico(db, salida=SALIDA + timedelta(hours=horas))
     for horas in range(2):
-        crear_vuelo_publico(db, destino="MDE", salida=SALIDA + timedelta(hours=horas))
+        con_promocion = crear_vuelo_publico(
+            db, destino="MDE", salida=SALIDA + timedelta(hours=horas)
+        )
+        crear_promocion_bd(db, con_promocion)
     llm_falso.llamar("buscar_vuelos", {"origen": "PEI", "destino": "BOG"})
-    llm_falso.llamar("buscar_vuelos", {"origen": "PEI", "destino": "MDE"}).responder("Ahí van.")
+    llm_falso.llamar("promociones_vigentes").responder("Ahí van.")
 
-    cuerpo = enviar(client, "Búscame vuelos a Bogotá y a Medellín").json()
+    cuerpo = enviar(client, "Búscame vuelos a Bogotá y dime las promociones").json()
 
     assert len(cuerpo["vuelos"]) == 5
     assert len({v["id"] for v in cuerpo["vuelos"]}) == 5
+    assert all(v["porcentaje_descuento"] is None for v in cuerpo["vuelos"])
+    # El modelo solo habla de los vuelos que el usuario ve: las promociones no caben.
+    assert resultado_de_herramienta(llm_falso, 2)["promociones"] == []
+
+
+def test_rf29_un_mensaje_registra_una_sola_busqueda(
+    client_como: Callable[[Rol], TestClient], llm_falso: LLMFalso, db: Session
+):
+    """RF-29, SUP-34: aunque el modelo busque varias veces en un mensaje, se registra una."""
+    crear_vuelo_publico(db)
+    llm_falso.llamar("buscar_vuelos", BUSQUEDA).llamar(
+        "buscar_vuelos", {"origen": "PEI", "destino": "MDE"}
+    ).llamar("buscar_vuelos", {"origen": "BOG"}).responder("Listo.")
+
+    enviar(client_como(Rol.CLIENTE), "Búscame vuelos")
+
+    assert contar(db, "busquedas") == 1
+
+
+def test_hu47_el_enlace_de_busqueda_es_el_de_la_busqueda_de_las_tarjetas(
+    client: TestClient, llm_falso: LLMFalso, db: Session
+):
+    """HU-47: si una segunda búsqueda no encuentra nada, el enlace «Ver todos en la búsqueda» y
+    las tarjetas siguen siendo los de la primera."""
+    vuelo = crear_vuelo_publico(db)
+    llm_falso.llamar("buscar_vuelos", BUSQUEDA)
+    llm_falso.llamar("buscar_vuelos", {"origen": "PEI", "destino": "MAD"}).responder("Listo.")
+
+    cuerpo = enviar(client, "Búscame vuelos a Bogotá y a Madrid").json()
+
+    assert [v["id"] for v in cuerpo["vuelos"]] == [vuelo.id]
+    assert cuerpo["enlaces"][1] == {
+        "tipo": "buscar",
+        "texto": "Ver todos en la búsqueda",
+        "ruta": f"/buscar?origen=PEI&destino=BOG&fecha_desde={FECHA}&fecha_hasta={FECHA}",
+    }
+
+
+def test_hu47_una_segunda_busqueda_con_resultados_reemplaza_a_la_primera(
+    client: TestClient, llm_falso: LLMFalso, db: Session
+):
+    """HU-47: con dos búsquedas con resultados, el enlace y las tarjetas son los de la última."""
+    crear_vuelo_publico(db)
+    medellin = crear_vuelo_publico(db, destino="MDE")
+    llm_falso.llamar("buscar_vuelos", BUSQUEDA)
+    llm_falso.llamar("buscar_vuelos", {**BUSQUEDA, "destino": "MDE"}).responder("Listo.")
+
+    cuerpo = enviar(client, "Búscame vuelos a Bogotá y mejor a Medellín").json()
+
+    assert [v["id"] for v in cuerpo["vuelos"]] == [medellin.id]
+    assert cuerpo["enlaces"][1]["ruta"] == (
+        f"/buscar?origen=PEI&destino=MDE&fecha_desde={FECHA}&fecha_hasta={FECHA}"
+    )
+
+
+def test_hu47_los_vuelos_publicos_del_historial_se_filtran_antes_de_cortar_a_5(
+    client: TestClient, llm_falso: LLMFalso, db: Session
+):
+    """HU-47: 5 vuelos no públicos en el turno más reciente no dejan fuera a los públicos de un
+    turno anterior."""
+    publicos = [crear_vuelo_publico(db, salida=SALIDA + timedelta(hours=h)) for h in range(2)]
+    cancelados = [
+        crear_vuelo_publico(db, estado="cancelado", salida=SALIDA + timedelta(hours=h))
+        for h in range(5)
+    ]
+    historial = [
+        {"rol": "asistente", "texto": "Estos vuelos.", "vuelo_ids": [v.id for v in publicos]},
+        {"rol": "usuario", "texto": "¿Y otros?"},
+        {"rol": "asistente", "texto": "Estos otros.", "vuelo_ids": [v.id for v in cancelados]},
+    ]
+    llm_falso.responder("Hola.")
+
+    enviar(client, "Resérvame el primero", historial)
+
+    enum = definicion(llm_falso, "vuelo_de_la_conversacion").parametros["properties"]["codigo"][
+        "enum"
+    ]
+    assert enum == [v.codigo for v in publicos]
+
+
+def test_hu47_promociones_de_vuelos_no_publicos_no_dejan_sin_resultados(
+    client: TestClient, llm_falso: LLMFalso, db: Session
+):
+    """HU-47: si las 20 promociones más recientes son de vuelos cerrados a la venta, se sigue
+    con la página siguiente hasta encontrar las públicas."""
+    ahora = datetime.now(UTC)
+    publico = crear_vuelo_publico(db)
+    crear_promocion_bd(db, publico, porcentaje=15)
+    for minutos in range(25):
+        cerrado = crear_vuelo_publico(db, salida=ahora + timedelta(minutes=5 + minutos))
+        crear_promocion_bd(db, cerrado, porcentaje=50)
+    llm_falso.llamar("promociones_vigentes").responder("Hay una promoción.")
+
+    cuerpo = enviar(client, "¿Hay promociones?").json()
+
+    assert [(v["id"], v["porcentaje_descuento"]) for v in cuerpo["vuelos"]] == [(publico.id, 15)]
 
 
 @pytest.mark.parametrize(

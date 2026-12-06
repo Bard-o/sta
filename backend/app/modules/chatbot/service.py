@@ -64,7 +64,9 @@ constantes_desde_configuracion(
 MAX_RONDAS_HERRAMIENTAS = 3
 MAX_LLAMADAS_POR_RONDA = 5
 MAX_MENSAJES_EN_CURSO = 8  # por proceso: cada uno ocupa un hilo hasta 15 s
-PROMOCIONES_A_REVISAR = 20
+IDS_A_REVISAR = 20  # `vuelo_ids` del historial que se releen como máximo
+PROMOCIONES_A_REVISAR = 20  # por página
+PAGINAS_DE_PROMOCIONES = 5
 DIAS_MAX_DE_BUSQUEDA = 730  # el modelo solo busca hasta dos años adelante
 TEXTO_SIN_RESPUESTA = "No pude armar una respuesta. ¿Puedes reformular tu pregunta?"
 MENSAJE_LIMITE = "Enviaste muchos mensajes seguidos. Espera unos minutos y vuelve a intentarlo."
@@ -209,13 +211,30 @@ class _Acumulado:
     """Lo que las herramientas de este mensaje le piden a la respuesta: tarjetas y enlaces."""
 
     tarjetas: dict[int, VueloChatbot] = field(default_factory=dict)  # orden de llegada
-    busqueda: dict[str, str] | None = None  # parámetros de la última buscar_vuelos
+    busqueda: dict[str, str] | None = None  # parámetros de la búsqueda del enlace «buscar»
     busqueda_con_resultados: bool = False
+    busqueda_registrada: bool = False  # un mensaje registra una sola búsqueda (RF-29, SUP-34)
+    ids_de_busqueda: list[int] = field(default_factory=list)  # tarjetas de esa búsqueda
     enlaces: list[TipoEnlace] = field(default_factory=list)  # automáticos y pedidos
 
     def agregar_tarjeta(self, tarjeta: VueloChatbot) -> None:
         if tarjeta.id not in self.tarjetas and len(self.tarjetas) < MAX_VUELOS:
             self.tarjetas[tarjeta.id] = tarjeta
+
+    def agregar_busqueda(self, parametros: dict[str, str], tarjetas: list[VueloChatbot]) -> None:
+        """Guarda la búsqueda de la que salen las tarjetas, para el enlace «Ver todos en la
+        búsqueda». Una búsqueda con resultados reemplaza a la anterior y a sus tarjetas; una
+        sin resultados solo cuenta si todavía no hay una con resultados."""
+        if tarjetas:
+            for vuelo_id in self.ids_de_busqueda:
+                self.tarjetas.pop(vuelo_id, None)
+            self.busqueda = parametros
+            self.busqueda_con_resultados = True
+            self.ids_de_busqueda = [t.id for t in tarjetas]
+            for tarjeta in tarjetas:
+                self.agregar_tarjeta(tarjeta)
+        elif not self.busqueda_con_resultados:
+            self.busqueda = parametros
 
     def agregar_enlace(self, tipo: TipoEnlace) -> None:
         if tipo not in self.enlaces:
@@ -329,14 +348,18 @@ def _releer_vuelos_del_historial(
         for vuelo_id in entrada.vuelo_ids:
             if vuelo_id not in ids:
                 ids.append(vuelo_id)
+    # Primero se filtran los públicos y después se corta a 5. Se revisan como mucho
+    # IDS_A_REVISAR ids: cada uno es una lectura, y el historial lo escribe el navegador.
     detalles: list[vuelos_service.VueloDetalleGestion] = []
-    for vuelo_id in ids[:MAX_VUELOS]:
+    for vuelo_id in ids[:IDS_A_REVISAR]:
         try:
             detalle = vuelos_service.obtener_vuelo_detalle(db, vuelo_id, ahora=ahora)
         except NoEncontrado:
             continue
         if _es_publico(detalle.vuelo, ahora):
             detalles.append(detalle)
+            if len(detalles) == MAX_VUELOS:
+                break
     return detalles
 
 
@@ -532,19 +555,21 @@ def _buscar_vuelos(contexto: _Contexto, argumentos: dict[str, Any]) -> dict[str,
             fecha_hasta=datos.fecha_hasta,
             clase=datos.clase,
         ),
-        usuario=contexto.usuario,
+        # Solo la primera búsqueda del mensaje se registra para la recomendación (RF-29, SUP-34).
+        usuario=None if contexto.acumulado.busqueda_registrada else contexto.usuario,
         por_pagina=MAX_VUELOS,
         ahora=contexto.ahora,
     )
+    contexto.acumulado.busqueda_registrada = True
     tarjetas = [_tarjeta_de_busqueda(item, datos.clase or "economica") for item in pagina.items]
-    for tarjeta in tarjetas:
-        contexto.acumulado.agregar_tarjeta(tarjeta)
-    contexto.acumulado.busqueda = {
-        clave: valor.isoformat() if isinstance(valor, date) else str(valor)
-        for clave in _PARAMETROS_BUSCAR
-        if (valor := getattr(datos, clave)) is not None
-    }
-    contexto.acumulado.busqueda_con_resultados = pagina.total > 0
+    contexto.acumulado.agregar_busqueda(
+        {
+            clave: valor.isoformat() if isinstance(valor, date) else str(valor)
+            for clave in _PARAMETROS_BUSCAR
+            if (valor := getattr(datos, clave)) is not None
+        },
+        tarjetas,
+    )
     if not tarjetas:
         return {
             "total": 0,
@@ -561,47 +586,59 @@ def _buscar_vuelos(contexto: _Contexto, argumentos: dict[str, Any]) -> dict[str,
 
 
 def _promociones_vigentes(contexto: _Contexto, argumentos: dict[str, Any]) -> dict[str, Any]:
-    pagina = vuelos_service.listar_promociones(
-        contexto.db,
-        estado="vigente",
-        por_pagina=PROMOCIONES_A_REVISAR,
-        ahora=contexto.ahora,
-    )
     promociones: list[dict[str, Any]] = []
     vistos: set[int] = set()
-    for item in pagina.items:
-        if len(promociones) == MAX_VUELOS:
+    # Una promoción vigente puede ser de un vuelo que ya cerró su venta (no es público), así que
+    # se recorren varias páginas hasta juntar 5 vuelos públicos: un tope de lectura fijo dejaría
+    # al usuario sin promociones cuando las primeras no sirven.
+    for numero in range(1, PAGINAS_DE_PROMOCIONES + 1):
+        pagina = vuelos_service.listar_promociones(
+            contexto.db,
+            estado="vigente",
+            pagina=numero,
+            por_pagina=PROMOCIONES_A_REVISAR,
+            ahora=contexto.ahora,
+        )
+        for item in pagina.items:
+            if len(promociones) == MAX_VUELOS:
+                break
+            if item.vuelo.id in vistos or not _es_publico(item.vuelo, contexto.ahora):
+                continue
+            vistos.add(item.vuelo.id)
+            promocion = _promocion_para_el_modelo(contexto, item.vuelo.id)
+            if promocion is not None:
+                promociones.append(promocion)
+        if len(promociones) == MAX_VUELOS or numero * PROMOCIONES_A_REVISAR >= pagina.total:
             break
-        # Una promoción vigente puede ser de un vuelo que ya cerró su venta: no es público.
-        if item.vuelo.id in vistos or not _es_publico(item.vuelo, contexto.ahora):
-            continue
-        vistos.add(item.vuelo.id)
-        detalle = vuelos_service.obtener_vuelo_detalle(
-            contexto.db, item.vuelo.id, ahora=contexto.ahora
-        )
-        # La tarjeta muestra el descuento que se anuncia: la clase en promoción.
-        clase: Clase
-        if detalle.economica.promocion is not None:
-            clase, vigente = "economica", detalle.economica.promocion
-        elif detalle.primera.promocion is not None:
-            clase, vigente = "primera", detalle.primera.promocion
-        else:
-            continue
-        tarjeta = _tarjeta_de_detalle(detalle, clase)
-        contexto.acumulado.agregar_tarjeta(tarjeta)
-        promociones.append(
-            {
-                **_vuelo_para_el_modelo(tarjeta),
-                "clases_en_promocion": [
-                    "económica" if c == "economica" else "primera" for c in vigente.clases
-                ],
-                "vence": _local(vigente.fin, "America/Bogota"),
-            }
-        )
     if not promociones:
         return {"promociones": [], "nota": "No hay promociones vigentes ahora."}
     contexto.acumulado.agregar_enlace("noticias")
     return {"promociones": promociones}
+
+
+def _promocion_para_el_modelo(contexto: _Contexto, vuelo_id: int) -> dict[str, Any] | None:
+    """Una promoción vigente de un vuelo público, con su tarjeta en el acumulado; None si la
+    tarjeta no cabe (ya hay 5) o el vuelo ya no tiene promoción."""
+    detalle = vuelos_service.obtener_vuelo_detalle(contexto.db, vuelo_id, ahora=contexto.ahora)
+    # La tarjeta muestra el descuento que se anuncia: la clase en promoción.
+    clase: Clase
+    if detalle.economica.promocion is not None:
+        clase, vigente = "economica", detalle.economica.promocion
+    elif detalle.primera.promocion is not None:
+        clase, vigente = "primera", detalle.primera.promocion
+    else:
+        return None
+    tarjeta = _tarjeta_de_detalle(detalle, clase)
+    contexto.acumulado.agregar_tarjeta(tarjeta)
+    if tarjeta.id not in contexto.acumulado.tarjetas:
+        return None  # el modelo solo habla de los vuelos que el usuario ve
+    return {
+        **_vuelo_para_el_modelo(tarjeta),
+        "clases_en_promocion": [
+            "económica" if c == "economica" else "primera" for c in vigente.clases
+        ],
+        "vence": _local(vigente.fin, "America/Bogota"),
+    }
 
 
 def _ciudades(contexto: _Contexto, argumentos: dict[str, Any]) -> dict[str, Any]:
