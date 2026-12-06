@@ -57,6 +57,15 @@ export declare function Dialog(props: DialogProps): React.ReactElement;
 export interface ChatFabProps { onClick?: () => void; label?: string; static?: boolean; className?: string; style?: React.CSSProperties }
 export declare function ChatFab(props: ChatFabProps): React.ReactElement;
 
+export interface CheckboxProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'> { /** Siempre con nombre accesible: <label> o aria-label. */ 'aria-label'?: string }
+export declare function Checkbox(props: CheckboxProps): React.ReactElement;
+
+export interface RadioProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'> { /** Las opciones de un grupo comparten `name`. */ name?: string }
+export declare function Radio(props: RadioProps): React.ReactElement;
+
+export interface SwitchProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onChange' | 'role'> { checked: boolean; onCheckedChange: (activado: boolean) => void }
+export declare function Switch(props: SwitchProps): React.ReactElement;
+
 export interface IconProps { name: IconName; size?: 'sm' | 'lg'; label?: string; className?: string }
 export declare function Icon(props: IconProps): React.ReactElement;
 

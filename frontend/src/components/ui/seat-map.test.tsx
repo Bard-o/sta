@@ -143,6 +143,13 @@ describe("SeatMap · RF-54, IU-04", () => {
     expect(zona).toHaveAttribute("tabindex", "0");
   });
 
+  it("RNF-27 · HU-39: la internacional con maxHeight lleva sus 250 sillas dentro de la zona desplazable", () => {
+    render(<SeatMap tipo="internacional" maxHeight={560} />);
+    const zona = screen.getByRole("region", { name: "Filas de la cabina" });
+    expect(within(zona).getAllByRole("button", { name: /^Silla / })).toHaveLength(250);
+    expect(fila(11).className).toContain("sta-cabin__cols--3-4-3");
+  });
+
   it("SeatMap.Legend muestra las cuatro convenciones", () => {
     render(<SeatMap.Legend />);
     for (const texto of ["Libre", "Ocupada", "Tu silla actual", "La que eliges"]) {

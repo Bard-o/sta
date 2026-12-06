@@ -114,6 +114,44 @@ body { font-family: var(--font-sans); font-size: 15px; line-height: 22px; color:
 .sta-field__msg .sta-icon { width: 14px; height: 14px; margin-top: 1px; }
 select.sta-input option { color: #15171a; }
 
+/* ---------- Checkbox y radio (Checkbox, Radio) ---------- */
+/* Control nativo sin la apariencia del navegador: la caja de 20 px se dibuja con ::before y la marca con
+   ::after, así el área que se toca crece a 44 px en celular sin agrandar el dibujo. */
+.sta-check, .sta-radio { appearance: none; -webkit-appearance: none; display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.sta-check::before, .sta-radio::before, .sta-check::after, .sta-radio::after { content: ""; grid-area: 1 / 1; }
+.sta-check::before, .sta-radio::before { width: 20px; height: 20px; border: 1.5px solid var(--control-line); background: var(--field); transition: background-color .15s, border-color .15s; }
+.sta-check::before { border-radius: calc(var(--radius-sm) / 2); } /* 4 px: con los 8 px de radius-sm una caja de 20 px parece un círculo */
+.sta-radio::before { border-radius: 50%; }
+.sta-check:checked::before, .sta-check:indeterminate::before, .sta-radio:checked::before { background: var(--accent); border-color: var(--on-accent); }
+.sta-check::after { width: 6px; height: 11px; margin-top: -2px; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); opacity: 0; }
+.sta-radio::after { width: 8px; height: 8px; border-radius: 50%; background: var(--on-accent); opacity: 0; }
+.sta-check:checked::after, .sta-radio:checked::after { opacity: 1; }
+/* Indeterminada: una raya horizontal en lugar de la marca. */
+.sta-check:indeterminate::after { width: 10px; height: 0; margin-top: 0; border-width: 0 0 2px; transform: none; opacity: 1; }
+.sta-check:disabled, .sta-radio:disabled { cursor: not-allowed; opacity: .45; }
+.sta-check:focus-visible, .sta-radio:focus-visible { outline: none; }
+.sta-check:focus-visible::before, .sta-radio:focus-visible::before { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* Alto contraste: el sistema pinta el control nativo para que el estado no dependa de colores propios. */
+@media (forced-colors: active) {
+  .sta-check, .sta-radio { appearance: auto; }
+  .sta-check::before, .sta-check::after, .sta-radio::before, .sta-radio::after { content: none; }
+}
+
+/* ---------- Switch (Switch) y fichas (CampoFichas) ---------- */
+/* El interruptor es un botón role="switch": la pista de 48 × 28 px se dibuja con ::before y la perilla es
+   el span interno, así la caja del botón puede crecer a 44 px en celular sin agrandar el dibujo. */
+.sta-switch { position: relative; display: inline-grid; align-items: center; justify-items: start; flex: none; width: 48px; height: 28px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.sta-switch::before { content: ""; grid-area: 1 / 1; width: 48px; height: 28px; box-sizing: border-box; border-radius: var(--radius-pill); border: 1px solid var(--control-line); background: var(--field); transition: background-color .15s, border-color .15s; }
+.sta-switch__thumb { grid-area: 1 / 1; z-index: 1; width: 20px; height: 20px; margin-left: 5px; border-radius: var(--radius-pill); background: var(--ink-muted); transition: transform .15s, background-color .15s; }
+.sta-switch[aria-checked="true"]::before { border-color: var(--accent); background: var(--accent); }
+.sta-switch[aria-checked="true"] .sta-switch__thumb { transform: translateX(20px); background: var(--on-accent); }
+.sta-switch:disabled { cursor: not-allowed; opacity: .5; }
+.sta-switch:focus-visible { outline: none; }
+.sta-switch:focus-visible::before { outline: 2px solid var(--focus); outline-offset: 2px; }
+.sta-ficha { height: 32px; padding: 0 var(--space-3); border-radius: var(--radius-pill); border: 1px solid var(--control-line); background: var(--field); color: var(--ink-muted); font: 600 14px/20px var(--font-sans); cursor: pointer; }
+.sta-ficha[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.sta-ficha:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
 /* ---------- Search pill ---------- */
 .sta-search { display: flex; align-items: center; gap: var(--space-2); height: 40px; min-width: 260px; padding: 0 6px 0 14px; border-radius: var(--radius-pill); background: var(--field); border: 1px solid var(--glass-edge); color: var(--ink-faint); }
 .sta-search input { flex: 1; min-width: 0; height: 100%; border: 0; background: none; color: var(--ink); font: 400 14px/20px var(--font-sans); outline: none; }
@@ -204,22 +242,22 @@ select.sta-input option { color: #15171a; }
 .sta-meter__of { color: var(--ink-muted); font-weight: 500; }
 
 /* ---------- Seat map ---------- */
-.sta-cabin { position: relative; max-width: 100%; display: inline-flex; flex-direction: column; align-items: center; padding: 64px var(--space-6) var(--space-5); border-radius: 160px 160px var(--radius-xl) var(--radius-xl); background: var(--glass-inset); border: 1px solid var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-highlight); }
+.sta-cabin { --cabin-seat: 32px; --cabin-gap: 6px; --cabin-num: 26px; --cabin-aisle: 22px; position: relative; max-width: 100%; display: inline-flex; flex-direction: column; align-items: center; padding: 64px var(--space-6) var(--space-5); border-radius: 160px 160px var(--radius-xl) var(--radius-xl); background: var(--glass-inset); border: 1px solid var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-highlight); }
 .sta-cabin__scroll { overflow: auto; scrollbar-width: thin; padding: 2px; max-width: 100%; }
 .sta-cabin__scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.sta-cabin__letters, .sta-cabin__row { display: grid; grid-template-columns: 26px repeat(2, 32px) 22px repeat(3, 32px); gap: 6px; align-items: center; }
+.sta-cabin__letters, .sta-cabin__row { display: grid; grid-template-columns: var(--cabin-num) repeat(2, var(--cabin-seat)) var(--cabin-aisle) repeat(3, var(--cabin-seat)); gap: var(--cabin-gap); align-items: center; }
 /* Cabina internacional (Apéndice A): primera 2-1-2 y económica 3-4-3, con un pasillo entre grupos. */
-.sta-cabin__cols--2-1-2 { grid-template-columns: 26px repeat(2, 32px) 22px 32px 22px repeat(2, 32px); }
-.sta-cabin__cols--3-4-3 { grid-template-columns: 26px repeat(3, 32px) 22px repeat(4, 32px) 22px repeat(3, 32px); }
+.sta-cabin__cols--2-1-2 { grid-template-columns: var(--cabin-num) repeat(2, var(--cabin-seat)) var(--cabin-aisle) var(--cabin-seat) var(--cabin-aisle) repeat(2, var(--cabin-seat)); }
+.sta-cabin__cols--3-4-3 { grid-template-columns: var(--cabin-num) repeat(3, var(--cabin-seat)) var(--cabin-aisle) repeat(4, var(--cabin-seat)) var(--cabin-aisle) repeat(3, var(--cabin-seat)); }
 .sta-cabin__letters { margin-bottom: var(--space-2); font-family: var(--font-display); font-weight: 600; font-size: 14px; color: var(--ink-muted); text-align: center; }
-.sta-cabin__row { margin-bottom: 6px; }
+.sta-cabin__row { margin-bottom: var(--cabin-gap); }
 .sta-cabin__num { font: 500 11px/1 var(--font-sans); color: var(--ink-muted); text-align: right; padding-right: 4px; font-variant-numeric: tabular-nums; }
 .sta-cabin__class { margin: var(--space-2) 0 var(--space-3); padding-top: var(--space-3); text-align: center; font: 600 11px/14px var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-muted); }
 .sta-cabin__class + .sta-cabin__row, .sta-cabin__class--first { border-top: 0; }
 .sta-cabin__class--split { border-top: 1.5px dashed var(--control-line); }
 .sta-cabin__foot { margin-top: var(--space-3); font: 500 12px/16px var(--font-sans); color: var(--ink-muted); }
 .sta-cabin__dim { opacity: .4; }
-.sta-seat { width: 32px; height: 32px; border-radius: var(--radius-sm) var(--radius-sm) 6px 6px; border: 1.5px solid var(--control-line); background: transparent; color: var(--ink); font: 600 10px/1 var(--font-display); letter-spacing: 0.02em; cursor: pointer; padding: 0; }
+.sta-seat { width: var(--cabin-seat, 32px); height: var(--cabin-seat, 32px); border-radius: var(--radius-sm) var(--radius-sm) 6px 6px; border: 1.5px solid var(--control-line); background: transparent; color: var(--ink); font: 600 10px/1 var(--font-display); letter-spacing: 0.02em; cursor: pointer; padding: 0; }
 .sta-seat:hover:not(:disabled) { background: var(--glass-hover); border-color: var(--ink); }
 .sta-seat--taken { cursor: not-allowed; border-color: transparent; background: var(--seat-taken) repeating-linear-gradient(135deg, var(--ink-faint) 0 1.5px, transparent 1.5px 6px); }
 .sta-seat--current { background: var(--seat-current); color: var(--on-seat-current); border-color: var(--seat-current); }
@@ -254,7 +292,7 @@ select.sta-input option { color: #15171a; }
 .sta-row { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 .sta-between { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; }
 .sta-muted { color: var(--ink-muted); }
-.sta-pager { display: flex; align-items: center; gap: var(--space-2); font: 500 13px/18px var(--font-sans); color: var(--ink-muted); }
+.sta-pager { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font: 500 13px/18px var(--font-sans); color: var(--ink-muted); }
 .sta-pager__n { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--control-line); color: var(--ink); background: transparent; font: 600 13px/1 var(--font-sans); }
 .sta-pager__n[aria-current="page"] { background: var(--invert); color: var(--on-invert); border-color: var(--invert); }
 
@@ -351,3 +389,27 @@ select.sta-input option { color: #15171a; }
 
 /* Ocupación: pista suave y relleno de tinta. */
 [data-theme="claro"] .sta-meter__track { background: var(--line-soft); border-color: transparent; }
+
+/* ---------- Objetivos táctiles en celular (RNF-27) ---------- */
+/* En celular (hasta 720 px, o con puntero grueso) todo control mide al menos --touch-min (44 × 44 px).
+   Un componente nuevo con un control táctil se agrega a esta lista. Las sillas no van en la lista:
+   su tamaño sale de --cabin-seat y la leyenda sigue en 22 px. Excepción (DESIGN.md › Responsive):
+   si la cabina no cabe (3-4-3 a 360 px) se desplaza dentro de .sta-cabin__scroll, nunca la página.
+   min-width reemplaza el min-width: auto de los ítems flex, así que los controles que comparten fila
+   con otros llevan flex-shrink: 0 para no encogerse por debajo de su texto. */
+@media (max-width: 720px), (pointer: coarse) {
+  .sta-btn, .sta-nav__item, .sta-brand, .sta-user, .sta-link, .sta-seg__opt, .sta-input,
+  .sta-search__btn, .sta-pager__n, .sta-check, .sta-radio, .sta-switch, .sta-ficha {
+    min-height: var(--touch-min);
+    min-width: var(--touch-min);
+  }
+  .sta-btn, .sta-nav__item, .sta-seg__opt, .sta-pager__n, .sta-brand, .sta-user { flex-shrink: 0; }
+  .sta-search { min-height: var(--touch-min); }
+  .sta-link { display: inline-flex; align-items: center; }
+  .sta-user { justify-content: center; }
+  /* Casilla, botón de opción e interruptor: la caja de toque mide 44 px pero el diseño sigue ocupando
+     20 × 20 px (28 de alto el interruptor); el margen negativo devuelve el espacio que sobra. */
+  .sta-check, .sta-radio { margin: calc((var(--touch-min) - 20px) / -2); }
+  .sta-switch { margin-block: calc((28px - var(--touch-min)) / 2); }
+  .sta-cabin { --cabin-seat: var(--touch-min); --cabin-gap: var(--space-1); --cabin-num: var(--space-5); --cabin-aisle: var(--space-4); padding-left: var(--space-2); padding-right: var(--space-2); }
+}
