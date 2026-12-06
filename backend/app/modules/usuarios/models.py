@@ -108,6 +108,13 @@ class Usuario(TimestampMixin, Base):
 
     # HU-08, RF-09: suscripción al correo de noticias. Nace desactivada.
     suscrito_noticias: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    # HU-45, RF-63: correo semanal de recomendaciones. Nace activado, también para las cuentas
+    # que ya existían al agregar la columna (la migración trae el mismo `server_default`).
+    suscrito_recomendaciones: Mapped[bool] = mapped_column(Boolean, server_default=true())
+    # Fecha del último correo de recomendaciones; null si nunca se le ha enviado (RF-63).
+    ultimo_correo_recomendaciones_en: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
     # Token del enlace «cancelar suscripción» (HU-08, RF-56): no vence. Se guarda en claro
     # porque `suscriptores_noticias` lo devuelve para incluirlo en cada correo; solo permite
     # darse de baja.
