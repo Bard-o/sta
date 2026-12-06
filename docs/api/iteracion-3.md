@@ -225,7 +225,10 @@ Los schemas de [la iteración 2](iteracion-2.md#tipos-del-módulo-2) cambian as�
 | `decidir_hasta` | El plazo más próximo de los pendientes de decisión. |
 | `checkin` | Algún tiquete `comprado` sin check-in y con la ventana abierta (HU-38). |
 | `checkin_abre_en` | Si `checkin` es `false` y algún tiquete tiene la ventana por abrir: la apertura más próxima. |
+| `checkin_cierra_en` | Si `checkin` es `false`, ningún tiquete tiene la ventana por abrir y alguno la cerró sin check-in en un vuelo `programado` que no ha llegado: el cierre más reciente (HU-38). |
 | `cambiar_silla` | Algún tiquete `comprado`, sin check-in ni cambio usado y antes del cierre del check-in (HU-39). |
+
+Los tres campos del check-in se excluyen: con la ventana abierta solo `checkin`; si no, la apertura o, a falta de ella, el cierre. Sin tiquetes pendientes de check-in (todos lo hicieron, o están cancelados, reembolsados, reubicados o pendientes de decisión, o su vuelo ya llegó o se canceló) los tres quedan en `false`/`null`. La ventana sale de la configuración (RNF-23); la interfaz no la recalcula.
 
 Una compra reubicada (U2B6KM, vuelos 211 y 212) se ve así:
 
@@ -238,7 +241,7 @@ Una compra reubicada (U2B6KM, vuelos 211 y 212) se ve así:
   "total": 320000,
   "cancelada_en": null,
   "total_reembolsado": 0,
-  "acciones": { "pagar": false, "cancelar": true, "cancelar_hasta": "2027-04-16T13:00:00Z", "decidir": false, "decidir_hasta": null, "checkin": false, "checkin_abre_en": "2027-04-15T14:00:00Z", "cambiar_silla": true },
+  "acciones": { "pagar": false, "cancelar": true, "cancelar_hasta": "2027-04-16T13:00:00Z", "decidir": false, "decidir_hasta": null, "checkin": false, "checkin_abre_en": "2027-04-15T14:00:00Z", "checkin_cierra_en": null, "cambiar_silla": true },
   "tramos": [
     { "vuelo": { "id": 211, "codigo": "STA-00211", "estado": "cancelado", "…": "VueloViaje" }, "orden": 0, "reemplaza_tramo": null },
     { "vuelo": { "id": 212, "codigo": "STA-00212", "estado": "programado", "…": "VueloViaje" }, "orden": 0, "reemplaza_tramo": 0 }
@@ -490,7 +493,7 @@ Sin cuerpo. Devuelve la reserva con `estado: "cancelada"` y `cancelada_en`.
 
 - El histórico y su detalle traen los campos nuevos de `Viaje` descritos en [Tipos del módulo](#tipos-del-módulo): `cancelada_en`, `total_reembolsado`, `acciones` y, en cada tiquete, `decidir_hasta`, `cancelado_en`, `valor_reembolsado`, `tiquete_original_id` y `checkin`.
 - `GET /reservas/{reserva_id}` devuelve una reserva del cliente en cualquier estado (`404` si no existe o es de otro). Es el detalle que abre S19 para una reserva, como `GET /compras/{id}` lo es para una compra.
-- Las acciones de cada viaje son las de `AccionesViaje`: el botón «Cancelar» (S20 o S19) sale de `acciones.cancelar`, «Decidir» de `acciones.decidir`, «Check-in» de `acciones.checkin` y «Cambiar silla» de `acciones.cambiar_silla`.
+- Las acciones de cada viaje son las de `AccionesViaje`: el botón «Cancelar» (S20 o S19) sale de `acciones.cancelar`, «Decidir» de `acciones.decidir`, «Hacer check-in» habilitado de `acciones.checkin` y, fuera de la ventana, deshabilitado con la fecha de `acciones.checkin_abre_en` o de `acciones.checkin_cierra_en` (HU-38), y «Cambiar silla» de `acciones.cambiar_silla`.
 - La compra de una reserva pagada en parte comparte código con la reserva; las dos aparecen en sus pestañas.
 
 | HTTP | `codigo` | Cuándo |
@@ -1317,7 +1320,7 @@ Además:
 - **Límites en la reubicación.** No aplica el límite de 5 tiquetes (RF-32). Sí aplican el cupo de la clase (`clase_agotada`), el documento duplicado (`viajero_duplicado`, que ya impone el índice) y los menores (`menor_sin_adulto`).
 - **Tiquetes pendientes de decisión.** No se cancelan con HU-34: se deciden con HU-33.
 - **Todo o nada.** Decisiones, cancelaciones y check-in por lotes se aplican completos o no se aplica ninguno (RNF-17).
-- **Cambio de contrato en reservas.** `EstadoTiquete` suma `pendiente_decision`, y `TiqueteViaje`, `TramoViaje` y `Viaje` suman los campos de [Tipos del módulo](#tipos-del-módulo). El frontend regenera sus tipos con `npm run gen:api`.
+- **Cambio de contrato en reservas.** `EstadoTiquete` suma `pendiente_decision`, y `TiqueteViaje`, `TramoViaje` y `Viaje` suman los campos de [Tipos del módulo](#tipos-del-módulo). `AccionesViaje` suma `checkin_cierra_en` (#222). El frontend regenera sus tipos con `npm run gen:api`.
 
 ## Mocks para el frontend
 

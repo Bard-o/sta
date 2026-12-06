@@ -1,6 +1,7 @@
 import { getResponse } from "msw";
 import { handlers } from "./handlers";
 import { CONTRASENA_MOCK } from "./datos";
+import { ventanaDeCheckin } from "./reglas";
 import { db } from "./estado";
 
 /** Resuelve la petición con los handlers de MSW, sin red ni service worker. */
@@ -1306,6 +1307,7 @@ describe("API simulada de la iteración 3 (MSW)", () => {
       return todas.find((v) => v.codigo === codigo)!.acciones;
     };
     // Q4W8ZT sale en 40 minutos: ya no se cancela y el check-in cerró.
+    const salidaQ4 = db.viajes.find((v) => v.codigo === "Q4W8ZT")!.tramos[0].vuelo.salida;
     expect(await acciones("Q4W8ZT")).toEqual({
       pagar: false,
       cancelar: false,
@@ -1314,18 +1316,21 @@ describe("API simulada de la iteración 3 (MSW)", () => {
       decidir_hasta: null,
       checkin: false,
       checkin_abre_en: null,
+      checkin_cierra_en: ventanaDeCheckin(salidaQ4).cierra_en,
       cambiar_silla: false,
     });
     // T3K9WE: check-in abierto; Marta y Jorge ya usaron o gastaron el cambio de silla.
     expect(await acciones("T3K9WE")).toMatchObject({
       cancelar: true,
       checkin: true,
+      checkin_cierra_en: null,
       cambiar_silla: false,
     });
     // V6N4JA: el check-in todavía no abre.
     const porAbrir = await acciones("V6N4JA");
     expect(porAbrir).toMatchObject({ cancelar: true, checkin: false, cambiar_silla: true });
     expect(porAbrir.checkin_abre_en).not.toBeNull();
+    expect(porAbrir.checkin_cierra_en).toBeNull();
     // F7M4YR ya decidió; G8T3VW también.
     expect(await acciones("F7M4YR")).toMatchObject({ decidir: false });
   });

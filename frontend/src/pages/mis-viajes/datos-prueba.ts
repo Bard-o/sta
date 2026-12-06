@@ -130,6 +130,7 @@ export const SIN_ACCIONES: Acciones = {
   decidir_hasta: null,
   checkin: false,
   checkin_abre_en: null,
+  checkin_cierra_en: null,
   cambiar_silla: false,
 };
 export const acciones = (c: Partial<Acciones> = {}): Acciones => ({ ...SIN_ACCIONES, ...c });

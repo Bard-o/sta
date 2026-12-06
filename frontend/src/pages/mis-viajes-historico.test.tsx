@@ -303,13 +303,15 @@ describe("S19 · Mis viajes: estado, detalle y acciones de cada compra (HU-36)",
     const c = await tarjeta("Compra R5T2LM");
     const enlace = await c.findByRole("link", { name: /^Hacer check-in/ });
     expect(enlace).toHaveAttribute("href", "/mis-viajes/compras/71/check-in");
+    expect(c.queryByRole("button", { name: /Hacer check-in/ })).toBeNull();
+    expect(c.queryByText(/El check-in (abre|cerró) el/)).toBeNull();
     await userEvent.click(enlace);
 
     expect(await screen.findByText("S25 Check-in")).toBeVisible();
     expect(router.state.location.pathname).toBe("/mis-viajes/compras/71/check-in");
   });
 
-  it("HU-38: antes de que abra el check-in dice cuándo abre y no ofrece el enlace", async () => {
+  it("HU-38: con el check-in por abrir, «Hacer check-in» aparece deshabilitado con la fecha y hora de apertura", async () => {
     responderApi({
       [MIS_VIAJES]: ok([
         compra({ acciones: acciones({ checkin_abre_en: "2027-04-14T11:00:00Z" }) }),
@@ -319,10 +321,51 @@ describe("S19 · Mis viajes: estado, detalle y acciones de cada compra (HU-36)",
     abrir("/mis-viajes?tipo=compra");
 
     const c = await tarjeta("Compra R5T2LM");
-    expect(
-      await c.findByText("El check-in abre el 14/04/2027 a las 06:00 (hora de Colombia)."),
-    ).toBeVisible();
+    const boton = await c.findByRole("button", { name: /^Hacer check-in/ });
+    const texto = "El check-in abre el 14/04/2027 a las 06:00 (hora de Colombia).";
+    expect(boton).toBeDisabled();
+    expect(boton).toHaveAccessibleDescription(texto);
+    expect(c.getByText(texto)).toBeVisible();
     expect(c.queryByRole("link", { name: /Hacer check-in/ })).toBeNull();
+  });
+
+  it("HU-38: con el check-in cerrado, «Hacer check-in» aparece deshabilitado con la fecha y hora de cierre", async () => {
+    responderApi({
+      [MIS_VIAJES]: ok([
+        compra({ acciones: acciones({ checkin_cierra_en: "2026-12-05T17:09:00Z" }) }),
+      ]),
+      [MONEDERO]: saldo,
+    });
+    abrir("/mis-viajes?tipo=compra");
+
+    const c = await tarjeta("Compra R5T2LM");
+    const boton = await c.findByRole("button", { name: /^Hacer check-in/ });
+    const texto = "El check-in cerró el 05/12/2026 a las 12:09 (hora de Colombia).";
+    expect(boton).toBeDisabled();
+    expect(boton).toHaveAccessibleDescription(texto);
+    expect(c.getByText(texto)).toBeVisible();
+    expect(c.queryByRole("link", { name: /Hacer check-in/ })).toBeNull();
+  });
+
+  it("HU-38: si todos los viajeros ya hicieron el check-in no se ofrece la opción", async () => {
+    responderApi({
+      [MIS_VIAJES]: ok([
+        compra({
+          acciones: SIN_ACCIONES,
+          viajeros: [
+            viajero(7101, "Camilo", "Ríos", [[0, "12A", 262_500, "comprado", { checkin: true }]]),
+          ],
+        }),
+      ]),
+      [MONEDERO]: saldo,
+    });
+    abrir("/mis-viajes?tipo=compra");
+
+    const c = await tarjeta("Compra R5T2LM");
+    expect(await c.findByText("Check-in hecho")).toBeVisible();
+    expect(c.queryByRole("button", { name: /Hacer check-in/ })).toBeNull();
+    expect(c.queryByRole("link", { name: /Hacer check-in/ })).toBeNull();
+    expect(c.queryByText(/El check-in (abre|cerró)/)).toBeNull();
   });
 
   it("HU-39: cambiar silla sale de acciones.cambiar_silla y lleva a S26 con el regreso a Mis viajes", async () => {
@@ -364,6 +407,7 @@ describe("S19 · Mis viajes: estado, detalle y acciones de cada compra (HU-36)",
     const c = await tarjeta("Compra R5T2LM");
     expect(await c.findByText("Realizada")).toBeVisible();
     expect(c.queryByRole("link", { name: /Decidir|Hacer check-in|Cambiar silla/ })).toBeNull();
+    expect(c.queryByRole("button", { name: /Hacer check-in/ })).toBeNull();
     expect(c.queryByRole("button", { name: /Cancelar tiquetes/ })).toBeNull();
   });
 

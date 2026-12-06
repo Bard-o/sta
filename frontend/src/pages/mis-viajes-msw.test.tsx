@@ -115,5 +115,24 @@ describe("S19 · Mis viajes con la API simulada", () => {
     const sinCancelar = await tarjeta("Compra Q4W8ZT");
     expect(sinCancelar.getByRole("button", { name: /^Cancelar tiquetes/ })).toBeDisabled();
     expect(sinCancelar.getByText(/No hay tiquetes que puedas cancelar/)).toBeVisible();
+    // HU-38: el check-in cerrado sale deshabilitado con su cierre.
+    expect(sinCancelar.getByRole("button", { name: /^Hacer check-in/ })).toBeDisabled();
+    expect(
+      sinCancelar.getByText(
+        /^El check-in cerró el \d{2}\/\d{2}\/\d{4} a las \d{2}:\d{2} \(hora de Colombia\)\.$/,
+      ),
+    ).toBeVisible();
+    // HU-38: el check-in por abrir sale deshabilitado con su apertura.
+    const porAbrir = await tarjeta("Compra V6N4JA");
+    expect(porAbrir.getByRole("button", { name: /^Hacer check-in/ })).toBeDisabled();
+    expect(
+      porAbrir.getByText(
+        /^El check-in abre el \d{2}\/\d{2}\/\d{4} a las \d{2}:\d{2} \(hora de Colombia\)\.$/,
+      ),
+    ).toBeVisible();
+    // HU-38: sin tiquetes por embarcar no hay opción de check-in.
+    expect(
+      (await tarjeta("Compra R7L2DQ")).queryByRole("button", { name: /Hacer check-in/ }),
+    ).toBeNull();
   });
 });

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.testing import CONTRASENA_TEST
 from app.modules.reservas.tests.apoyo import cliente_verificado
-from app.modules.reservas.tests.fabricas import crear_reserva
+from app.modules.reservas.tests.fabricas import crear_compra, crear_reserva
 from app.modules.vuelos.tests.fabricas import crear_vuelo
 
 
@@ -57,3 +57,24 @@ def test_hu36_el_detalle_de_la_reserva_trae_el_historico_y_las_acciones(
         error = client.get(f"/api/v1/reservas/{reserva_id}")
         assert error.status_code == 404, error.text
         assert error.json()["error"]["codigo"] == "no_encontrado"
+
+
+def test_hu38_el_detalle_de_la_compra_trae_el_cierre_del_checkin(
+    db: Session, client: TestClient, crear_usuario: Callable[..., Any]
+) -> None:
+    """HU-38: `GET /compras/{id}` con el check-in cerrado trae `acciones.checkin_cierra_en` y no
+    la apertura."""
+    cliente = cliente_verificado(db, crear_usuario, nombre_usuario="api_historico_cierre")
+    vuelo = crear_vuelo(db, salida=datetime.now(UTC) + timedelta(minutes=30))
+    compra = crear_compra(db, cliente.id, vuelo, estado="activa", pagada_en=datetime.now(UTC))
+    _login(client, cliente)
+
+    respuesta = client.get(f"/api/v1/compras/{compra.id}")
+
+    assert respuesta.status_code == 200, respuesta.text
+    acciones = respuesta.json()["acciones"]
+    assert acciones["checkin"] is False
+    assert acciones["checkin_abre_en"] is None
+    assert datetime.fromisoformat(acciones["checkin_cierra_en"]) == vuelo.salida - timedelta(
+        hours=1
+    )
