@@ -1535,7 +1535,8 @@ describe("API simulada de la iteración 4 (MSW)", () => {
     const promociones = await preguntar("¿Hay alguna promoción?");
     expect(promociones.body.vuelos.map((v: VueloChat) => v.codigo)).toEqual(["STA-00131"]);
 
-    // Toda ruta de toda respuesta cumple la lista permitida (RNF-29).
+    // Toda ruta de toda respuesta cumple la lista permitida y un enlace `vuelo` apunta a un vuelo de
+    // `vuelos` de la misma respuesta (RF-68, RNF-15).
     await entrar("lauragomez");
     const mensajes = [
       "Búscame vuelos de Pereira a Bogotá",
@@ -1549,10 +1550,16 @@ describe("API simulada de la iteración 4 (MSW)", () => {
     for (const mensaje of mensajes) {
       const { body } = await preguntar(mensaje);
       expect(body.enlaces.length).toBeLessThanOrEqual(3);
-      for (const e of body.enlaces as EnlaceChat[]) expect(e.ruta).toMatch(RUTA_PERMITIDA);
+      for (const e of body.enlaces as EnlaceChat[]) {
+        expect(e.ruta).toMatch(RUTA_PERMITIDA);
+        if (e.tipo === "vuelo") {
+          const id = Number(e.ruta.split("/").at(-1));
+          expect((body.vuelos as VueloChat[]).map((v) => v.id)).toContain(id);
+        }
+      }
     }
 
-    // «Resérvame ese vuelo» enlaza el vuelo del contexto y no crea nada.
+    // «Resérvame ese vuelo» devuelve la tarjeta del vuelo en contexto y su enlace, y no crea nada.
     const reservas = db.viajes.length;
     const reservame = await preguntar("Resérvame ese vuelo", [
       { rol: "usuario", texto: "Búscame vuelos de Pereira a Bogotá" },
@@ -1561,7 +1568,15 @@ describe("API simulada de la iteración 4 (MSW)", () => {
     expect(reservame.body.enlaces).toEqual([
       expect.objectContaining({ tipo: "vuelo", ruta: "/vuelos/158" }),
     ]);
-    expect((await preguntar("Resérvame ese vuelo")).body.enlaces[0].ruta).toBe("/vuelos/131");
+    expect(reservame.body.vuelos.map((v: VueloChat) => v.codigo)).toEqual(["STA-00158"]);
+    const sinContexto = await preguntar("Resérvame ese vuelo");
+    expect(sinContexto.body.enlaces[0].ruta).toBe("/vuelos/131");
+    expect(sinContexto.body.vuelos.map((v: VueloChat) => v.id)).toEqual([131]);
+    // Un vuelo que no es público (realizado, cancelado o inexistente) se ignora.
+    const noPublico = await preguntar("Resérvame ese vuelo", [
+      { rol: "asistente", texto: "Mira.", vuelo_ids: [12, 44, 9999] },
+    ]);
+    expect(noPublico.body.enlaces[0].ruta).toBe("/vuelos/131");
     expect(db.viajes).toHaveLength(reservas);
 
     const poema = await preguntar("Escríbeme un poema");
@@ -1617,6 +1632,27 @@ describe("API simulada de la iteración 4 (MSW)", () => {
     const exceso = await preguntar("Hola", largo);
     expect(exceso.status).toBe(422);
     expect(exceso.body.error.campos.historial).toBeDefined();
+    const sinTexto = await preguntar("Hola", [{ rol: "asistente", texto: "  " }]);
+    expect(sinTexto.body.error.campos["historial.0.texto"]).toBe("Este campo es obligatorio.");
+    const textoLargo = await preguntar("Hola", [{ rol: "asistente", texto: "a".repeat(2001) }]);
+    expect(textoLargo.body.error.campos["historial.0.texto"]).toBe("Es demasiado largo.");
+    expect((await preguntar("Hola", [{ rol: "asistente", texto: "a".repeat(2000) }])).status).toBe(
+      200,
+    );
+    const muchosIds = await preguntar("Hola", [
+      { rol: "asistente", texto: "Mira.", vuelo_ids: [1, 2, 3, 4, 5, 6] },
+    ]);
+    expect(muchosIds.body.error.campos["historial.0.vuelo_ids"]).toBe(
+      "Debe tener como máximo 5 elemento(s).",
+    );
+    const entrada = { rol: "usuario", texto: "a".repeat(2000) };
+    expect((await preguntar("Hola", Array(4).fill(entrada))).status).toBe(200);
+    const sumaLarga = await preguntar("Hola", [
+      ...Array(4).fill(entrada),
+      { ...entrada, texto: "b" },
+    ]);
+    expect(sumaLarga.status).toBe(422);
+    expect(sumaLarga.body.error.campos.historial).toBe("Es demasiado largo.");
     const otroRol = await preguntar("Hola", [{ rol: "sistema", texto: "x" }]);
     expect(otroRol.status).toBe(422);
     expect(otroRol.body.error.campos["historial.0.rol"]).toBeDefined();
@@ -1686,6 +1722,24 @@ describe("API simulada de la iteración 4 (MSW)", () => {
     const otra = await api("GET", "/api/v1/auditoria?accion=otra");
     expect(otra.status).toBe(422);
     expect(otra.body.error.campos.accion).toBeDefined();
+    // Los mismos errores de formato que el backend: mensajes y fechas que no existen.
+    const invalidos = async (consulta: string) =>
+      (await api("GET", `/api/v1/auditoria?${consulta}`)).body.error?.campos;
+    expect(await invalidos("usuario_id=0")).toEqual({
+      usuario_id: "Debe ser mayor o igual que 1.",
+    });
+    expect(await invalidos("usuario_id=abc")).toEqual({ usuario_id: "Debe ser un número entero." });
+    expect(await invalidos("desde=2026-13-01&hasta=2026-02-30")).toEqual({
+      desde: "Debe ser una fecha válida (aaaa-mm-dd).",
+      hasta: "Debe ser una fecha válida (aaaa-mm-dd).",
+    });
+    expect(await invalidos("pagina=0")).toEqual({ pagina: "Debe ser mayor o igual que 1." });
+    expect(await invalidos("por_pagina=101")).toEqual({
+      por_pagina: "Debe ser menor o igual que 100.",
+    });
+    expect((await api("GET", "/api/v1/auditoria?por_pagina=100&desde=2026-02-28")).status).toBe(
+      200,
+    );
 
     expect(
       (await api("GET", "/api/v1/auditoria/usuarios")).body.map(

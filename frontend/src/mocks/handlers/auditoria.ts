@@ -20,7 +20,23 @@ const ACCIONES = [
 const invalido = (campos: Record<string, string>) =>
   error(422, "datos_invalidos", "Revisa los campos marcados.", campos);
 
-const FECHA = /^\d{4}-\d{2}-\d{2}$/;
+/** Una fecha aaaa-mm-dd que existe de verdad: `2026-13-01` y `2026-02-30` no. */
+function fechaValida(texto: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(texto)) return false;
+  const [a, m, d] = texto.split("-").map(Number);
+  const fecha = new Date(Date.UTC(a, m - 1, d));
+  return fecha.getUTCFullYear() === a && fecha.getUTCMonth() === m - 1 && fecha.getUTCDate() === d;
+}
+
+/** Entero con un mínimo y un máximo opcional, con los mensajes del backend. */
+function errorDeEntero(texto: string | null, min: number, max?: number): string | undefined {
+  if (texto === null) return undefined;
+  const n = Number(texto);
+  if (texto.trim() === "" || !Number.isInteger(n)) return "Debe ser un número entero.";
+  if (n < min) return `Debe ser mayor o igual que ${min}.`;
+  if (max !== undefined && n > max) return `Debe ser menor o igual que ${max}.`;
+  return undefined;
+}
 
 export const auditoriaHandlers = [
   http.get("/api/v1/auditoria", ({ request, response }) => {
@@ -34,12 +50,16 @@ export const auditoriaHandlers = [
       q.get("hasta"),
     ];
     const campos: Record<string, string> = {};
-    if (usuarioId !== null && !(Number.isInteger(Number(usuarioId)) && Number(usuarioId) >= 1)) {
-      campos.usuario_id = "Debe ser un entero mayor que 0.";
-    }
+    const fallas = {
+      usuario_id: errorDeEntero(usuarioId, 1),
+      pagina: errorDeEntero(q.get("pagina"), 1),
+      por_pagina: errorDeEntero(q.get("por_pagina"), 1, 100),
+    };
+    for (const [campo, falla] of Object.entries(fallas)) if (falla) campos[campo] = falla;
     if (accion && !ACCIONES.includes(accion)) campos.accion = "No es una opción válida.";
-    if (desde && !FECHA.test(desde)) campos.desde = "No es una fecha válida.";
-    if (hasta && !FECHA.test(hasta)) campos.hasta = "No es una fecha válida.";
+    const noEsFecha = "Debe ser una fecha válida (aaaa-mm-dd).";
+    if (desde && !fechaValida(desde)) campos.desde = noEsFecha;
+    if (hasta && !fechaValida(hasta)) campos.hasta = noEsFecha;
     if (Object.keys(campos).length > 0) return response.untyped(invalido(campos));
     if (desde && hasta && hasta < desde) {
       return response.untyped(

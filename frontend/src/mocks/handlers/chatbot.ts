@@ -10,9 +10,13 @@ import { http } from "../http";
 import {
   CHATBOT_MENSAJES_MAX,
   CHATBOT_MENSAJES_VENTANA_MIN,
+  aLaVenta,
   fechaHoraLocal,
+  MAX_CARACTERES_HISTORIAL_CHATBOT,
   MAX_HISTORIAL_CHATBOT,
   MAX_MENSAJE_CHATBOT,
+  MAX_TEXTO_HISTORIAL_CHATBOT,
+  MAX_VUELO_IDS_CHATBOT,
   ZONA_COLOMBIA,
 } from "../reglas";
 
@@ -83,11 +87,15 @@ function lineasDeReservas(usuarioId: number): string[] {
     });
 }
 
-/** El vuelo de «resérvame ese vuelo»: el primero de la última respuesta del asistente. */
+/** El vuelo de «resérvame ese vuelo»: el primer vuelo público de la última respuesta del
+ *  asistente. Público es programado y a la venta; un id que no cumple se ignora. */
 function vueloEnContexto(historial: Schemas["MensajeHistorial"][]): number {
   const ultima = [...historial].reverse().find((h) => h.rol === "asistente");
-  const id = ultima?.vuelo_ids?.[0];
-  return id !== undefined && db.vuelos.some((v) => v.id === id) ? id : 131;
+  const publico = (ultima?.vuelo_ids ?? []).find((id) => {
+    const v = db.vuelos.find((x) => x.id === id);
+    return v !== undefined && aLaVenta(v);
+  });
+  return publico ?? 131;
 }
 
 function responder(
@@ -118,11 +126,14 @@ function responder(
         ]);
   }
   if (tiene("reservame", "reserva ese", "comprame")) {
+    // Un enlace `vuelo` solo apunta a un vuelo que va en `vuelos` de la misma respuesta.
     const id = vueloEnContexto(historial);
     const codigo = db.vuelos.find((v) => v.id === id)!.codigo;
-    return sin("No puedo reservar por ti. Abre el vuelo para reservarlo.", [
-      enlace.vuelo(id, codigo),
-    ]);
+    return sin(
+      "No puedo reservar por ti. Abre el vuelo para reservarlo.",
+      [enlace.vuelo(id, codigo)],
+      [id],
+    );
   }
   if (tiene("saldo")) {
     return cliente
@@ -199,7 +210,19 @@ export const chatbotHandlers = [
       if (h.rol !== "usuario" && h.rol !== "asistente") {
         campos[`historial.${i}.rol`] = "No es una opción válida.";
       }
+      if (!h.texto?.trim()) campos[`historial.${i}.texto`] = "Este campo es obligatorio.";
+      else if (h.texto.length > MAX_TEXTO_HISTORIAL_CHATBOT) {
+        campos[`historial.${i}.texto`] = "Es demasiado largo.";
+      }
+      if ((h.vuelo_ids?.length ?? 0) > MAX_VUELO_IDS_CHATBOT) {
+        campos[`historial.${i}.vuelo_ids`] =
+          `Debe tener como máximo ${MAX_VUELO_IDS_CHATBOT} elemento(s).`;
+      }
     });
+    const total = historial.reduce((suma, h) => suma + (h.texto?.length ?? 0), 0);
+    if (!campos.historial && total > MAX_CARACTERES_HISTORIAL_CHATBOT) {
+      campos.historial = "Es demasiado largo.";
+    }
     if (Object.keys(campos).length > 0) return response.untyped(invalido(campos));
 
     const m = datos.mensaje
