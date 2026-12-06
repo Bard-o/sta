@@ -213,6 +213,13 @@ def test_rnf26_variables_vacias_cuentan_como_sin_configurar(
     [
         ("LLM_BASE_URL", "openrouter.ai/api/v1"),
         ("LLM_BASE_URL", "ftp://x"),
+        ("LLM_BASE_URL", "https://usuario:clave@openrouter.ai/api/v1"),
+        ("LLM_BASE_URL", "https://usuario@openrouter.ai/api/v1"),
+        ("LLM_BASE_URL", "https://openrouter.ai/api/v1?clave=abc"),
+        ("LLM_BASE_URL", "https://openrouter.ai/api/v1#parte"),
+        ("LLM_BASE_URL", "https://openrouter.ai:puerto/api/v1"),
+        ("LLM_BASE_URL", "http://openrouter.ai/api/v1"),
+        ("LLM_BASE_URL", "http://10.0.0.5:8000/v1"),
         ("LLM_MODELO", "dos palabras"),
         ("LLM_PARAMETROS_EXTRA", "{no json"),
         ("LLM_PARAMETROS_EXTRA", "[1, 2]"),
@@ -232,6 +239,44 @@ def test_rnf26_un_valor_llm_invalido_detiene_el_arranque_y_nombra_la_variable(
     with pytest.raises(ConfiguracionInvalida) as error:
         cargar_configuracion()
     assert f"- {variable}: " in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:11434/v1",
+        "http://127.0.0.1:8080/v1",
+        "http://[::1]:8080/v1",
+        "http://host.docker.internal:11434/v1/",
+        "http://ollama:11434/v1",
+        "https://llm.test/api/v1",
+        "HTTPS://llm.test/api/v1",
+    ],
+)
+def test_rnf26_http_solo_se_admite_hacia_la_propia_maquina_o_compose(
+    sin_reglas_en_el_entorno: pytest.MonkeyPatch, url: str
+) -> None:
+    """RNF-26: sin cifrar solo hacia la propia máquina o compose; el resto exige https."""
+    sin_reglas_en_el_entorno.setenv("LLM_BASE_URL", url)
+    assert cargar_configuracion().llm_base_url == url.rstrip("/")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://usuario:clave-secreta-230@openrouter.ai/api/v1",
+        "http://openrouter.ai/api/v1?key=clave-secreta-230",
+    ],
+)
+def test_rnf26_el_error_de_la_url_no_repite_su_valor(
+    sin_reglas_en_el_entorno: pytest.MonkeyPatch, url: str
+) -> None:
+    """RNF-26: una URL con credenciales no se muestra en el mensaje del arranque."""
+    sin_reglas_en_el_entorno.setenv("LLM_BASE_URL", url)
+    with pytest.raises(ConfiguracionInvalida) as error:
+        cargar_configuracion()
+    assert "clave-secreta-230" not in str(error.value)
+    assert "LLM_BASE_URL" in str(error.value)
 
 
 def test_rnf26_la_clave_no_aparece_en_repr_ni_en_errores(

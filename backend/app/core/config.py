@@ -24,6 +24,10 @@ ReglaPositiva = Annotated[int, Field(gt=0)]
 # Claves del cuerpo que arma app/core/llm.py; LLM_PARAMETROS_EXTRA no las puede pisar.
 CLAVES_RESERVADAS_LLM = frozenset({"model", "messages", "tools", "max_tokens", "stream"})
 
+# Con http la clave viajaría sin cifrar: solo se admite hacia la propia máquina o la red de
+# docker compose (un nombre sin puntos, como `mailpit`).
+HOSTS_HTTP_LLM = frozenset({"localhost", "127.0.0.1", "::1", "host.docker.internal"})
+
 # Campos de Settings que son reglas de negocio (RNF-23). `cambiar_reglas` (core/testing.py)
 # solo acepta estos nombres; .env.example lista cada uno con su valor por defecto.
 REGLAS_DE_NEGOCIO: tuple[str, ...] = (
@@ -137,9 +141,24 @@ class Settings(BaseSettings):
     def _llm_url_valida(cls, valor: str | None) -> str | None:
         if valor is None:
             return None
-        partes = urlsplit(valor)
-        if partes.scheme not in {"http", "https"} or not partes.netloc:
-            raise ValueError("debe ser una URL http(s), por ejemplo https://openrouter.ai/api/v1.")
+        ejemplo = "https://openrouter.ai/api/v1"
+        try:
+            partes = urlsplit(valor)
+            host = partes.hostname
+            _ = partes.port  # un puerto inválido lanza ValueError
+        except ValueError:
+            raise ValueError(f"debe ser una URL http(s), por ejemplo {ejemplo}.") from None
+        if partes.scheme not in {"http", "https"} or not host:
+            raise ValueError(f"debe ser una URL http(s), por ejemplo {ejemplo}.")
+        if "@" in partes.netloc:
+            raise ValueError("no puede llevar usuario ni contraseña: la clave va en LLM_API_KEY.")
+        if "?" in valor or "#" in valor:
+            raise ValueError("no puede llevar parámetros (?) ni fragmento (#).")
+        if partes.scheme == "http" and host not in HOSTS_HTTP_LLM and "." in host:
+            raise ValueError(
+                "debe usar https; http solo se admite para localhost, 127.0.0.1, ::1, "
+                "host.docker.internal o un servicio de docker compose (nombre sin puntos)."
+            )
         return valor.rstrip("/")
 
     @field_validator("llm_modelo")

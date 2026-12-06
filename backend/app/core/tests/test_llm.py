@@ -4,11 +4,14 @@ Ninguna prueba sale a la red: un httpx.MockTransport reemplaza al proveedor, sal
 socket local que acepta y nunca responde.
 """
 
+import contextlib
+import importlib.util
 import json
 import logging
 import socket
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
@@ -65,13 +68,6 @@ class Servidor:
     @property
     def modelos(self) -> list[str]:
         return [modelo_de(p) for p in self.peticiones]
-
-
-@pytest.fixture(autouse=True)
-def _logger_activo() -> None:
-    # alembic/env.py llama a logging.config.fileConfig al migrar y apaga los loggers que ya
-    # existían (por eso test_mail.py y test_planificador.py hacen lo mismo).
-    llm.logger.disabled = False
 
 
 @pytest.fixture
@@ -212,17 +208,28 @@ def test_rf71_cada_falla_del_principal_pasa_al_siguiente_modelo(
     assert respuesta.modelo == "respaldo/uno"
 
 
-@pytest.mark.parametrize("estado", [401, 403])
-def test_rf71_una_clave_rechazada_se_detiene_tras_una_sola_peticion(
-    servidor: Servidor, estado: int
-) -> None:
-    """RF-71: con 401 o 403 la clave no sirve para ningún modelo: no se prueban los respaldos."""
-    servidor.por_modelo[PRINCIPAL] = lambda _: httpx.Response(estado, json={"error": CLAVE})
+def test_rf71_una_clave_rechazada_se_detiene_tras_una_sola_peticion(servidor: Servidor) -> None:
+    """RF-71: con 401 la clave no sirve para ningún modelo: no se prueban los respaldos."""
+    servidor.por_modelo[PRINCIPAL] = lambda _: httpx.Response(401, json={"error": CLAVE})
     with pytest.raises(llm.ProveedorNoDisponible) as error:
         llm.completar(pregunta())
     assert len(servidor.peticiones) == 1
     assert "LLM_API_KEY" in error.value.motivo
-    assert [i.motivo for i in error.value.intentos] == [f"HTTP {estado}"]
+    assert [i.motivo for i in error.value.intentos] == ["HTTP 401"]
+
+
+def test_rf71_un_403_no_detiene_la_cadena_pasa_al_siguiente_modelo(servidor: Servidor) -> None:
+    """RF-71: 403 (moderación, modelo o región no permitidos) es de ese modelo, no de la clave."""
+    servidor.por_modelo[PRINCIPAL] = lambda _: httpx.Response(403, json={"error": "region"})
+    servidor.por_modelo["respaldo/uno"] = lambda _: httpx.Response(403)
+    respuesta = llm.completar(pregunta())
+    assert servidor.modelos == [PRINCIPAL, "respaldo/uno", "respaldo/dos"]
+    assert respuesta.modelo == "respaldo/dos"
+    servidor.por_modelo["respaldo/dos"] = lambda _: httpx.Response(403)
+    with pytest.raises(llm.ProveedorNoDisponible) as error:
+        llm.completar(pregunta())
+    assert [i.motivo for i in error.value.intentos] == ["HTTP 403"] * 3
+    assert "LLM_API_KEY" not in error.value.motivo
 
 
 def test_rf71_si_nadie_responde_lanza_con_el_motivo_de_cada_modelo(servidor: Servidor) -> None:
@@ -293,6 +300,90 @@ def test_rf71_un_proveedor_que_no_responde_lanza_dentro_del_plazo(
         duracion = time.monotonic() - inicio
     assert duracion < 3
     assert error.value.intentos[0].motivo == "tiempo agotado"
+
+
+def _servidor_a_goteo(
+    cuerpo: bytes, segundos_por_byte: float
+) -> tuple[socket.socket, threading.Event]:
+    """Servidor real: manda las cabeceras y luego el cuerpo de a un byte, despacio."""
+    servidor = socket.create_server(("127.0.0.1", 0))
+    cerrar = threading.Event()
+
+    def _atender() -> None:
+        while not cerrar.is_set():
+            try:
+                conexion, _ = servidor.accept()
+            except OSError:
+                return
+            with conexion:
+                try:
+                    conexion.recv(65536)
+                    conexion.sendall(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                        b"Content-Length: %d\r\n\r\n" % len(cuerpo)
+                    )
+                    for i in range(len(cuerpo)):
+                        if cerrar.wait(segundos_por_byte):
+                            return
+                        conexion.sendall(cuerpo[i : i + 1])
+                except OSError:
+                    continue
+
+    threading.Thread(target=_atender, daemon=True).start()
+    return servidor, cerrar
+
+
+def test_rf71_un_proveedor_a_goteo_no_retiene_mas_que_el_plazo(
+    configurado: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RF-71: los tiempos de httpx son por operación; el plazo es de reloj, byte a byte incluido."""
+    cuerpo = b'{"choices":[{"message":{"content":"hola"}}]}'
+    servidor, cerrar = _servidor_a_goteo(cuerpo, 1.0)
+    try:
+        monkeypatch.setattr(llm, "_transporte", None)
+        monkeypatch.setattr(
+            get_settings(), "llm_base_url", f"http://127.0.0.1:{servidor.getsockname()[1]}/v1"
+        )
+        plazo = 1.5
+        inicio = time.monotonic()
+        with pytest.raises(llm.ProveedorNoDisponible) as error:
+            llm.completar(pregunta(), plazo_segundos=plazo)
+        duracion = time.monotonic() - inicio
+    finally:
+        cerrar.set()
+        servidor.close()
+    assert duracion < plazo + 1
+    assert error.value.intentos[0].motivo == "tiempo agotado"
+
+
+def test_rf71_un_dns_o_una_conexion_colgados_tampoco_pasan_del_plazo(
+    servidor: Servidor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RF-71: aunque `_pedir` nunca vuelva (DNS sin plazo), `completar` suelta al vencer."""
+    liberar = threading.Event()
+
+    def _colgado(*_: Any) -> llm.RespuestaLLM:
+        liberar.wait(5)
+        raise AssertionError("abandonado")
+
+    monkeypatch.setattr(llm, "_pedir", _colgado)
+    inicio = time.monotonic()
+    try:
+        with pytest.raises(llm.ProveedorNoDisponible):
+            llm.completar(pregunta(), plazo_segundos=1)
+        duracion = time.monotonic() - inicio
+    finally:
+        liberar.set()
+    assert duracion < 2
+
+
+def test_una_respuesta_gigante_se_corta(servidor: Servidor) -> None:
+    """RF-71: más de MAX_BYTES_RESPUESTA no se lee: falla ese modelo y se prueba otro."""
+    servidor.por_modelo[PRINCIPAL] = lambda _: httpx.Response(
+        200, content=b" " * (llm.MAX_BYTES_RESPUESTA + 1)
+    )
+    respuesta = llm.completar(pregunta())
+    assert respuesta.modelo == "respaldo/uno"
 
 
 def _llamada(
@@ -443,7 +534,8 @@ def test_el_log_del_exito_sale_por_stderr_aunque_nadie_configure_logging(
     servidor: Servidor, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """RNF-26: el adaptador trae su propio manejador, así que se ve en `docker compose logs`."""
-    llm.completar(pregunta())
+    with raiz_sin_manejadores():
+        llm.completar(pregunta())
     assert "Modelo de lenguaje: respondió" in capsys.readouterr().err
 
 
@@ -493,3 +585,117 @@ def test_un_mensaje_de_resultado_exige_el_id_de_la_llamada() -> None:
         llm.Mensaje("tool", "x")
     with pytest.raises(ValueError, match="assistant"):
         llm.Mensaje("user", "x", llamadas=(llm.LlamadaHerramienta("1", "f", {}, "{}"),))
+
+
+def test_el_contenido_como_lista_ignora_las_partes_de_razonamiento(servidor: Servidor) -> None:
+    """RNF-15: solo el texto (`text`, `output_text` o sin tipo) llega al usuario."""
+    servidor.por_modelo[PRINCIPAL] = lambda _: ok(
+        [
+            {"type": "reasoning", "text": "pienso: el usuario quiere…"},
+            {"type": "text", "text": "Hola"},
+            {"type": "output_text", "text": ", "},
+            {"text": "mundo"},
+        ]
+    )
+    assert llm.completar(pregunta()).texto == "Hola, mundo"
+
+
+def test_rf71_una_respuesta_cortada_con_llamadas_pasa_al_siguiente_modelo(
+    servidor: Servidor,
+) -> None:
+    """RF-71: con finish_reason `length` los argumentos de la herramienta pueden estar a medias."""
+
+    def _cortada(_: httpx.Request) -> httpx.Response:
+        respuesta = ok(None, tool_calls=[_llamada("c1", "buscar", '{"origen": "PE')])
+        cuerpo = respuesta.json()
+        cuerpo["choices"][0]["finish_reason"] = "length"
+        return httpx.Response(200, json=cuerpo)
+
+    servidor.por_modelo[PRINCIPAL] = _cortada
+    respuesta = llm.completar(pregunta())
+    assert servidor.modelos == [PRINCIPAL, "respaldo/uno"]
+    assert respuesta.modelo == "respaldo/uno"
+    assert respuesta.finish_reason is None
+
+
+def test_rnf26_expone_el_finish_reason(servidor: Servidor) -> None:
+    """RNF-26: `finish_reason` llega en la respuesta; con texto cortado no es un fallo."""
+
+    def _con_motivo(_: httpx.Request) -> httpx.Response:
+        cuerpo = ok("A medias").json()
+        cuerpo["choices"][0]["finish_reason"] = "length"
+        return httpx.Response(200, json=cuerpo)
+
+    servidor.por_modelo[PRINCIPAL] = _con_motivo
+    respuesta = llm.completar(pregunta())
+    assert (respuesta.texto, respuesta.finish_reason) == ("A medias", "length")
+
+
+def test_rnf26_max_completion_tokens_del_extra_reemplaza_a_max_tokens(
+    servidor: Servidor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RNF-26: con `max_completion_tokens` en el extra no se manda `max_tokens`."""
+    monkeypatch.setattr(get_settings(), "llm_parametros_extra", {"max_completion_tokens": 321})
+    llm.completar(pregunta())
+    cuerpo = cuerpo_de(servidor.peticiones[0])
+    assert cuerpo["max_completion_tokens"] == 321
+    assert "max_tokens" not in cuerpo
+    llm.completar(pregunta(), max_tokens=50)
+    cuerpo = cuerpo_de(servidor.peticiones[1])
+    assert cuerpo["max_completion_tokens"] == 50
+    assert "max_tokens" not in cuerpo
+
+
+def test_rnf26_una_respuesta_con_anidamiento_extremo_es_un_fallo_no_un_error(
+    servidor: Servidor,
+) -> None:
+    """RNF-26: JSON o argumentos con miles de niveles no tumban la petición (RecursionError)."""
+    profundo = "[" * 200_000
+    servidor.por_modelo[PRINCIPAL] = lambda _: httpx.Response(200, content=profundo.encode())
+    servidor.por_modelo["respaldo/uno"] = lambda _: ok(
+        None, tool_calls=[_llamada("c1", "buscar", profundo)]
+    )
+    respuesta = llm.completar(pregunta())
+    assert servidor.modelos == [PRINCIPAL, "respaldo/uno"]
+    assert respuesta.llamadas[0].argumentos == {}
+
+
+@contextlib.contextmanager
+def raiz_sin_manejadores() -> Iterator[None]:
+    """Como en producción antes de que main.py configure el logging. Se usa dentro del test:
+    pytest agrega sus manejadores a la raíz justo antes de llamarlo."""
+    raiz = logging.getLogger()
+    guardados = raiz.handlers[:]
+    for manejador in guardados:
+        raiz.removeHandler(manejador)
+    try:
+        yield
+    finally:
+        for manejador in guardados:
+            raiz.addHandler(manejador)
+
+
+def test_el_manejador_de_stderr_tiene_nombre_y_no_se_duplica() -> None:
+    """RNF-26: ejecutar el módulo otra vez (reload, fileConfig) no suma otro manejador."""
+    nombrados = [h for h in llm.logger.handlers if h.get_name() == llm.NOMBRE_MANEJADOR]
+    assert len(nombrados) == 1
+    # Una copia aparte del módulo (no se registra en sys.modules ni toca la real) usa el mismo
+    # logger: su importación debe encontrar el manejador por su nombre.
+    especificacion = importlib.util.spec_from_file_location(llm.__name__, llm.__file__)
+    assert especificacion is not None
+    assert especificacion.loader is not None
+    copia = importlib.util.module_from_spec(especificacion)
+    especificacion.loader.exec_module(copia)
+    assert copia.logger is llm.logger
+    nombrados = [h for h in llm.logger.handlers if h.get_name() == llm.NOMBRE_MANEJADOR]
+    assert len(nombrados) == 1
+
+
+def test_el_manejador_de_stderr_no_duplica_si_la_raiz_ya_tiene_manejadores(
+    servidor: Servidor, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """RNF-26: con logging configurado por la aplicación, el registro llega por la raíz una vez."""
+    assert logging.getLogger().handlers  # los de caplog
+    llm.completar(pregunta())
+    assert capsys.readouterr().err == ""
+    assert "Modelo de lenguaje: respondió" in caplog.text

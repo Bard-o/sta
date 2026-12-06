@@ -1,5 +1,7 @@
 """Fixture `llm_falso` y aislamiento del modelo de lenguaje en los tests (issue #230)."""
 
+import os
+
 import pytest
 from pydantic import SecretStr
 
@@ -116,3 +118,8 @@ def test_rnf26_si_se_configurara_un_proveedor_el_test_falla_antes_de_salir_a_la_
     monkeypatch.setattr(settings, "llm_modelo", "modelo/real")
     with pytest.raises(AssertionError, match="llm_falso"):
         llm.completar([llm.Mensaje.usuario("hola")])
+
+
+def test_rnf26_los_tests_no_ven_ninguna_variable_llm_del_entorno() -> None:
+    """RNF-26: `_sin_llm_real` quita LLM_* del entorno, para que ningún test lea la clave real."""
+    assert [nombre for nombre in os.environ if nombre.startswith("LLM_")] == []

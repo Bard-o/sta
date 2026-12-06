@@ -13,6 +13,7 @@
 - `_sin_llm_real` (automática, de sesión): borra la configuración LLM_* del .env y hace fallar
   cualquier petición HTTP real del adaptador (app/core/llm.py): ningún test habla con un
   proveedor, aunque el .env tenga una clave (#230).
+- `_logger_del_llm_activo` (automática): reactiva el logger de app.core.llm para `caplog`.
 - `_sin_planificador_real` (automática): apaga el hilo del planificador en todos los tests.
 - `archivos_dir` (autouse): los archivos de app.core.archivos van a un tmp_path del test,
   nunca al volumen real.
@@ -112,8 +113,22 @@ def _sin_llm_real() -> Iterator[None]:
         }
         for campo, valor in sin_configurar.items():
             mp.setattr(settings, campo, valor)
+        # Tampoco las lee un `cargar_configuracion()` de un test.
+        for campo in Settings.model_fields:
+            if campo.startswith("llm_"):
+                mp.delenv(campo.upper(), raising=False)
         mp.setattr(llm, "_transporte", httpx.MockTransport(_sin_red))
         yield
+
+
+@pytest.fixture(autouse=True)
+def _logger_del_llm_activo() -> None:
+    """Los tests ven con `caplog` los logs de app.core.llm.
+
+    alembic/env.py llama a logging.config.fileConfig al migrar la base de tests y apaga los
+    loggers que ya existían.
+    """
+    llm.logger.disabled = False
 
 
 @pytest.fixture(scope="session")

@@ -19,9 +19,13 @@ cambiar el .env y recrear el backend (docker compose up -d backend).
         historial.append(llm.Mensaje.resultado(llamada.id, json.dumps(datos, ensure_ascii=False)))
 
 - Prueba LLM_MODELO y luego cada LLM_MODELOS_RESPALDO ante 429, 5xx u otro error HTTP, tiempo
-  agotado, error de conexión, respuesta que no es JSON o respuesta vacía. Con 401 o 403 se
-  detiene: la clave no sirve para ningún modelo.
-- Todo cabe en LLM_TIMEOUT_SEGUNDOS (15, RF-71), contando los respaldos.
+  agotado, error de conexión, respuesta que no es JSON, vacía o cortada. Con 401 se detiene: la
+  clave no sirve para ningún modelo. Un 403 (moderación, modelo o región no permitidos) pasa al
+  siguiente.
+- Todo cabe en LLM_TIMEOUT_SEGUNDOS (15 s de reloj, RF-71), contando los respaldos. Cada
+  petición corre en un hilo del módulo y `completar` solo espera hasta el plazo: ni un servidor
+  que responde a goteo ni un DNS colgado lo retienen. El hilo abandonado termina solo (revisa el
+  plazo entre fragmentos y lee como máximo MAX_BYTES_RESPUESTA).
 - Sin LLM_BASE_URL, LLM_API_KEY o LLM_MODELO, o si nada responde: ProveedorNoDisponible.
 - El log registra modelo, duración, tokens y costo si el proveedor los informa. Nunca la clave
   ni el contenido de los mensajes (RNF-15).
@@ -35,6 +39,8 @@ import logging
 import sys
 import time
 from collections.abc import Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as PlazoVencido
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, Self
 
@@ -46,27 +52,43 @@ logger = logging.getLogger(__name__)
 
 RolMensaje = Literal["system", "user", "assistant", "tool"]
 
-ESTADOS_CLAVE_RECHAZADA = frozenset({401, 403})
+ESTADOS_CLAVE_RECHAZADA = frozenset({401})
 TIEMPO_MINIMO_INTENTO = 0.5  # con menos segundos de plazo no se prueba otro modelo
 TIEMPO_MAXIMO_CONEXION = 5.0
+MAX_BYTES_RESPUESTA = 1024 * 1024  # una respuesta más grande no es de un chat
+TIPOS_DE_TEXTO = (None, "text", "output_text")  # el resto (reasoning…) no es para el usuario
+NOMBRE_MANEJADOR = "app.core.llm.stderr"
 
 _transporte: httpx.BaseTransport | None = None  # los tests ponen un httpx.MockTransport
 _monotonico = time.monotonic  # los tests lo reemplazan para probar el presupuesto de tiempo
+# Cada petición corre en uno de estos hilos y `completar` espera con un plazo. Si el plazo vence,
+# el hilo se abandona y termina solo.
+_hilos = ThreadPoolExecutor(max_workers=8, thread_name_prefix="llm")
 
 
 class _ManejadorStderr(logging.Handler):
     """Escribe en el sys.stderr vigente (pytest lo cambia mientras captura). Uvicorn solo
-    configura sus loggers: sin esto los INFO de este módulo no salen en `docker compose logs`."""
+    configura sus loggers: sin esto los INFO de este módulo no salen en `docker compose logs`.
+
+    No escribe si la raíz ya tiene manejadores: entonces alguien configuró el logging y el
+    registro llega por `propagate`, sin duplicarse. Se evalúa en cada registro, así que sigue
+    bien si el logging se configura después de importar este módulo. Se quita cuando main.py
+    configure el logging de toda la aplicación.
+    """
 
     def emit(self, record: logging.LogRecord) -> None:
+        if logging.getLogger().handlers:
+            return
         try:
             sys.stderr.write(self.format(record) + "\n")
         except Exception:  # un log nunca debe tumbar la petición
             self.handleError(record)
 
 
-if not any(isinstance(h, _ManejadorStderr) for h in logger.handlers):
+# Se busca por nombre: así no se duplica con `importlib.reload` ni con el `fileConfig` de Alembic.
+if not any(h.get_name() == NOMBRE_MANEJADOR for h in logger.handlers):
     _manejador = _ManejadorStderr()
+    _manejador.set_name(NOMBRE_MANEJADOR)
     _manejador.setFormatter(logging.Formatter("%(levelname)s:     %(name)s: %(message)s"))
     logger.addHandler(_manejador)
 logger.setLevel(logging.INFO)
@@ -136,6 +158,7 @@ class RespuestaLLM:
     tokens_entrada: int | None = None
     tokens_salida: int | None = None
     costo_usd: float | None = None
+    finish_reason: str | None = None  # "stop", "tool_calls", "length"… según el proveedor
 
     def como_mensaje(self) -> Mensaje:
         """La respuesta como mensaje `assistant`, para agregarla al historial."""
@@ -204,7 +227,7 @@ def _proveedor() -> ProveedorLLM:
 
 
 class _Fallo(Exception):
-    """Un modelo no sirvió; `definitivo` es que ninguno servirá (clave rechazada)."""
+    """Un modelo no sirvió; `definitivo` es que ninguno servirá (clave rechazada: 401)."""
 
     def __init__(self, motivo: str, definitivo: bool = False) -> None:
         super().__init__(motivo)
@@ -242,48 +265,43 @@ class ProveedorCompatibleOpenAI:
         cuerpo_base: dict[str, Any] = {
             **s.llm_parametros_extra,
             "messages": [_mensaje_openai(m) for m in mensajes],
-            "max_tokens": max_tokens or s.llm_max_tokens,
         }
+        # Algunos proveedores piden `max_completion_tokens`: si el extra lo trae no se manda
+        # `max_tokens`. Un `max_tokens` explícito de la llamada manda sobre ambos.
+        campo_tope = (
+            "max_completion_tokens" if "max_completion_tokens" in cuerpo_base else "max_tokens"
+        )
+        if max_tokens or campo_tope == "max_tokens":
+            cuerpo_base[campo_tope] = max_tokens or s.llm_max_tokens
         if herramientas:
             cuerpo_base["tools"] = [_herramienta_openai(h) for h in herramientas]
-        # Único sitio donde se lee la clave.
-        cabeceras = {"Authorization": f"Bearer {s.llm_api_key.get_secret_value()}"}
         url = f"{s.llm_base_url}/chat/completions"
 
         intentos: list[Intento] = []
-        with httpx.Client(
-            transport=_transporte, timeout=httpx.Timeout(max(presupuesto, 0.001))
-        ) as cliente:
-            for modelo in s.llm_modelos:
-                restante = fin - _monotonico()
-                if restante < TIEMPO_MINIMO_INTENTO:
-                    break
-                inicio = _monotonico()
-                try:
-                    respuesta = _pedir(
-                        cliente,
-                        url,
-                        cabeceras,
-                        {**cuerpo_base, "model": modelo},
-                        modelo,
-                        httpx.Timeout(restante, connect=min(restante, TIEMPO_MAXIMO_CONEXION)),
-                    )
-                except _Fallo as fallo:
-                    segundos = _monotonico() - inicio
-                    intentos.append(Intento(modelo, fallo.motivo, segundos))
-                    logger.warning(
-                        "Modelo de lenguaje: %s falló (%s) en %.1f s.",
-                        modelo,
-                        fallo.motivo,
-                        segundos,
-                    )
-                    if fallo.definitivo:
-                        raise ProveedorNoDisponible(
-                            "el proveedor rechazó la clave (LLM_API_KEY)", intentos
-                        ) from None
-                    continue
-                _registrar_exito(respuesta, _monotonico() - inicio)
-                return respuesta
+        for modelo in s.llm_modelos:
+            restante = fin - _monotonico()
+            if restante < TIEMPO_MINIMO_INTENTO:
+                break
+            inicio = _monotonico()
+            futuro = _hilos.submit(_pedir, s, url, {**cuerpo_base, "model": modelo}, modelo, fin)
+            try:
+                respuesta = _esperar(futuro, restante)
+            except _Fallo as fallo:
+                segundos = _monotonico() - inicio
+                intentos.append(Intento(modelo, fallo.motivo, segundos))
+                logger.warning(
+                    "Modelo de lenguaje: %s falló (%s) en %.1f s.",
+                    modelo,
+                    fallo.motivo,
+                    segundos,
+                )
+                if fallo.definitivo:
+                    raise ProveedorNoDisponible(
+                        "el proveedor rechazó la clave (LLM_API_KEY)", intentos
+                    ) from None
+                continue
+            _registrar_exito(respuesta, _monotonico() - inicio)
+            return respuesta
 
         logger.warning(
             "Modelo de lenguaje: ningún modelo respondió dentro del plazo (%s).",
@@ -292,29 +310,71 @@ class ProveedorCompatibleOpenAI:
         raise ProveedorNoDisponible("ningún modelo respondió dentro del plazo", intentos)
 
 
+def _esperar(futuro: "Future[RespuestaLLM]", restante: float) -> RespuestaLLM:
+    """El resultado de `_pedir`, o _Fallo si no llega en `restante` segundos de reloj."""
+    try:
+        return futuro.result(timeout=restante)
+    except PlazoVencido:
+        futuro.cancel()  # si seguía en cola no corre; si ya corre, termina solo
+        raise _Fallo("tiempo agotado") from None
+    except (_Fallo, AssertionError):
+        raise  # AssertionError: la defensa de los tests (_sin_llm_real) no se disfraza de fallo
+    except Exception as exc:  # un error inesperado de un modelo no debe impedir probar otro
+        raise _Fallo(f"error inesperado ({type(exc).__name__})") from None
+
+
+def _autorizacion(settings: Settings) -> dict[str, str]:
+    # Único sitio donde se lee la clave; no se guarda en ninguna variable.
+    if settings.llm_api_key is None:
+        raise _Fallo("falta LLM_API_KEY", definitivo=True)
+    return {"Authorization": f"Bearer {settings.llm_api_key.get_secret_value()}"}
+
+
 def _pedir(
-    cliente: httpx.Client,
+    settings: Settings,
     url: str,
-    cabeceras: dict[str, str],
     cuerpo: dict[str, Any],
     modelo: str,
-    timeout: httpx.Timeout,
+    fin: float,
 ) -> RespuestaLLM:
-    """Una petición a un modelo. Lanza _Fallo; nunca incluye el cuerpo de la respuesta HTTP."""
+    """Una petición a un modelo, en un hilo de `_hilos`. Lanza _Fallo.
+
+    Nunca incluye el cuerpo de la respuesta HTTP en el error. Lee por fragmentos y revisa `fin`
+    entre uno y otro: los tiempos de httpx valen por operación, no por la respuesta completa.
+    """
+    restante = fin - _monotonico()
+    if restante <= 0:
+        raise _Fallo("tiempo agotado")
     try:
-        respuesta = cliente.post(url, headers=cabeceras, json=cuerpo, timeout=timeout)
+        with (
+            httpx.Client(
+                transport=_transporte,
+                headers=_autorizacion(settings),
+                timeout=httpx.Timeout(restante, connect=min(restante, TIEMPO_MAXIMO_CONEXION)),
+            ) as cliente,
+            cliente.stream("POST", url, json=cuerpo) as respuesta,
+        ):
+            estado = respuesta.status_code
+            if estado in ESTADOS_CLAVE_RECHAZADA:
+                raise _Fallo(f"HTTP {estado}", definitivo=True)
+            if not 200 <= estado < 300:
+                raise _Fallo(f"HTTP {estado}")
+            partes: list[bytes] = []
+            total = 0
+            for fragmento in respuesta.iter_bytes():
+                if _monotonico() > fin:
+                    raise _Fallo("tiempo agotado")
+                total += len(fragmento)
+                if total > MAX_BYTES_RESPUESTA:
+                    raise _Fallo("respuesta demasiado grande")
+                partes.append(fragmento)
     except httpx.TimeoutException:
         raise _Fallo("tiempo agotado") from None
     except httpx.HTTPError as exc:
         raise _Fallo(f"error de conexión ({type(exc).__name__})") from None
-    estado = respuesta.status_code
-    if estado in ESTADOS_CLAVE_RECHAZADA:
-        raise _Fallo(f"HTTP {estado}", definitivo=True)
-    if not 200 <= estado < 300:
-        raise _Fallo(f"HTTP {estado}")
     try:
-        datos = respuesta.json()
-    except ValueError:
+        datos = json.loads(b"".join(partes))
+    except (ValueError, RecursionError):
         raise _Fallo("respuesta que no es JSON") from None
     return _leer_respuesta(datos, modelo)
 
@@ -331,6 +391,11 @@ def _leer_respuesta(datos: Any, modelo: str) -> RespuestaLLM:
     llamadas = _leer_llamadas(mensaje.get("tool_calls"))
     if not texto and not llamadas:
         raise _Fallo("respuesta vacía")
+    finish_reason = choices[0].get("finish_reason")
+    finish_reason = finish_reason if isinstance(finish_reason, str) else None
+    if llamadas and finish_reason == "length":
+        # Con el tope de tokens a medias, los argumentos de la herramienta pueden estar cortados.
+        raise _Fallo("respuesta cortada")
 
     modelo_real = datos.get("model")
     usage = datos.get("usage")
@@ -345,6 +410,7 @@ def _leer_respuesta(datos: Any, modelo: str) -> RespuestaLLM:
         costo_usd=float(costo)
         if isinstance(costo, int | float) and not isinstance(costo, bool)
         else None,
+        finish_reason=finish_reason,
     )
 
 
@@ -359,7 +425,9 @@ def _leer_texto(contenido: Any) -> str:
         partes = [
             parte["text"]
             for parte in contenido
-            if isinstance(parte, dict) and isinstance(parte.get("text"), str)
+            if isinstance(parte, dict)
+            and parte.get("type") in TIPOS_DE_TEXTO
+            and isinstance(parte.get("text"), str)
         ]
         return "".join(partes).strip()
     return ""
@@ -382,7 +450,7 @@ def _leer_llamadas(crudas: Any) -> tuple[LlamadaHerramienta, ...]:
             argumentos_json = "{}"
         try:
             leidos = json.loads(argumentos_json)
-        except ValueError:
+        except (ValueError, RecursionError):
             leidos = {}
         identificador = cruda.get("id")
         if not isinstance(identificador, str) or not identificador:
