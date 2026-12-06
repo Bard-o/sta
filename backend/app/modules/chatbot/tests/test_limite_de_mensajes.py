@@ -124,3 +124,57 @@ def test_limite_pasado_el_limite_no_llama_al_proveedor(
     assert tercero.json()["error"]["mensaje"] == service.MENSAJE_LIMITE
     assert int(tercero.headers["Retry-After"]) > 0
     assert len(llm_falso.peticiones) == 2
+
+
+def test_limite_ipv6_cuenta_por_red_64(db: Session):
+    """HU-46: las direcciones de una misma red /64 comparten el límite; otra red, no."""
+    for i in range(service.MAX_MENSAJES):
+        service.registrar_mensaje(db, f"2001:db8:1:2::{i:x}", ahora=AHORA)
+
+    with pytest.raises(DemasiadosIntentos):
+        service.registrar_mensaje(db, "2001:db8:1:2:ffff:ffff:ffff:ffff", ahora=AHORA)
+    service.registrar_mensaje(db, "2001:db8:1:3::1", ahora=AHORA)
+
+    assert _filas(db, "2001:db8:1:2::/64") == service.MAX_MENSAJES
+    assert _filas(db, "2001:db8:1:3::/64") == 1
+
+
+@pytest.mark.parametrize(
+    ("ip", "clave"),
+    [
+        ("203.0.113.10", "203.0.113.10"),
+        (" 203.0.113.10 ", "203.0.113.10"),
+        ("::ffff:203.0.113.10", "203.0.113.10"),
+        ("2001:DB8:1:2:abcd::1", "2001:db8:1:2::/64"),
+        ("desconocida", "desconocida"),
+    ],
+)
+def test_limite_clave_de_la_ip(ip: str, clave: str):
+    """HU-46: IPv4 igual; IPv6 por red /64; lo que no es una IP se usa tal cual."""
+    assert service._clave_de_ip(ip) == clave
+
+
+def test_limite_retry_after_espera_al_mensaje_que_libera_un_cupo(
+    db: Session, cambiar_reglas: Callable[..., object]
+):
+    """HU-46: si hay más mensajes que el máximo (se bajó la regla), Retry-After espera a que
+    salgan los que sobran, no solo al más antiguo."""
+    for minuto in range(5):
+        service.registrar_mensaje(db, IP, ahora=AHORA + timedelta(minutes=minuto))
+    cambiar_reglas(chatbot_mensajes_max=3)
+
+    with pytest.raises(DemasiadosIntentos) as error:
+        service.registrar_mensaje(db, IP, ahora=AHORA + timedelta(minutes=5))
+
+    # Hay 5 y el máximo es 3: tienen que salir 3. El tercero entró a los 2 min y sale a los 12.
+    assert error.value.headers == {"Retry-After": str(7 * 60)}
+
+
+def test_limite_limpia_las_filas_viejas_de_todas_las_ip(db: Session):
+    """HU-46: al registrar, se borran las filas que salieron de la ventana, de la IP que sea."""
+    service.registrar_mensaje(db, "203.0.113.20", ahora=AHORA)
+
+    service.registrar_mensaje(db, IP, ahora=AHORA + service.VENTANA_MENSAJES)
+
+    assert _filas(db, "203.0.113.20") == 0
+    assert _filas(db, IP) == 1

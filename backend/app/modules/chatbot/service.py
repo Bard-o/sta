@@ -8,6 +8,7 @@ releen del sistema (solo los públicos). Ninguna herramienta escribe, y ninguna 
 identificador de usuario: las del cliente (#242) lo toman de la sesión.
 """
 
+import ipaddress
 import json
 import math
 import re
@@ -121,19 +122,25 @@ def registrar_mensaje(db: Session, ip: str, *, ahora: datetime | None = None) ->
     """Cuenta un mensaje de la IP o, si ya alcanzó el máximo en la ventana, lanza el 429.
 
     Pasado el límite lanza `DemasiadosIntentos` (429 `demasiados_intentos`) con `Retry-After`:
-    los segundos que faltan para que el mensaje más antiguo de la ventana salga de ella. Un
+    los segundos que faltan para que salga de la ventana el mensaje que libera un cupo. Un
     mensaje rechazado no se registra, así que no alarga la espera. Si pasa, borra los
-    registros que ya salieron de la ventana, inserta el nuevo y hace `flush`. No hace commit:
-    quien llama debe confirmarlo antes de llamar al proveedor, para que el mensaje cuente
-    aunque termine en 503.
+    registros que ya salieron de la ventana, inserta el nuevo y hace `flush`.
+
+    Toma un lock de asesoría de PostgreSQL por IP (`pg_advisory_xact_lock`) antes de contar:
+    sin él, varias peticiones simultáneas de la misma IP contarían lo mismo y entrarían todas.
+    El lock se suelta con el commit, así que quien llama debe confirmar justo después, antes de
+    llamar al proveedor (el mensaje cuenta aunque termine en 503). Las IPv6 cuentan por red /64:
+    cada dispositivo de una conexión tiene miles de millones de direcciones.
     """
     momento = ahora or datetime.now(UTC)
     if momento.tzinfo is None or momento.utcoffset() is None:
         raise ValueError("La hora actual debe incluir zona horaria.")
     clave = _clave_de_ip(ip)
-    ventana = get_settings().ventana_mensajes_chatbot
+    ajustes = get_settings()
+    ventana = ajustes.ventana_mensajes_chatbot
     desde = momento - ventana
 
+    db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"chatbot:{clave}"))))
     en_ventana = (
         db.scalar(
             select(func.count())
@@ -142,27 +149,54 @@ def registrar_mensaje(db: Session, ip: str, *, ahora: datetime | None = None) ->
         )
         or 0
     )
-    if en_ventana >= get_settings().chatbot_mensajes_max:
-        primero = db.scalar(
-            select(func.min(MensajeChatbot.creado_en)).where(
-                MensajeChatbot.ip == clave, MensajeChatbot.creado_en > desde
-            )
+    if en_ventana >= ajustes.chatbot_mensajes_max:
+        # Hay que esperar a que salgan `en_ventana - max + 1` mensajes: el último de ellos es el
+        # que deja la cuenta por debajo del máximo. Con el lock, casi siempre es el más antiguo.
+        libera = db.scalar(
+            select(MensajeChatbot.creado_en)
+            .where(MensajeChatbot.ip == clave, MensajeChatbot.creado_en > desde)
+            .order_by(MensajeChatbot.creado_en)
+            .offset(en_ventana - ajustes.chatbot_mensajes_max)
+            .limit(1)
         )
-        if primero is None:
+        if libera is None:
             segundos = int(ventana.total_seconds())
         else:
-            segundos = max(1, math.ceil((primero + ventana - momento).total_seconds()))
+            segundos = max(1, math.ceil((libera + ventana - momento).total_seconds()))
         raise DemasiadosIntentos(mensaje=MENSAJE_LIMITE, headers={"Retry-After": str(segundos)})
 
-    db.execute(delete(MensajeChatbot).where(MensajeChatbot.creado_en <= desde))
+    # Limpia las filas de toda IP que salieron de la ventana. `SKIP LOCKED`: dos IP que limpian
+    # a la vez no se esperan ni se bloquean entre sí; lo que una salta, lo borra la siguiente.
+    db.execute(
+        delete(MensajeChatbot).where(
+            MensajeChatbot.id.in_(
+                select(MensajeChatbot.id)
+                .where(MensajeChatbot.creado_en <= desde)
+                .with_for_update(skip_locked=True)
+            )
+        )
+    )
     db.add(MensajeChatbot(ip=clave, creado_en=momento))
     db.flush()
 
 
 def _clave_de_ip(ip: str) -> str:
+    """La clave del límite: la IP, o la red /64 si es IPv6. Una IPv4 mapeada cuenta como IPv4.
+
+    Lo que no es una IP (`desconocida`) se usa tal cual. Cabe en `String(45)`.
+    """
     if not isinstance(ip, str) or not ip.strip():
         raise ValueError("La IP del cliente no puede estar vacía.")
-    return ip.strip()
+    texto = ip.strip()
+    try:
+        direccion = ipaddress.ip_address(texto)
+    except ValueError:
+        return texto
+    if isinstance(direccion, ipaddress.IPv6Address):
+        if direccion.ipv4_mapped is not None:
+            return str(direccion.ipv4_mapped)
+        return str(ipaddress.IPv6Network((int(direccion) >> 64 << 64, 64)))
+    return str(direccion)
 
 
 # ---------- Contexto, acumulado y registro de herramientas ----------
