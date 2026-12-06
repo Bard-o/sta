@@ -12,6 +12,7 @@ from app.core.errors import RESPUESTAS_ERROR, registrar_manejadores
 from app.core.planificador import cargar_tareas_de_modulos, planificador
 from app.modules.busqueda.router import router as busqueda_router
 from app.modules.carrito.router import router as carrito_router
+from app.modules.chatbot.router import router as chatbot_router
 from app.modules.checkin.router import router as checkin_router
 from app.modules.monedero.router import router as monedero_router
 from app.modules.muro.router import router as muro_router
@@ -63,6 +64,7 @@ def create_app() -> FastAPI:
     app.include_router(checkin_router, prefix=API_PREFIX)
     app.include_router(muro_router, prefix=API_PREFIX)
     app.include_router(recomendacion_router, prefix=API_PREFIX)
+    app.include_router(chatbot_router, prefix=API_PREFIX)
     return app
 
 
