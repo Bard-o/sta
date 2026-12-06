@@ -16,7 +16,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
@@ -25,6 +25,7 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -64,6 +65,7 @@ MAX_RONDAS_HERRAMIENTAS = 3
 MAX_LLAMADAS_POR_RONDA = 5
 MAX_MENSAJES_EN_CURSO = 8  # por proceso: cada uno ocupa un hilo hasta 15 s
 PROMOCIONES_A_REVISAR = 20
+DIAS_MAX_DE_BUSQUEDA = 730  # el modelo solo busca hasta dos años adelante
 TEXTO_SIN_RESPUESTA = "No pude armar una respuesta. ¿Puedes reformular tu pregunta?"
 MENSAJE_LIMITE = "Enviaste muchos mensajes seguidos. Espera unos minutos y vuelve a intentarlo."
 ZONA_COLOMBIA = ZoneInfo("America/Bogota")
@@ -488,6 +490,22 @@ class _ArgumentosBusqueda(_Argumentos):
             raise ValueError("Debe ser una fecha con el formato aaaa-mm-dd.")
         return valor.strip()
 
+    @field_validator("fecha_desde", "fecha_hasta")
+    @classmethod
+    def _fecha_en_rango(cls, valor: date | None, info: ValidationInfo) -> date | None:
+        """De ayer a dos años: una fecha extrema (0001-01-01, 9999-12-30) desborda las cuentas de
+        la búsqueda y daría un 500. El rango de hoy lo pasa `_buscar_vuelos` en el contexto."""
+        hoy = (info.context or {}).get("hoy")
+        if valor is None or hoy is None:
+            return valor
+        desde, hasta = hoy - timedelta(days=1), hoy + timedelta(days=DIAS_MAX_DE_BUSQUEDA)
+        if not desde <= valor <= hasta:
+            raise ValueError(
+                f"Debe estar entre {desde.isoformat()} y {hasta.isoformat()}: no hay vuelos "
+                "fuera de ese rango."
+            )
+        return valor
+
 
 class _ArgumentosVueloDeLaConversacion(_Argumentos):
     codigo: str | None = None
@@ -502,7 +520,8 @@ _SIN_PARAMETROS: dict[str, Any] = {
 
 
 def _buscar_vuelos(contexto: _Contexto, argumentos: dict[str, Any]) -> dict[str, Any]:
-    datos = _ArgumentosBusqueda.model_validate(argumentos)
+    hoy = contexto.ahora.astimezone(ZONA_COLOMBIA).date()
+    datos = _ArgumentosBusqueda.model_validate(argumentos, context={"hoy": hoy})
     pagina = busqueda_service.buscar_vuelos(
         contexto.db,
         busqueda_service.FiltrosBusqueda(

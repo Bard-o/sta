@@ -1,7 +1,7 @@
 """Ayudas de los tests del chatbot."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -13,7 +13,12 @@ from app.core.testing import LLMFalso
 from app.modules.vuelos.tests.fabricas import crear_vuelo
 
 RUTA = "/api/v1/chatbot/mensajes"
-SALIDA = datetime(2099, 4, 16, 11, 0, tzinfo=UTC)  # 06:00 en Bogotá
+# Dentro de 30 días a las 11:00 UTC (06:00 en Bogotá): a la venta y dentro del rango de fechas
+# que el chatbot deja buscar (de ayer a dos años).
+SALIDA = (datetime.now(UTC) + timedelta(days=30)).replace(
+    hour=11, minute=0, second=0, microsecond=0
+)
+FECHA = SALIDA.date().isoformat()  # la fecha local de SALIDA
 
 
 def enviar(client: TestClient, mensaje: str, historial: list[dict[str, Any]] | None = None) -> Any:
@@ -24,7 +29,7 @@ def enviar(client: TestClient, mensaje: str, historial: list[dict[str, Any]] | N
 
 
 def crear_vuelo_publico(db: Session, **cambios: Any) -> Any:
-    """Un vuelo programado, a la venta y con la salida el 16/04/2099 (06:00 en Bogotá)."""
+    """Un vuelo programado, a la venta y con la salida en `SALIDA` (06:00 en Bogotá)."""
     cambios.setdefault("salida", SALIDA)
     return crear_vuelo(db, **cambios)
 

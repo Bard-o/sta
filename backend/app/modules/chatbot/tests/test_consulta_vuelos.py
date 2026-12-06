@@ -7,12 +7,15 @@ el texto del modelo. Todos los tests usan `llm_falso`: ninguno sale a la red.
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.core.security import Rol
 from app.core.testing import LLMFalso
+from app.modules.chatbot.service import ZONA_COLOMBIA
 from app.modules.chatbot.tests.apoyo import (
+    FECHA,
     SALIDA,
     contar,
     crear_vuelo_publico,
@@ -25,8 +28,8 @@ from app.modules.vuelos.tests.fabricas import crear_promocion_bd
 BUSQUEDA = {
     "origen": "PEI",
     "destino": "BOG",
-    "fecha_desde": "2099-04-16",
-    "fecha_hasta": "2099-04-16",
+    "fecha_desde": FECHA,
+    "fecha_hasta": FECHA,
 }
 
 
@@ -67,7 +70,7 @@ def test_hu47_rf68_busca_vuelos_y_devuelve_tarjetas_con_el_precio_vigente(
         {
             "tipo": "buscar",
             "texto": "Ver todos en la búsqueda",
-            "ruta": "/buscar?origen=PEI&destino=BOG&fecha_desde=2099-04-16&fecha_hasta=2099-04-16",
+            "ruta": f"/buscar?origen=PEI&destino=BOG&fecha_desde={FECHA}&fecha_hasta={FECHA}",
         },
     ]
     herramienta = resultado_de_herramienta(llm_falso)
@@ -75,7 +78,7 @@ def test_hu47_rf68_busca_vuelos_y_devuelve_tarjetas_con_el_precio_vigente(
     assert {v["codigo"] for v in herramienta["vuelos"]} == {con_promocion.codigo, normal.codigo}
     assert "$ 224.000" in str(herramienta)
     assert "$ 280.000" in str(herramienta)
-    assert "16/04/2099 06:00" in str(herramienta)  # hora local de Bogotá, no UTC
+    assert f"{SALIDA:%d/%m/%Y} 06:00" in str(herramienta)  # hora local de Bogotá, no UTC
 
 
 def test_hu47_con_clase_primera_la_tarjeta_muestra_primera(
@@ -106,7 +109,7 @@ def test_hu47_una_busqueda_sin_resultados_ofrece_buscar_y_ninguna_tarjeta(
         {
             "tipo": "buscar",
             "texto": "Buscar vuelos",
-            "ruta": "/buscar?origen=PEI&destino=BOG&fecha_desde=2099-04-16&fecha_hasta=2099-04-16",
+            "ruta": f"/buscar?origen=PEI&destino=BOG&fecha_desde={FECHA}&fecha_hasta={FECHA}",
         }
     ]
     assert resultado_de_herramienta(llm_falso)["total"] == 0
@@ -135,7 +138,10 @@ def test_hu47_argumentos_invalidos_vuelven_al_modelo_sin_422(
     """HU-47: un argumento inválido vuelve al modelo como `error`; el navegador no ve un 422."""
     crear_vuelo_publico(db)
     llm_falso.llamar("buscar_vuelos", {"origen": "Pereira"})
-    llm_falso.llamar("buscar_vuelos", {"fecha_desde": "2099-04-20", "fecha_hasta": "2099-04-15"})
+    llm_falso.llamar(
+        "buscar_vuelos",
+        {"fecha_desde": (SALIDA + timedelta(days=4)).date().isoformat(), "fecha_hasta": FECHA},
+    )
     llm_falso.llamar("buscar_vuelos", {"fecha_desde": "mañana"})
     llm_falso.responder("No pude buscar.")
 
@@ -386,3 +392,45 @@ def test_hu47_como_maximo_5_tarjetas(client: TestClient, llm_falso: LLMFalso, db
 
     assert len(cuerpo["vuelos"]) == 5
     assert len({v["id"] for v in cuerpo["vuelos"]}) == 5
+
+
+@pytest.mark.parametrize(
+    "fechas",
+    [
+        {"fecha_desde": "0001-01-01"},
+        {"fecha_hasta": "9999-12-30"},
+        {"fecha_desde": "0001-01-01", "fecha_hasta": "9999-12-31"},
+        {"fecha_desde": "1900-01-01"},
+        {"fecha_hasta": "2999-01-01"},
+    ],
+)
+def test_hu47_una_fecha_extrema_vuelve_al_modelo_como_error_sin_500(
+    client: TestClient, llm_falso: LLMFalso, fechas: dict[str, str]
+):
+    """HU-47: una fecha fuera de ayer…dos años (el modelo puede escribir cualquiera) no revienta
+    la búsqueda con un 500: vuelve al modelo como `error`."""
+    llm_falso.llamar("buscar_vuelos", {"origen": "PEI", **fechas}).responder("No pude.")
+
+    respuesta = enviar(client, "Búscame vuelos")
+
+    assert respuesta.status_code == 200
+    error = resultado_de_herramienta(llm_falso)["error"]
+    assert "Debe estar entre" in error
+
+
+def test_hu47_las_fechas_de_ayer_a_dos_anos_son_validas(
+    client: TestClient, llm_falso: LLMFalso, db: Session
+):
+    """HU-47: los extremos del rango (ayer y hoy + 730 días) pasan la validación."""
+    hoy = datetime.now(ZONA_COLOMBIA).date()
+    llm_falso.llamar(
+        "buscar_vuelos",
+        {
+            "fecha_desde": (hoy - timedelta(days=1)).isoformat(),
+            "fecha_hasta": (hoy + timedelta(days=730)).isoformat(),
+        },
+    ).responder("Nada.")
+
+    enviar(client, "Búscame vuelos")
+
+    assert resultado_de_herramienta(llm_falso)["total"] == 0
