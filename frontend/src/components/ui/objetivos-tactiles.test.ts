@@ -1,15 +1,14 @@
 /// <reference types="node" />
 // RNF-27 · IU-01: en celular todo objetivo táctil del sistema de diseño mide al menos 44 × 44 px.
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-// En el repo `design/` está junto a `frontend/`; en el contenedor se monta dentro de `/app`
-// (docker-compose.yml), es decir, dentro de la carpeta del frontend.
-const DISENO = [
-  path.resolve(process.cwd(), "../design"),
-  path.resolve(process.cwd(), "design"),
-].find((carpeta) => existsSync(path.join(carpeta, "components.css")))!;
+// docker-compose.yml monta ./design en /app/design y el cwd es /app/frontend, igual que en el repo:
+// `design/` queda en ../../../../design desde esta carpeta.
+const DISENO = import.meta.dirname
+  ? path.resolve(import.meta.dirname, "../../../../design")
+  : path.resolve(process.cwd(), "../design");
 const leer = (archivo: string) => readFileSync(path.join(DISENO, archivo), "utf8");
 
 const css = leer("components.css");
@@ -29,7 +28,7 @@ describe("Objetivos táctiles · RNF-27, IU-01", () => {
     expect(leer("tokens.css")).toContain("--touch-min: 44px;");
   });
 
-  it("RNF-27: la regla táctil cubre botones, menú, placa, usuario, enlaces, casillas, radios, segmentado, campos y paginación", () => {
+  it("RNF-27: la regla táctil cubre botones, menú, placa, usuario, enlaces, casillas, radios, interruptor, fichas, segmentado, campos y paginación", () => {
     expect(css.indexOf(MARCADOR)).toBeGreaterThan(-1);
     expect(bloque).toContain("@media (max-width: 720px), (pointer: coarse)");
     expect(bloque).toContain("min-height: var(--touch-min)");
@@ -45,6 +44,9 @@ describe("Objetivos táctiles · RNF-27, IU-01", () => {
       ".sta-pager__n",
       ".sta-check",
       ".sta-radio",
+      ".sta-switch",
+      ".sta-ficha",
+      ".sta-search__btn",
     ]) {
       expect(selectorTactil).toContain(selector);
     }
@@ -61,5 +63,32 @@ describe("Objetivos táctiles · RNF-27, IU-01", () => {
 
   it("RNF-27: la regla táctil no agranda la leyenda del mapa", () => {
     expect(selectorTactil).not.toContain(".sta-seat");
+  });
+
+  it("RNF-27: .sta-search solo sube su alto; su min-width de 260 px no baja a 44", () => {
+    expect(selectorTactil).not.toMatch(/\.sta-search[,\s]/);
+    expect(bloque).toMatch(/\.sta-search \{ min-height: var\(--touch-min\); \}/);
+  });
+
+  it("RNF-27: los controles que comparten fila no se encogen y la paginación envuelve", () => {
+    expect(bloque).toMatch(/\.sta-btn, [^{]*\.sta-pager__n[^{]*\{ flex-shrink: 0; \}/);
+    expect(css).toMatch(/\.sta-pager \{[^}]*flex-wrap: wrap/);
+  });
+
+  it("RNF-27: casilla, radio e interruptor crecen solo en el área táctil (margen negativo)", () => {
+    expect(bloque).toContain(
+      ".sta-check, .sta-radio { margin: calc((var(--touch-min) - 20px) / -2); }",
+    );
+    expect(bloque).toContain(".sta-switch { margin-block: calc((28px - var(--touch-min)) / 2); }");
+  });
+
+  it("RNF-27: .sta-link en celular no centra su texto", () => {
+    expect(bloque).toMatch(/\.sta-link \{ display: inline-flex; align-items: center; \}/);
+    expect(bloque).not.toMatch(/\.sta-link \{[^}]*justify-content/);
+  });
+
+  it("IU-01: en alto contraste casilla y radio vuelven al control nativo y la casilla indeterminada tiene su raya", () => {
+    expect(css).toMatch(/@media \(forced-colors: active\) \{[^}]*appearance: auto/);
+    expect(css).toMatch(/\.sta-check:indeterminate::after \{[^}]*height: 0/);
   });
 });

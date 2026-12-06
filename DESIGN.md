@@ -95,15 +95,15 @@ Dentro de `Shell` (la ventana) los paneles ya son tiles: no se apila vidrio sobr
 
 #### Responsive (IU-01)
 
-360, 768 y 1280 px sin desplazamiento horizontal. Bajo 720 px la ventana `Shell` ocupa la pantalla, el nav muestra solo el avatar del usuario y las rejillas de dos columnas pasan a una. Bajo ~1.100 px el nav pasa a dos filas: arriba la placa y el usuario, debajo los items, de modo que todos quedan al alcance (también el carrito con su contador); bajo 720 px los items pasan a varias líneas en vez de desplazarse. Bajo 560 px de ancho, el talón del `FlightPass` baja debajo de la ruta.
+360, 768, 1280 y 1920 px sin desplazamiento horizontal. Bajo 720 px la ventana `Shell` ocupa la pantalla, el nav muestra solo el avatar del usuario y las rejillas de dos columnas pasan a una. Bajo ~1.100 px el nav pasa a dos filas: arriba la placa y el usuario, debajo los items, de modo que todos quedan al alcance (también el carrito con su contador); bajo 720 px los items pasan a varias líneas en vez de desplazarse. Bajo 560 px de ancho, el talón del `FlightPass` baja debajo de la ruta.
 
-**Objetivos táctiles (RNF-27).** En celular (hasta 720 px de ancho o con puntero grueso), botones (también `sm`), enlaces `sta-link`, items del menú, placa, chip del usuario, casillas y botones de opción, opciones del segmentado, campos, botones de paginación y sillas miden al menos `touch-min` (44 × 44 px). La regla está una sola vez, al final de `components.css`; un componente nuevo con un control táctil se agrega a esa lista. Las casillas y los botones de opción conservan su dibujo de 20 px y crecen solo en el área táctil.
+**Objetivos táctiles (RNF-27).** En celular (hasta 720 px de ancho o con puntero grueso), botones (también `sm`), enlaces `sta-link`, items del menú, placa, chip del usuario, casillas y botones de opción, interruptores (`Switch`), fichas (`CampoFichas`), opciones del segmentado, campos, botones de paginación, el botón de la `SearchPill` y sillas miden al menos `touch-min` (44 × 44 px). La regla está una sola vez, al final de `components.css`; un componente nuevo con un control táctil se agrega a esa lista. Las casillas, los botones de opción y el interruptor conservan su dibujo (20 px; 48 × 28 px) y crecen solo en el área táctil: la caja mide 44 px y un margen negativo devuelve al diseño su tamaño original, de modo que el área de toque puede solaparse unos píxeles con el texto vecino. Como `min-width` quita el `min-width: auto` de los ítems flex, los controles que comparten fila llevan `flex-shrink: 0` y la paginación envuelve (`flex-wrap`) en vez de salirse de la pantalla. La `SearchPill` solo sube su alto a 44 px, sin tocar su ancho mínimo.
 
 **Excepción: el mapa de sillas.** Decisión del líder (issues #221 y #223): en celular cada silla mide 44 × 44 px y la cabina compacta pasillos, números de fila y márgenes con tokens. La nacional (2-3) cabe a 360 px; si la cabina no cabe, como la económica 3-4-3 internacional (unos 540 px), se desplaza dentro de su contenedor (`.sta-cabin__scroll`, enfocable con el teclado cuando tiene `maxHeight`) y la página nunca se desplaza.
 
 ### Componentes
 
-`Backdrop`, `Shell`, `TopNav`, `Glass`, `Button`, `Badge`, `Segmented`, `Field`, `SearchPill`, `StatTile`, `FlightPass`, `Board` (+ `Board.Flap`), `Meter`, `SeatMap` (+ `SeatMap.Legend`), `Dialog`, `ChatFab`, `Pasos`, `Checkbox`, `Radio`, `Icon` y el formateador `STA.cop()`. Su implementación de referencia está en `design/reference/components.reference.js` (React 18, `window.STA`); los estilos están en `design/components.css` y leen solo variables de `design/tokens.css`.
+`Backdrop`, `Shell`, `TopNav`, `Glass`, `Button`, `Badge`, `Segmented`, `Field`, `SearchPill`, `StatTile`, `FlightPass`, `Board` (+ `Board.Flap`), `Meter`, `SeatMap` (+ `SeatMap.Legend`), `Dialog`, `ChatFab`, `Pasos`, `Checkbox`, `Radio`, `Switch`, `Icon` y el formateador `STA.cop()`. Su implementación de referencia está en `design/reference/components.reference.js` (React 18, `window.STA`; `Checkbox`, `Radio` y `Switch` solo están tipados en `components.d.ts`, su implementación vive en `frontend/src/components/ui/`); los estilos están en `design/components.css` y leen solo variables de `design/tokens.css`.
 
 Las cuatro **Pantallas** son ejemplos armados con esos componentes a partir de los wireframes del documento de historias de usuario: S14 Resultados de búsqueda, S22 Monedero, S26 Cambio de silla y S09 Vuelos programados del administrador.
 
@@ -212,7 +212,7 @@ Familias: `--font-display` = Barlow Condensed, Arial Narrow, sans-serif · `--fo
 
 | Token | Claro | Noche y Día | Uso |
 |---|---|---|---|
-| `--radius-sm` | `8px` | `8px` | Sillas, checkboxes, celdas del tablero. |
+| `--radius-sm` | `8px` | `8px` | Sillas, celdas del tablero; las casillas usan la mitad (4px). |
 | `--radius-md` | `12px` | `14px` | Inputs, tiles internos, tarjetas de vuelo. |
 | `--radius-lg` | `16px` | `20px` | Paneles de vidrio. |
 | `--radius-xl` | `20px` | `28px` | La ventana principal de la app y los diálogos. |
@@ -310,6 +310,10 @@ Etiqueta + control + mensaje. Input o select (`options`) de 40 px (44 px en celu
 
 Casilla (`sta-check`) y botón de opción (`sta-radio`): control nativo sin la apariencia del navegador; caja de 20 px con borde `control-line` sobre `field`; marcado en `accent` con borde y marca `on-accent`; deshabilitado al 45 %; foco con el anillo `focus`. En celular el área táctil es de 44 × 44 px. Siempre con nombre accesible (`<label>` o `aria-label`).
 
+### Switch y fichas
+
+Interruptor (`sta-switch`, `role="switch"`): pista de 48 × 28 px con perilla de 20 px; activado se pinta en `accent` y la perilla se desplaza, así que el estado no depende solo del color. Ficha (`sta-ficha`, `CampoFichas`): píldora de 32 px, `aria-pressed`, elegida en `accent`. En celular las dos tienen un área táctil de 44 px.
+
 ### SearchPill
 
 Búsqueda en píldora para la barra o la parte alta de una vista, como «Barcelona, Spain» en la referencia.
@@ -354,7 +358,7 @@ El mapa de la cabina vista desde arriba (IU-04), con la distribución del Apénd
 - Props: `tipo` (`nacional`, por defecto, o `internacional`; no está en la referencia, que solo dibuja la nacional), `current` («12C»), `selected`, `onSelect(code)`, `taken` (lista de códigos), `ticketClass` (`economica` atenúa y bloquea primera; `primera`, al revés), `fromRow`/`toRow`, `maxHeight` (desplazamiento), `footer`.
 - Estados: libre (borde `control-line`), ocupada (rayada, no seleccionable), tu silla actual (`seat-current`), la que eliges (`accent` con anillo interior `on-accent`).
 - `SeatMap.Legend` muestra las cuatro convenciones; póngala al lado del mapa.
-- Cada silla es un botón con nombre accesible («Silla 12C, libre»). Las ocupadas y las de la otra clase quedan deshabilitadas; la otra clase se atenúa. Con `maxHeight` la zona de filas se desplaza dentro del mapa y recibe el foco para hacerlo con el teclado; En celular cada silla mide 44 × 44 px (`touch-min`); si la cabina no cabe en el ancho (3-4-3 a 360 px) se desplaza dentro de su contenedor y la página nunca (excepción documentada en Responsive).
+- Cada silla es un botón con nombre accesible («Silla 12C, libre»). Las ocupadas y las de la otra clase quedan deshabilitadas; la otra clase se atenúa. Con `maxHeight` la zona de filas se desplaza dentro del mapa y recibe el foco para hacerlo con el teclado; en celular cada silla mide 44 × 44 px (`touch-min`); si la cabina no cabe en el ancho (3-4-3 a 360 px) se desplaza dentro de su contenedor y la página nunca (excepción documentada en Responsive).
 - Con dos disposiciones distintas (internacional) cada clase lleva sus letras; con una sola (nacional), un encabezado arriba.
 - Las conversiones entre número interno y fila + letra están en `src/lib/sillas.ts`.
 

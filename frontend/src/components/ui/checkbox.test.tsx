@@ -29,7 +29,7 @@ describe("Checkbox y Radio · RNF-27", () => {
     expect(deshabilitada).not.toBeChecked();
   });
 
-  it("RNF-27: Radio usa sta-radio y se elige con el teclado", async () => {
+  it("RNF-27: Radio usa sta-radio y se elige con Tab y Espacio", async () => {
     const user = userEvent.setup();
     render(
       <>
@@ -45,9 +45,11 @@ describe("Checkbox y Radio · RNF-27", () => {
     const primera = screen.getByRole("radio", { name: "Primera" });
     expect(economica).toHaveClass("sta-radio");
     expect(primera).toHaveClass("sta-radio");
-    await user.click(economica);
+    await user.tab();
+    expect(economica).toHaveFocus();
+    await user.keyboard(" ");
     expect(economica).toBeChecked();
-    await user.click(primera);
+    await user.keyboard("{ArrowDown}");
     expect(primera).toBeChecked();
     expect(economica).not.toBeChecked();
   });
