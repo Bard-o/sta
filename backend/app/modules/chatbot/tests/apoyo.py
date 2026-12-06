@@ -1,5 +1,6 @@
 """Ayudas de los tests del chatbot."""
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 
@@ -7,6 +8,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import column, func, select, table
 from sqlalchemy.orm import Session
 
+from app.core.llm import Herramienta
+from app.core.testing import LLMFalso
 from app.modules.vuelos.models import Vuelo
 from app.modules.vuelos.tests.fabricas import crear_vuelo
 
@@ -25,6 +28,20 @@ def crear_vuelo_publico(db: Session, **cambios: Any) -> Vuelo:
     """Un vuelo programado, a la venta y con la salida el 16/04/2099 (06:00 en Bogotá)."""
     cambios.setdefault("salida", SALIDA)
     return crear_vuelo(db, **cambios)
+
+
+def resultado_de_herramienta(llm_falso: LLMFalso, peticion: int = 1, indice: int = -1) -> Any:
+    """El JSON que el servidor le devolvió al modelo en una herramienta (mensaje `tool`).
+
+    `peticion` es la petición al modelo que ya lo trae; `indice` elige entre varios resultados.
+    """
+    resultados = [m for m in llm_falso.peticiones[peticion].mensajes if m.rol == "tool"]
+    return json.loads(resultados[indice].contenido)
+
+
+def definicion(llm_falso: LLMFalso, nombre: str, peticion: int = 0) -> Herramienta:
+    """La herramienta `nombre` tal como se le ofreció al modelo."""
+    return next(h for h in llm_falso.peticiones[peticion].herramientas if h.nombre == nombre)
 
 
 def contar(db: Session, tabla: str, **filtro: Any) -> int:

@@ -35,6 +35,17 @@ def test_rf71_si_el_proveedor_falla_responde_503(client: TestClient, llm_falso: 
     assert respuesta.json() == ERROR_503
 
 
+def test_rf71_si_falla_en_la_segunda_ronda_tambien_es_503(client: TestClient, llm_falso: LLMFalso):
+    """RF-71: una falla después de ejecutar una herramienta también es un 503."""
+    llm_falso.llamar("ciudades").fallar()
+
+    respuesta = enviar(client, "Hola")
+
+    assert respuesta.status_code == 503
+    assert respuesta.json() == ERROR_503
+    assert len(llm_falso.peticiones) == 2
+
+
 def test_rf71_sin_proveedor_configurado_responde_503_en_menos_de_15_s(client: TestClient):
     """RF-71: sin LLM_* el chatbot responde 503 y no espera."""
     inicio = time.monotonic()
