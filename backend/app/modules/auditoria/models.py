@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -14,6 +14,11 @@ class RegistroAuditoria(Base):
     """Acción administrativa registrada. No se edita ni se borra."""
 
     __tablename__ = "auditoria"
+    __table_args__ = (
+        Index("ix_auditoria_usuario_id", "usuario_id"),
+        Index("ix_auditoria_accion", "accion"),
+        Index("ix_auditoria_creado_en_id", "creado_en", "id"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     # Una llave foránea hacia otro módulo se declara con el nombre de su tabla (AGENTS.md).

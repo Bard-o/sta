@@ -1,7 +1,7 @@
 """RNF-10, RNF-16, Apéndice B: la consulta de auditoría es de lectura y de administrador y root.
 
-Contrato en docs/api/iteracion-4.md (HU-50). Los endpoints son stubs (#236): quien tiene permiso
-recibe 501. El 403 del cliente sale antes que la validación de los filtros.
+Contrato en docs/api/iteracion-4.md (HU-50). El 403 del cliente sale antes que la validación
+de los filtros.
 """
 
 from collections.abc import Callable
@@ -72,7 +72,22 @@ def test_hu50_acepta_cada_accion_del_catalogo(
     """HU-50: el filtro `accion` acepta las 10 acciones que registra el sistema (RF-26)."""
     respuesta = client_como(Rol.ADMIN).get(RUTA, params={"accion": accion})
 
-    assert respuesta.status_code == 501
+    assert respuesta.status_code == 200
+    assert respuesta.json()["items"] == []
+
+
+def test_hu50_un_rango_al_reves_responde_rango_invalido(
+    client_como: Callable[[Rol], TestClient],
+):
+    """HU-50: `hasta` anterior a `desde` responde 422 `rango_invalido` en `campos.hasta`."""
+    respuesta = client_como(Rol.ADMIN).get(
+        RUTA, params={"desde": "2026-10-02", "hasta": "2026-10-01"}
+    )
+
+    assert respuesta.status_code == 422
+    error = respuesta.json()["error"]
+    assert error["codigo"] == "rango_invalido"
+    assert "hasta" in error["campos"]
 
 
 def test_rnf16_la_auditoria_solo_tiene_endpoints_de_lectura():
