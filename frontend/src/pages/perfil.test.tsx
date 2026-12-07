@@ -567,10 +567,14 @@ describe("S05 · Correos que recibes (HU-08)", () => {
       },
     });
     renderRutas(rutas, "/perfil");
-    await userEvent.click(await screen.findByRole("switch", { name: "Noticias de vuelos y promociones" }));
+    await userEvent.click(
+      await screen.findByRole("switch", { name: "Noticias de vuelos y promociones" }),
+    );
 
     expect(await screen.findByRole("link", { name: "Verificar correo" })).toBeVisible();
-    expect(screen.getByRole("switch", { name: "Noticias de vuelos y promociones" })).not.toBeChecked();
+    expect(
+      screen.getByRole("switch", { name: "Noticias de vuelos y promociones" }),
+    ).not.toBeChecked();
   });
 
   it("el administrador no ve las suscripciones", async () => {

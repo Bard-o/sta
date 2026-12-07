@@ -84,18 +84,16 @@ describe("S05 · Correo de recomendaciones contra MSW (HU-45)", () => {
 
   it("HU-45: si el servidor falla, conserva el estado anterior y muestra el mensaje", async () => {
     usarApi([
-      http.put(
-        "/api/v1/usuarios/me/suscripcion",
-        () =>
-          HttpResponse.json(
-            {
-              error: {
-                codigo: "error_interno",
-                mensaje: "No pudimos guardar tu preferencia. Inténtalo de nuevo.",
-              },
+      http.put("/api/v1/usuarios/me/suscripcion", () =>
+        HttpResponse.json(
+          {
+            error: {
+              codigo: "error_interno",
+              mensaje: "No pudimos guardar tu preferencia. Inténtalo de nuevo.",
             },
-            { status: 500 },
-          ),
+          },
+          { status: 500 },
+        ),
       ),
     ]);
     await entrarComoLaura();
