@@ -18,7 +18,7 @@ Las convenciones generales (prefijo, `snake_case`, UTC, COP, cookie de sesión, 
 | `busqueda.service.busquedas_de`; en `usuarios.service`, la preferencia, `destinatarios_recomendaciones` y `marcar_correo_recomendaciones`; `PUT /usuarios/me/suscripcion` con `recomendaciones` y `suscrito_recomendaciones` en el perfil | #232 |
 | `GET /recomendaciones`, `recomendacion.service.recomendaciones_de`, la tarea `recomendacion.actualizar_perfiles` | #234 |
 | `POST /chatbot/mensajes`: conversación, reglas, consulta de vuelos, límite de mensajes y `503` | #235 |
-| Las herramientas del cliente en el chatbot (`mis_viajes`, `mi_saldo`, `mis_recomendaciones`) | #242 |
+| Las herramientas del cliente en el chatbot (`mis_viajes`, `mi_saldo`, `mis_recomendaciones`); `mis_movimientos` se agregó después | #242 |
 | El escalamiento al muro y `/muro?escribir=1` | #243 |
 | `GET /auditoria`, `GET /auditoria/usuarios`, `vuelos.service.codigos_de_vuelos` (y `muro.service.clientes_de_mensajes`, de @pandi-5) | #236 |
 | La tarea `recomendacion.enviar_correo_semanal` | #237 |
@@ -27,7 +27,7 @@ Las convenciones generales (prefijo, `snake_case`, UTC, COP, cookie de sesión, 
 
 Lo que ya existe en `main` y este contrato usa tal como está:
 
-- `busqueda.service.buscar_vuelos`, `vuelos.service.listar_promociones`, `vuelos.service.listar_ciudades`, `vuelos.service.obtener_vuelo_detalle`, `vuelos.service.precio_vigente`, `reservas.service.listar_mis_viajes` y `monedero.service.saldo_de`.
+- `busqueda.service.buscar_vuelos`, `vuelos.service.listar_promociones`, `vuelos.service.listar_ciudades`, `vuelos.service.obtener_vuelo_detalle`, `vuelos.service.precio_vigente`, `reservas.service.listar_mis_viajes`, `monedero.service.saldo_de` y `monedero.service.listar_movimientos(db, usuario_id, *, tipo, desde, hasta, pagina, por_pagina)`.
 - `usuarios.service.nombres_de_usuarios` (#186) y `core.mail.encolar_correo`.
 - `auditoria.service.registrar`, con sus `Literal` `AccionAuditada` (10 acciones) y `EntidadAuditada`. `vuelos`, `usuarios` y `muro` ya registran cada acción.
 - `busqueda` ya guarda cada búsqueda de un cliente en `busquedas` (criterios en JSONB, `total` y `registrada_en`), solo la primera página.
@@ -289,7 +289,7 @@ Salida, `RespuestaChatbot`:
 
 (`llegada` y `disponibles` son valores de ejemplo.)
 
-- `texto`: lo escribe el modelo, de 1 a 2000 caracteres: el mismo tope que una entrada del historial, para que el navegador pueda reenviarlo en el mensaje siguiente sin recibir `422 historial.N.texto`. El servidor quita los espacios de los extremos y recorta a 2000 caracteres; si el modelo no da texto (o queda vacío), pone el texto fijo «No pude armar una respuesta. ¿Puedes reformular tu pregunta?». La interfaz lo pinta **como texto plano**, nunca como HTML ni Markdown (RNF-11).
+- `texto`: lo escribe el modelo, de 1 a 2000 caracteres: el mismo tope que una entrada del historial, para que el navegador pueda reenviarlo en el mensaje siguiente sin recibir `422 historial.N.texto`. El servidor quita los espacios de los extremos y recorta a 2000 caracteres; si el modelo no da texto (o queda vacío), pone el texto fijo «No pude armar una respuesta. ¿Puedes reformular tu pregunta?». Antes quita del texto las marcas de la plantilla del modelo (`<think>…</think>`, `<|channel>…<channel|>`, `<|im_end|>`); si por eso queda vacío, pide una vez más la respuesta dentro del mismo plazo de 15 s. La interfaz lo pinta **como texto plano**, nunca como HTML ni Markdown (RNF-11).
 - `vuelos`: hasta 5 `VueloChatbot`. Solo vuelos que devolvió una herramienta en este mensaje, o que el servidor releyó de `historial[].vuelo_ids` (públicos, ver arriba). Los precios son los vigentes de `clase`: la clase que pidió el usuario, o `economica` si no pidió ninguna. `disponibles` son las sillas libres en esa clase.
 - `enlaces`: hasta 3 `EnlaceChatbot`, solo de la lista permitida (abajo); un enlace `vuelo` solo apunta a un vuelo que va en `vuelos` de la misma respuesta. La interfaz los pinta al final de la burbuja, en el orden recibido, como enlaces internos (React Router, sin recargar). Nunca convierte en enlace una ruta que aparezca en `texto`.
 - `vuelos` y `enlaces` siempre vienen, vacíos si no hay nada.
@@ -347,10 +347,10 @@ Mismo endpoint. Herramientas de **solo lectura** para visitantes y clientes (#23
 
 | Herramienta | Función | Qué devuelve al modelo |
 |---|---|---|
-| `buscar_vuelos` | `busqueda.service.buscar_vuelos(…, usuario=<sesión o None>, por_pagina=5)` | Código, ruta, salida en hora local, clase, precio vigente y sillas libres. |
-| `promociones_vigentes` | `vuelos.service.listar_promociones(estado="vigente")` | Vuelo, porcentaje, clases y fin de la promoción. |
+| `buscar_vuelos` | `busqueda.service.buscar_vuelos(…, usuario=<sesión o None>, por_pagina=5)` | Código, ruta, salida en hora local, la clase de la tarjeta y, en `clases`, el precio vigente y las sillas libres de económica y de primera (con el descuento si lo hay). La tarjeta de `vuelos` sigue mostrando una sola clase. |
+| `promociones_vigentes` | `vuelos.service.listar_promociones(estado="vigente")` | Vuelo, porcentaje, clases, precio con descuento y la vigencia de la promoción: `rige_desde` y `vence`, en hora de Colombia. |
 | `ciudades` | `vuelos.service.listar_ciudades` | Código, nombre y si es nacional o internacional. |
-| `vuelo_de_la_conversacion` | `vuelos.service.obtener_vuelo_detalle` sobre los `historial[].vuelo_ids` públicos | El vuelo que ya se le mostró al usuario, con su precio vigente y sus sillas libres de ahora. Solo se ofrece si el historial trae algún vuelo público; el `codigo` es un `enum` con esos vuelos. |
+| `vuelo_de_la_conversacion` | `vuelos.service.obtener_vuelo_detalle` sobre los `historial[].vuelo_ids` públicos | El vuelo que ya se le mostró al usuario, con el precio vigente y las sillas libres de ahora de las dos clases. Solo se ofrece si el historial trae algún vuelo público; el `codigo` es un `enum` con esos vuelos. |
 | `ofrecer_enlaces` | Lista de rutas permitidas (arriba) | `enlaces` (los textos que se mostrarán), `ignorados` (los `tipo` que no son de la lista del rol) y una `nota`. El modelo pide los enlaces por `tipo`; el servidor arma la `ruta` y el modelo nunca la escribe. |
 
 - Con sesión de cliente, `buscar_vuelos` registra la búsqueda (RF-29): alimenta la recomendación, como dice S29 («pregúntale al asistente… y aprenderemos qué te gusta»).
@@ -365,6 +365,7 @@ Mismo endpoint. Con sesión de **cliente**, el modelo recibe además estas herra
 |---|---|---|
 | `mis_viajes` | `reservas.service.listar_mis_viajes` | Código, tipo, estado, ruta, salida y vencimiento (hora de Colombia) de cada reserva o compra. Nada de documentos, correos ni ids internos. |
 | `mi_saldo` | `monedero.service.saldo_de` | El saldo en COP. |
+| `mis_movimientos` | `monedero.service.listar_movimientos(db, usuario_id, pagina=1, por_pagina=10)` | Hasta los 10 movimientos más recientes del monedero, del más reciente al más antiguo: `tipo`, `valor` con signo, `saldo_despues`, `fecha` (hora de Colombia) y `referencia` tal como la guarda el monedero (la tarjeta ya viene enmascarada, `**** 4242`). Si hay más, `movimientos_sin_mostrar`. Deja el enlace `monedero`. Nada de ids. |
 | `mis_recomendaciones` | `recomendacion.service.recomendaciones_de` | Las mismas de S29, con su motivo. Las tarjetas salen de aquí. |
 
 - Sin sesión, esas herramientas **no se le ofrecen** al proveedor. Un visitante que pregunta por sus reservas o su saldo recibe la sugerencia de iniciar sesión, con los enlaces `login` y `registro`.
@@ -736,6 +737,7 @@ def clientes_de_mensajes(db: Session, mensaje_ids: Sequence[int]) -> dict[int, i
 - `vuelos.service.listar_promociones(db, *, estado, pagina, por_pagina, ahora)`, `listar_ciudades(db)`, `obtener_vuelo_detalle(db, vuelo_id)`, `precio_vigente(…)` y `limite_de_venta(tipo, salida)`.
 - `reservas.service.listar_mis_viajes(db, usuario_id, *, tipo, estado, desde, hasta, pagina, por_pagina, ahora)`.
 - `monedero.service.saldo_de(db, usuario_id) -> int`.
+- `monedero.service.listar_movimientos(db, usuario_id, *, tipo, desde, hasta, pagina, por_pagina)` → `PaginaMovimientos`.
 - `usuarios.service.nombres_de_usuarios(db, usuario_ids) -> dict[int, NombreDeUsuario]`.
 - `core.mail.encolar_correo` y `core.red.ip_del_cliente`.
 
