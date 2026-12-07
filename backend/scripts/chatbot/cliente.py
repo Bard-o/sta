@@ -140,8 +140,12 @@ class ClienteChatbot:
                 )
             tiempo_ms = int((time.perf_counter() - inicio) * 1000)
             modelo = respuesta.headers.get("X-Chatbot-Modelo", "")
-            if respuesta.status_code == 429 and intento < reintentos:
-                time.sleep(_segundos_de_espera(respuesta, espera_por_defecto))
+            if respuesta.status_code in {429, 500, 502, 503, 504} and intento < reintentos:
+                espera = _segundos_de_espera(
+                    respuesta,
+                    espera_por_defecto if respuesta.status_code == 429 else 2.0 * 2**intento,
+                )
+                time.sleep(espera)
                 continue
             if respuesta.status_code != 200:
                 return RespuestaChatbot(
