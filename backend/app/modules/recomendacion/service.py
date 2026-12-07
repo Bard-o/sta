@@ -37,6 +37,7 @@ from sqlalchemy.orm import Session
 from app.core.config import constantes_desde_configuracion, get_settings
 from app.core.planificador import registrar_tarea
 from app.modules.busqueda import service as busqueda_service
+from app.modules.recomendacion import correo
 from app.modules.recomendacion.models import PerfilRecomendacion
 from app.modules.recomendacion.schemas import (
     Clase,
@@ -690,3 +691,7 @@ def _a_vuelo_recomendado(
 
 # RF-61, RNF-18: refresca los perfiles de 24 horas o más; corre cada minuto y al arrancar.
 registrar_tarea(NOMBRE_TAREA_ACTUALIZAR, actualizar_perfiles, cada=timedelta(minutes=1))
+
+# RF-63, HU-45: correo semanal con las recomendaciones; los 7 días entre correos los filtra
+# `usuarios.service.destinatarios_recomendaciones`, no la tarea.
+registrar_tarea(correo.NOMBRE_TAREA, correo.enviar_correos_semanales, cada=correo.INTERVALO)
