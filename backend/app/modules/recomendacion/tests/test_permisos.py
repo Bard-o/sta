@@ -1,7 +1,6 @@
 """RNF-10, Apéndice B: las recomendaciones son solo del cliente.
 
-Matriz del contrato en docs/api/iteracion-4.md (HU-44). El endpoint es un stub (#234): el
-cliente llega a él y recibe 501, y nadie más pasa de la dependencia de rol.
+Matriz del contrato en docs/api/iteracion-4.md (HU-44).
 """
 
 from collections.abc import Callable
@@ -25,16 +24,18 @@ def test_matriz_de_permisos(
     respuesta = cliente_http.get(RUTA)
 
     if rol == Rol.CLIENTE:
-        assert respuesta.status_code not in (401, 403)
+        assert respuesta.status_code == 200
     else:
         esperado, codigo = (401, "no_autenticado") if rol is None else (403, "sin_permiso")
         assert respuesta.status_code == esperado
         assert respuesta.json()["error"]["codigo"] == codigo
 
 
-def test_hu44_el_cliente_llega_al_stub(client_como: Callable[[Rol], TestClient]):
-    """HU-44: mientras no exista la implementación (#234), el cliente recibe 501."""
+def test_rf64_hu44_cliente_recien_registrado_recibe_sin_historial(
+    client_como: Callable[[Rol], TestClient],
+):
+    """HU-44 · RF-64: un cliente recién registrado recibe `sin_historial`."""
     respuesta = client_como(Rol.CLIENTE).get(RUTA)
 
-    assert respuesta.status_code == 501
-    assert respuesta.json()["error"]["codigo"] == "no_implementado"
+    assert respuesta.status_code == 200
+    assert respuesta.json() == {"estado": "sin_historial", "recomendaciones": []}
