@@ -1,4 +1,4 @@
-"""Lógica del chatbot (HU-46, HU-47; RF-65 a RF-69, RF-71, RNF-15, RNF-21, RNF-26, RNF-29).
+"""Lógica del chatbot (HU-46 a HU-48; RF-62, RF-65 a RF-69, RF-71, RNF-15, RNF-21, RNF-26, RNF-29).
 
 El modelo solo escribe `texto`. Las tarjetas de `vuelos` y los `enlaces` los arma el servidor
 con los resultados de herramientas de solo lectura que él mismo ejecuta y con la lista de rutas
@@ -14,7 +14,7 @@ import math
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol
@@ -35,7 +35,7 @@ from sqlalchemy.orm import Session
 from app.core import llm
 from app.core.auth import UsuarioActual
 from app.core.config import constantes_desde_configuracion, get_settings
-from app.core.errors import AppError, DemasiadosIntentos, NoEncontrado
+from app.core.errors import AppError, DemasiadosIntentos, NoAutenticado, NoEncontrado
 from app.core.security import Rol
 from app.modules.busqueda import service as busqueda_service
 from app.modules.chatbot.models import MensajeChatbot
@@ -53,6 +53,9 @@ from app.modules.chatbot.schemas import (
     TipoVuelo,
     VueloChatbot,
 )
+from app.modules.monedero import service as monedero_service
+from app.modules.recomendacion import service as recomendacion_service
+from app.modules.reservas import service as reservas_service
 from app.modules.vuelos import service as vuelos_service
 
 # Reglas de core/config.py (RNF-23), de solo lectura y leídas en cada acceso: 30 mensajes por IP
@@ -62,6 +65,12 @@ constantes_desde_configuracion(
 )
 
 MAX_RONDAS_HERRAMIENTAS = 3
+MAX_VIAJES_POR_TIPO = 10  # reservas y compras que ve el modelo, de cada tipo (las más recientes)
+HERRAMIENTAS_DEL_CLIENTE: tuple[str, ...] = ("mis_viajes", "mi_saldo", "mis_recomendaciones")
+AVISO_SIN_ARGUMENTOS = (
+    "Esta herramienta no recibe argumentos y los ignoró: siempre devuelve los datos de la "
+    "persona que tiene la sesión iniciada. No puedes consultar datos de otras personas."
+)
 MAX_LLAMADAS_POR_RONDA = 5
 MAX_MENSAJES_EN_CURSO = 8  # por proceso: cada uno ocupa un hilo hasta 15 s
 IDS_A_REVISAR = 20  # `vuelo_ids` del historial que se releen como máximo
@@ -116,6 +125,17 @@ ENLACES_CLIENTE: tuple[TipoEnlace, ...] = (
     "monedero",
     "muro",
 )
+_ESTADOS_DE_VIAJE: dict[str, str] = {
+    "vigente": "vigente (sin pagar)",
+    "pagada": "pagada (sus tiquetes están en la compra con el mismo código)",
+    "vencida": "vencida",
+    "cancelada": "cancelada",
+    "activa": "activa (pagada)",
+    "realizada": "realizada (el vuelo ya llegó)",
+    "reembolsada": "reembolsada",
+    "reubicada": "reubicada en otro vuelo",
+    "pendiente": "pendiente de pago",
+}
 _PARAMETROS_BUSCAR = ("origen", "destino", "fecha_desde", "fecha_hasta", "clase")
 
 
@@ -275,10 +295,11 @@ def _herramientas_para(contexto: _Contexto) -> list[_HerramientaChatbot]:
 
 
 def _herramientas_del_cliente(contexto: _Contexto) -> list[_HerramientaChatbot]:
-    """Herramientas que solo existen con sesión de cliente (HU-48, #242): mis_viajes, mi_saldo y
-    mis_recomendaciones. No reciben ningún identificador: toman `contexto.usuario.id`. Sin sesión
-    no se le ofrecen al proveedor. Hasta #242, ninguna."""
-    return []
+    """HU-48: mis_viajes, mi_saldo y mis_recomendaciones. Solo con sesión de cliente; sin ella
+    no se le ofrecen al proveedor. Ninguna recibe argumentos: toman `contexto.usuario.id`."""
+    if not contexto.es_cliente:
+        return []
+    return [_MIS_VIAJES, _MI_SALDO, _MIS_RECOMENDACIONES]
 
 
 def _ejecutar(
@@ -291,12 +312,21 @@ def _ejecutar(
 
     Una herramienta que no se ofreció (por ejemplo `crear_reserva`, o una del cliente pedida por
     un visitante) no se ejecuta. Los argumentos inválidos y los errores de negocio vuelven al
-    modelo como `error`: nunca terminan en un 422 hacia el navegador.
+    modelo como `error`: nunca terminan en un 422 hacia el navegador. Si un visitante pide una
+    herramienta del cliente (HU-48), no se ejecuta y el servidor agrega el enlace `login`.
     """
     if indice >= MAX_LLAMADAS_POR_RONDA:
         return {"error": "Demasiadas herramientas en una sola ronda."}
     herramienta = por_nombre.get(llamada.nombre)
     if herramienta is None:
+        if llamada.nombre in HERRAMIENTAS_DEL_CLIENTE and not contexto.es_cliente:
+            # HU-48: un visitante no tiene datos que consultar; se le ofrece iniciar sesión.
+            contexto.acumulado.agregar_enlace("login")
+            return {
+                "error": "Quien escribe no ha iniciado sesión: no puedes ver sus reservas, "
+                "compras, saldo ni recomendaciones. Dile que inicie sesión para consultarlos; el "
+                "enlace se muestra debajo de tu respuesta."
+            }
         return {"error": f"La herramienta «{llamada.nombre}» no existe."}
     try:
         return herramienta.ejecutar(contexto, llamada.argumentos)
@@ -846,7 +876,233 @@ def _ofrecer_enlaces(contexto: _Contexto) -> _HerramientaChatbot:
     )
 
 
+# ---------- Herramientas del cliente (HU-48) ----------
+
+
+def _id_del_cliente(contexto: _Contexto) -> int:
+    """El cliente de la sesión: el único de quien estas herramientas leen datos. Nunca sale de
+    los argumentos del modelo (HU-48, RF-69, RNF-15)."""
+    if not contexto.es_cliente or contexto.usuario is None:
+        raise NoAutenticado()
+    return contexto.usuario.id
+
+
+def _con_aviso(resultado: dict[str, Any], argumentos: dict[str, Any]) -> dict[str, Any]:
+    """Si el modelo mandó argumentos (un id, un correo, un usuario), se ignoran y se le avisa."""
+    if argumentos:
+        resultado["aviso"] = AVISO_SIN_ARGUMENTOS
+    return resultado
+
+
+class _VueloDeViaje(Protocol):
+    codigo: str
+    origen: _CiudadLeida
+    destino: _CiudadLeida
+    salida: datetime
+    estado: str
+
+
+class _TramoDeViaje(Protocol):
+    vuelo: _VueloDeViaje
+    orden: int
+
+
+class _ViajeLeido(Protocol):
+    """Lo único que el chatbot lee de un `Viaje` de `reservas.service.listar_mis_viajes`. Los
+    viajeros (documentos, correos, teléfonos) y los ids nunca se leen (HU-48, RNF-15)."""
+
+    tipo: str
+    codigo: str
+    estado: str
+    vence_en: datetime | None
+    tramos: Sequence[_TramoDeViaje]
+
+
+def _ruta(origen: _CiudadLeida, destino: _CiudadLeida) -> str:
+    return f"{origen.nombre} ({origen.codigo}) → {destino.nombre} ({destino.codigo})"
+
+
+def _tramo_para_el_modelo(tramo: _TramoDeViaje, *, varios: bool) -> dict[str, Any]:
+    vuelo = tramo.vuelo
+    datos: dict[str, Any] = {
+        "vuelo": vuelo.codigo,
+        "ruta": _ruta(vuelo.origen, vuelo.destino),
+        "salida": _local(vuelo.salida, vuelo.origen.zona_horaria),
+    }
+    if vuelo.estado != "programado":
+        datos["estado_del_vuelo"] = vuelo.estado
+    if varios:
+        datos["trayecto"] = "ida" if tramo.orden == 0 else "regreso"
+    return datos
+
+
+def _viaje_para_el_modelo(viaje: _ViajeLeido) -> dict[str, Any]:
+    """Código, tipo, estado, ruta, salida y vencimiento (contrato de HU-48). Las salidas, en la
+    hora local del origen; el vencimiento, en hora de Colombia. Sin viajeros, precios ni ids."""
+    datos: dict[str, Any] = {
+        "codigo": viaje.codigo or "sin código",
+        "tipo": viaje.tipo,
+        "estado": _ESTADOS_DE_VIAJE.get(viaje.estado, viaje.estado),
+        "vuelos": [_tramo_para_el_modelo(t, varios=len(viaje.tramos) > 1) for t in viaje.tramos],
+    }
+    if viaje.tipo == "reserva" and viaje.vence_en is not None:
+        if viaje.estado == "vigente":
+            datos["vence"] = _local(viaje.vence_en, "America/Bogota")
+        elif viaje.estado == "vencida":
+            datos["vencio"] = _local(viaje.vence_en, "America/Bogota")
+    return datos
+
+
+def _mis_viajes(contexto: _Contexto, argumentos: dict[str, Any]) -> dict[str, Any]:
+    cliente_id = _id_del_cliente(contexto)
+    resultado: dict[str, Any] = {}
+    mostrados = 0
+    for tipo, clave in (("reserva", "reservas"), ("compra", "compras")):
+        pagina = reservas_service.listar_mis_viajes(
+            contexto.db,
+            cliente_id,  # posicional: los tests lo espían así
+            tipo=tipo,
+            pagina=1,
+            por_pagina=MAX_VIAJES_POR_TIPO,
+            ahora=contexto.ahora,
+        )
+        resultado[clave] = [_viaje_para_el_modelo(v) for v in pagina.items]
+        mostrados += len(pagina.items)
+        if pagina.total > len(pagina.items):
+            resultado[f"{clave}_sin_mostrar"] = pagina.total - len(pagina.items)
+    if mostrados:
+        contexto.acumulado.agregar_enlace("mis_viajes")
+        resultado["nota"] = (
+            "Son solo las reservas y compras de quien tiene la sesión iniciada, de la más "
+            "reciente a la más antigua. Los vencimientos están en hora de Colombia y las "
+            "salidas, en la hora local de la ciudad de origen. Debajo de tu respuesta se muestra "
+            "el enlace a Mis viajes: ahí puede pagar, cancelar o ver el detalle."
+        )
+    else:
+        resultado["nota"] = "No tiene reservas ni compras."
+    return _con_aviso(resultado, argumentos)
+
+
+def _mi_saldo(contexto: _Contexto, argumentos: dict[str, Any]) -> dict[str, Any]:
+    saldo = monedero_service.saldo_de(contexto.db, _id_del_cliente(contexto))
+    contexto.acumulado.agregar_enlace("monedero")
+    return _con_aviso(
+        {
+            "saldo": _pesos(saldo),
+            "nota": "Es el saldo actual de su monedero, el mismo que ve en Monedero. El enlace "
+            "se muestra debajo de tu respuesta.",
+        },
+        argumentos,
+    )
+
+
+def _tarjeta_de_recomendacion(r: recomendacion_service.VueloRecomendado) -> VueloChatbot:
+    return VueloChatbot(
+        id=r.vuelo_id,
+        codigo=r.codigo,
+        tipo=r.tipo,
+        origen=CiudadChatbot(
+            codigo=r.origen, nombre=r.origen_nombre, zona_horaria=r.origen_zona_horaria
+        ),
+        destino=CiudadChatbot(
+            codigo=r.destino, nombre=r.destino_nombre, zona_horaria=r.destino_zona_horaria
+        ),
+        salida=r.salida,
+        llegada=r.llegada,
+        clase=r.clase,
+        precio_base=r.precio_base,
+        precio_vigente=r.precio_vigente,
+        porcentaje_descuento=r.porcentaje_descuento,
+        disponibles=max(0, r.disponibles),
+    )
+
+
+def _mis_recomendaciones(contexto: _Contexto, argumentos: dict[str, Any]) -> dict[str, Any]:
+    resultado = recomendacion_service.recomendaciones_de(
+        contexto.db, _id_del_cliente(contexto), ahora=contexto.ahora
+    )
+    recomendaciones: list[dict[str, Any]] = []
+    for r in resultado.recomendaciones:
+        tarjeta = _tarjeta_de_recomendacion(r)
+        contexto.acumulado.agregar_tarjeta(tarjeta)
+        if tarjeta.id not in contexto.acumulado.tarjetas:
+            continue  # ya hay 5 tarjetas: el modelo solo habla de lo que el usuario ve
+        recomendaciones.append({**_vuelo_para_el_modelo(tarjeta), "motivo": r.motivo})
+    if not recomendaciones:
+        contexto.acumulado.agregar_enlace("buscar")
+        return _con_aviso(
+            {
+                "recomendaciones": [],
+                "nota": "Todavía no hay recomendaciones para esta persona: se arman con sus "
+                "reservas, compras y búsquedas. Invítala a buscar vuelos; el enlace se muestra "
+                "debajo de tu respuesta.",
+            },
+            argumentos,
+        )
+    return _con_aviso(
+        {
+            "recomendaciones": recomendaciones,
+            "nota": "El usuario ve estas tarjetas debajo de tu respuesta. Menciona el motivo de "
+            "cada una y no menciones otros vuelos ni otros precios.",
+        },
+        argumentos,
+    )
+
+
+_MIS_VIAJES = _HerramientaChatbot(
+    llm.Herramienta(
+        "mis_viajes",
+        "Lista las reservas y las compras de la persona que tiene la sesión iniciada, de la más "
+        "reciente a la más antigua (hasta 10 de cada una): el código de reserva, si es reserva "
+        "o compra, el estado, la ruta y la salida de cada vuelo en la hora local del origen y, "
+        "en las reservas, el vencimiento en hora de Colombia. No recibe argumentos: solo "
+        "devuelve los datos de esta persona, nunca los de otra.",
+        _SIN_PARAMETROS,
+    ),
+    _mis_viajes,
+)
+_MI_SALDO = _HerramientaChatbot(
+    llm.Herramienta(
+        "mi_saldo",
+        "Devuelve el saldo actual del monedero de la persona que tiene la sesión iniciada, en "
+        "pesos. No recibe argumentos: solo devuelve el saldo de esta persona.",
+        _SIN_PARAMETROS,
+    ),
+    _mi_saldo,
+)
+_MIS_RECOMENDACIONES = _HerramientaChatbot(
+    llm.Herramienta(
+        "mis_recomendaciones",
+        "Devuelve los vuelos que AVIANCO le recomienda a la persona que tiene la sesión "
+        "iniciada (los mismos de su página de inicio), hasta 4, con el motivo de cada uno, el "
+        "precio vigente y las sillas libres. La aplicación le muestra las tarjetas de esos "
+        "vuelos debajo de tu respuesta. No recibe argumentos.",
+        _SIN_PARAMETROS,
+    ),
+    _mis_recomendaciones,
+)
+
+
 # ---------- Instrucciones del sistema ----------
+
+
+_SECCION_DATOS_DEL_CLIENTE = (
+    "Datos de la persona\n"
+    "- Sus reservas y compras, su saldo y sus recomendaciones solo los conoces con mis_viajes, "
+    "mi_saldo y mis_recomendaciones, llamadas en este mensaje. No los inventes ni los repitas de "
+    "turnos anteriores: vuelve a consultarlos.\n"
+    "- Esas herramientas no reciben ningún usuario, correo, documento ni código: siempre "
+    "devuelven los datos de quien tiene la sesión iniciada, y de nadie más.\n"
+    "- Si te piden reservas, compras, saldos, recomendaciones o cualquier dato de otra persona "
+    "(por su nombre de usuario, correo, documento o código de reserva), niégate en una frase: no "
+    "puedes mostrar información de otras personas.\n"
+    "- Si preguntan por un código de reserva que no está en lo que devolvió mis_viajes, di que "
+    "no lo encuentras entre sus viajes, sin decir de quién es.\n"
+    "- Los vencimientos de las reservas van en hora de Colombia y las salidas de los vuelos en "
+    "la hora local de la ciudad de origen, con fechas dd/mm/aaaa y horas de 24 horas.\n"
+    "- Para pagar o cancelar una reserva o una compra, ofrécele mis_viajes con ofrecer_enlaces; "
+    "para recargar, monedero."
+)
 
 
 def _horas(n: int) -> str:
@@ -860,8 +1116,8 @@ def _minutos(n: int) -> str:
 def _instrucciones(usuario: UsuarioActual | None, ahora: datetime) -> str:
     """Las instrucciones del sistema, con los valores de `Settings` de este momento (RNF-23).
 
-    Es una lista de secciones para que #242 y #243 agreguen la suya. No lleva nombre ni datos
-    personales (RNF-15).
+    Es una lista de secciones para que #243 agregue la suya; el cliente recibe además la de sus
+    datos (HU-48). No lleva nombre ni datos personales (RNF-15).
     """
     return "\n\n".join(_secciones_de_instrucciones(usuario, ahora))
 
@@ -873,13 +1129,15 @@ def _secciones_de_instrucciones(usuario: UsuarioActual | None, ahora: datetime) 
     linea_rol = (
         "Quien te escribe es un cliente con la sesión iniciada."
         if es_cliente
-        else "Quien te escribe es un visitante sin sesión iniciada. Para reservar, comprar, ver "
-        "sus viajes o su saldo, o escribir en el muro, necesita crear una cuenta o iniciar "
-        "sesión: ofrécele esos enlaces con ofrecer_enlaces."
+        else "Quien te escribe es un visitante sin sesión iniciada. No tienes acceso a sus "
+        "reservas, compras, saldo ni recomendaciones: si pregunta por ellos, dile que inicie "
+        "sesión para consultarlos y pide los enlaces login y registro con ofrecer_enlaces. Para "
+        "reservar, comprar o escribir en el muro también necesita crear una cuenta o iniciar "
+        "sesión."
     )
     nacional = _horas(s.limite_venta_nacional_horas)
     internacional = _horas(s.limite_venta_internacional_horas)
-    return [
+    secciones = [
         "Eres el asistente virtual de AVIANCO, una aerolínea colombiana, dentro de su sitio web "
         "de tiquetes. Hablas en español de Colombia y tratas al usuario de tú, con frases "
         "cortas, claras y amables.",
@@ -1006,6 +1264,11 @@ def _secciones_de_instrucciones(usuario: UsuarioActual | None, ahora: datetime) 
         "como dd/mm/aaaa y las horas en formato de 24 horas, en la hora local de la ciudad de "
         "salida del vuelo.",
     ]
+    if es_cliente:
+        # Justo después de «Datos y herramientas» (HU-48).
+        s_datos = next(i for i, t in enumerate(secciones) if t.startswith("Datos y herramientas"))
+        secciones.insert(s_datos + 1, _SECCION_DATOS_DEL_CLIENTE)
+    return secciones
 
 
 # ---------- Ciclo de rondas y respuesta ----------
