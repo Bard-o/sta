@@ -84,6 +84,12 @@ PROMOCIONES_A_REVISAR = 20  # por página
 PAGINAS_DE_PROMOCIONES = 5
 DIAS_MAX_DE_BUSQUEDA = 730  # el modelo solo busca hasta dos años adelante
 TEXTO_SIN_RESPUESTA = "No pude armar una respuesta. ¿Puedes reformular tu pregunta?"
+# Lo que el servidor le dice al modelo si su texto quedó vacío al quitarle las marcas especiales.
+# No sale en la respuesta ni en el historial.
+AVISO_RESPUESTA_VACIA = (
+    "Tu respuesta anterior quedó vacía. Responde ahora en español, en texto plano y en pocas "
+    "frases, con la información que ya tienes."
+)
 MENSAJE_LIMITE = "Enviaste muchos mensajes seguidos. Espera unos minutos y vuelve a intentarlo."
 ZONA_COLOMBIA = ZoneInfo("America/Bogota")
 _BOGOTA = "America/Bogota"
@@ -1408,6 +1414,7 @@ def _conversar(
     ]
     definiciones = [h.definicion for h in herramientas]
     rondas = 0
+    reintentado = False
     while True:
         restante = fin - _monotonico()
         if restante < llm.TIEMPO_MINIMO_INTENTO:
@@ -1426,6 +1433,17 @@ def _conversar(
         except llm.ProveedorNoDisponible:
             raise ChatbotNoDisponible() from None
         if not ejecutar or not respuesta.llamadas:
+            # Un texto que solo traía marcas especiales queda vacío: se pide otra vez, una sola
+            # vez y si alcanza el plazo. Un texto que ya venía vacío no se reintenta.
+            if (
+                not reintentado
+                and respuesta.texto.strip()
+                and not _sanear_texto(respuesta.texto)
+                and fin - _monotonico() >= llm.TIEMPO_MINIMO_INTENTO
+            ):
+                reintentado = True
+                mensajes.append(llm.Mensaje.usuario(AVISO_RESPUESTA_VACIA))
+                continue
             break
         mensajes.append(respuesta.como_mensaje())
         for indice, llamada in enumerate(respuesta.llamadas):
@@ -1443,13 +1461,34 @@ def _conversar(
     )
 
 
+_PENSAMIENTO = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_CANAL_DE_RAZONAMIENTO = re.compile(r"<\|channel>.*?<channel\|>", re.DOTALL | re.IGNORECASE)
+_FIN_DE_CANAL = re.compile(r"<channel\|>", re.IGNORECASE)
+_MARCAS_ESPECIALES = re.compile(r"<\|[^<>|\n]{1,40}\|?>|<[^<>|\s]{1,40}\|>")
+
+
+def _sanear_texto(texto: str) -> str:
+    """Quita del texto del modelo el razonamiento y las marcas especiales de su plantilla
+    (`<think>…</think>`, `<|channel>…<channel|>`, `<|im_end|>`).
+
+    Si hay un `<channel|>`, lo que va antes es razonamiento filtrado: se conserva solo lo que
+    sigue al último. Si después no queda nada, se quitan solo los bloques completos. Un texto
+    normal, como «a < b | c > d», no se toca.
+    """
+    texto = _PENSAMIENTO.sub("", texto)
+    despues = _FIN_DE_CANAL.split(texto)[-1]
+    if not _MARCAS_ESPECIALES.sub("", despues).strip():
+        despues = _CANAL_DE_RAZONAMIENTO.sub("", texto)
+    return _MARCAS_ESPECIALES.sub("", despues).strip()
+
+
 def _armar_respuesta(contexto: _Contexto, texto: str) -> RespuestaChatbot:
     """El texto del modelo más las tarjetas y los enlaces que armó el servidor (RNF-29).
 
     El texto nunca se analiza para sacar vuelos ni enlaces.
     """
     acumulado = contexto.acumulado
-    texto = texto.strip()[:MAX_TEXTO_HISTORIAL].rstrip() or TEXTO_SIN_RESPUESTA
+    texto = _sanear_texto(texto)[:MAX_TEXTO_HISTORIAL].rstrip() or TEXTO_SIN_RESPUESTA
     vuelos = list(acumulado.tarjetas.values())[:MAX_VUELOS]
 
     candidatos: list[dict[str, str]] = []

@@ -438,3 +438,80 @@ def test_rnf15_el_texto_de_los_mensajes_no_llega_al_log(
     assert respuesta.status_code == 200
     for texto in ("Mensaje-reservado-1234", "Historial-reservado-8765", "Respuesta-reservada-4321"):
         assert texto not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("crudo", "esperado"),
+    [
+        (
+            "<channel|> Tu reserva vence el 07/12/2026 a las 23:11.",
+            "Tu reserva vence el 07/12/2026 a las 23:11.",
+        ),
+        ("<|im_end|>Hola", "Hola"),
+        ("x <|channel>thought\nrazono<channel|>Respuesta", "Respuesta"),
+        ("razono<channel|>Respuesta", "Respuesta"),
+        ("<think>a</think>Listo", "Listo"),
+        ("a < b | c > d", "a < b | c > d"),
+    ],
+)
+def test_hu46_el_texto_sin_marcas_especiales_llega_limpio(
+    client: TestClient, llm_falso: LLMFalso, crudo: str, esperado: str
+):
+    """HU-46: las marcas de la plantilla del modelo (`<channel|>`, `<|im_end|>`, razonamiento)
+    no llegan al usuario; un texto normal con `<`, `|` y `>` no se toca."""
+    llm_falso.responder(crudo)
+
+    cuerpo = enviar(client, "Hola").json()
+
+    assert cuerpo["texto"] == esperado
+    assert len(llm_falso.peticiones) == 1
+
+
+def test_hu46_un_texto_que_solo_trae_marcas_se_reintenta_una_vez(
+    client: TestClient, llm_falso: LLMFalso
+):
+    """HU-46: si el texto queda vacío al quitar las marcas, se pide otra vez con un aviso del
+    servidor (rol `user`) que no sale en la respuesta; solo una vez."""
+    llm_falso.responder("<channel|>").responder("Tu reserva está vigente.")
+
+    cuerpo = enviar(client, "¿Mi reserva?").json()
+
+    assert cuerpo["texto"] == "Tu reserva está vigente."
+    assert service.AVISO_RESPUESTA_VACIA not in str(cuerpo)
+    assert len(llm_falso.peticiones) == 2
+    aviso = llm_falso.peticiones[1].mensajes[-1]
+    assert (aviso.rol, aviso.contenido) == ("user", service.AVISO_RESPUESTA_VACIA)
+    assert llm_falso.peticiones[0].mensajes[-1].contenido == "¿Mi reserva?"
+
+
+def test_hu46_si_el_reintento_tambien_queda_vacio_hay_texto_de_respaldo(
+    client: TestClient, llm_falso: LLMFalso
+):
+    """HU-46: el reintento es uno solo; si sigue vacío, sale el texto fijo."""
+    llm_falso.responder("<channel|>").responder("<|im_end|>")
+
+    cuerpo = enviar(client, "Hola").json()
+
+    assert cuerpo["texto"] == service.TEXTO_SIN_RESPUESTA
+    assert len(llm_falso.peticiones) == 2
+
+
+def test_rf71_sin_plazo_no_se_reintenta_un_texto_vacio(
+    client: TestClient, llm_falso: LLMFalso, monkeypatch: pytest.MonkeyPatch
+):
+    """RF-71: el reintento usa el mismo plazo de 15 s; si ya no alcanza, responde con el texto
+    fijo (200) y no con un 503."""
+    reloj = _Reloj()
+    monkeypatch.setattr(service, "_monotonico", reloj)
+
+    def _lenta(_: PeticionLLM) -> llm.RespuestaLLM:
+        reloj.ahora += 20
+        return llm.RespuestaLLM(texto="<channel|>", modelo="m")
+
+    llm_falso.programar(_lenta)
+
+    respuesta = enviar(client, "Hola")
+
+    assert respuesta.status_code == 200
+    assert respuesta.json()["texto"] == service.TEXTO_SIN_RESPUESTA
+    assert len(llm_falso.peticiones) == 1
