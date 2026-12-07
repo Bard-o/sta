@@ -86,3 +86,17 @@ def test_hu49_las_instrucciones_explican_el_escalamiento_y_la_ruta_de_cada_rol(
     # Cada rol solo ve su ruta: el visitante no puede escribir en el muro sin cuenta.
     assert "ofrécele su muro" not in sistema_visitante
     assert "crear una cuenta con ofrecer_enlaces" not in sistema_cliente
+
+
+def test_hu49_las_instrucciones_piden_el_enlace_en_el_mismo_mensaje_que_lo_anuncia(
+    client: TestClient, client_como: Callable[[Rol], TestClient], llm_falso: LLMFalso
+):
+    """HU-49: el modelo debe llamar ofrecer_enlaces antes de decir que deja un enlace."""
+    llm_falso.responder("Hola.").responder("Hola.")
+
+    enviar(client, QUEJA)
+    enviar(client_como(Rol.CLIENTE), QUEJA)
+
+    frase = "Llama ofrecer_enlaces en ese mismo mensaje, antes de responder"
+    for peticion in llm_falso.peticiones:
+        assert frase in _sistema(peticion)

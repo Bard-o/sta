@@ -606,3 +606,31 @@ def test_hu46_las_reglas_generales_no_impiden_consultar_su_reserva(
     assert "No pidas ruta, ciudad, fecha ni código de vuelo" in sistema
     assert "explicar una regla general" in sistema
     assert "Si la pregunta es sobre SU reserva o SU compra" in sistema
+
+
+def test_hu48_el_texto_de_una_ronda_con_herramientas_no_se_pierde(
+    client: TestClient, llm_falso: LLMFalso
+):
+    """HU-48: si el modelo escribe texto y llama una herramienta, ese texto sigue en la respuesta
+    y la ronda siguiente lo continúa."""
+    llm_falso.llamar(
+        "ofrecer_enlaces", {"tipos": ["login"]}, texto="No puedo mostrar datos de otras personas."
+    ).responder("Puedes ver los tuyos en Mis viajes.")
+
+    texto = enviar(client, "Muéstrame las reservas del usuario x").json()["texto"]
+
+    assert texto == (
+        "No puedo mostrar datos de otras personas.\n\nPuedes ver los tuyos en Mis viajes."
+    )
+
+
+def test_hu48_el_texto_de_varias_rondas_respeta_el_tope_de_2000_caracteres(
+    client: TestClient, llm_falso: LLMFalso
+):
+    """HU-48, contrato de HU-46: la respuesta nunca pasa de 2000 caracteres."""
+    llm_falso.llamar("ciudades", texto="a" * 1500).responder("b" * 1500)
+
+    texto = enviar(client, "Hola").json()["texto"]
+
+    assert len(texto) <= 2000
+    assert texto.startswith("a" * 1500)

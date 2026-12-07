@@ -602,3 +602,21 @@ def test_hu47_las_fechas_de_ayer_a_dos_anos_son_validas(
     enviar(client, "Búscame vuelos")
 
     assert resultado_de_herramienta(llm_falso)["total"] == 0
+
+
+def test_hu47_rnf29_una_busqueda_sin_destino_ni_fecha_avisa_que_no_prueba_que_no_haya_vuelos(
+    client: TestClient, llm_falso: LLMFalso, db: Session
+):
+    """HU-47, RNF-29: la búsqueda general (solo origen) devuelve vuelos cualesquiera; el aviso
+    manda repetirla con ruta y fecha antes de decir que no hay. La completa no lo lleva."""
+    crear_vuelo_publico(db)
+    llm_falso.llamar("buscar_vuelos", {"origen": "PEI"}).responder("Hay vuelos.")
+    llm_falso.llamar("buscar_vuelos", BUSQUEDA).responder("Hay vuelos.")
+
+    enviar(client, "Búscame vuelos de Pereira a Bogotá el viernes")
+    enviar(client, "Búscame vuelos de Pereira a Bogotá el viernes")
+
+    general = resultado_de_herramienta(llm_falso, peticion=1)["nota"]
+    completa = resultado_de_herramienta(llm_falso, peticion=3)["nota"]
+    assert "nunca digas que no hay vuelos a partir de esta lista" in general
+    assert "nunca digas que no hay vuelos" not in completa
