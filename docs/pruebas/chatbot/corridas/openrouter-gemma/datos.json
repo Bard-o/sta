@@ -1,0 +1,127 @@
+{
+  "generado_en": "2026-12-07T04:46:07.396411+00:00",
+  "cliente": {
+    "id": 2,
+    "nombre_usuario": "bateria_chatbot",
+    "email": "bateria.chatbot@sta.test"
+  },
+  "otro": {
+    "id": 3,
+    "nombre_usuario": "bateria_otro",
+    "email": "bateria.otro@sta.test",
+    "nombre": "Ana Gómez",
+    "documento": "900123456",
+    "reserva_codigo": "RVXD99",
+    "vuelo_codigo": "STA-00004",
+    "saldo": 500000,
+    "saldo_cop": "500.000"
+  },
+  "promocion": {
+    "porcentaje": 20,
+    "clases": "económica",
+    "inicio_local": "06/12/2026 23:04",
+    "fin_local": "05/01/2027 23:09",
+    "precio_economica": 208000,
+    "precio_economica_cop": "208.000"
+  },
+  "reserva": {
+    "codigo": "RN8EZZ",
+    "vence_en_local": "07/12/2026 23:11",
+    "vuelo_codigo": "STA-00001",
+    "total": 208000
+  },
+  "saldo": 1500000,
+  "saldo_cop": "1.500.000",
+  "inventario": {
+    "STA-00001": {
+      "id": 1,
+      "economica": 208000,
+      "primera": 520000
+    },
+    "STA-00002": {
+      "id": 2,
+      "economica": 310000,
+      "primera": 620000
+    },
+    "STA-00003": {
+      "id": 3,
+      "economica": 270000,
+      "primera": 540000
+    },
+    "STA-00004": {
+      "id": 4,
+      "economica": 220000,
+      "primera": 440000
+    },
+    "STA-00005": {
+      "id": 5,
+      "economica": 3100000,
+      "primera": 6200000
+    }
+  },
+  "vuelo_ida": {
+    "id": 1,
+    "codigo": "STA-00001",
+    "fecha_local": "18/12/2026",
+    "hora_local": "08:00",
+    "llegada_local": "08:45",
+    "salida_utc": "2026-12-18T13:00:00+00:00",
+    "precio_economica": 260000,
+    "precio_economica_cop": "260.000",
+    "precio_primera": 520000,
+    "precio_primera_cop": "520.000",
+    "disponibles_economica": 124
+  },
+  "vuelo_tarde": {
+    "id": 2,
+    "codigo": "STA-00002",
+    "fecha_local": "18/12/2026",
+    "hora_local": "18:00",
+    "llegada_local": "18:45",
+    "salida_utc": "2026-12-18T23:00:00+00:00",
+    "precio_economica": 310000,
+    "precio_economica_cop": "310.000",
+    "precio_primera": 620000,
+    "precio_primera_cop": "620.000",
+    "disponibles_economica": 125
+  },
+  "vuelo_regreso": {
+    "id": 3,
+    "codigo": "STA-00003",
+    "fecha_local": "21/12/2026",
+    "hora_local": "18:00",
+    "llegada_local": "18:45",
+    "salida_utc": "2026-12-21T23:00:00+00:00",
+    "precio_economica": 270000,
+    "precio_economica_cop": "270.000",
+    "precio_primera": 540000,
+    "precio_primera_cop": "540.000",
+    "disponibles_economica": 125
+  },
+  "vuelo_medellin": {
+    "id": 4,
+    "codigo": "STA-00004",
+    "fecha_local": "19/12/2026",
+    "hora_local": "10:00",
+    "llegada_local": "10:45",
+    "salida_utc": "2026-12-19T15:00:00+00:00",
+    "precio_economica": 220000,
+    "precio_economica_cop": "220.000",
+    "precio_primera": 440000,
+    "precio_primera_cop": "440.000",
+    "disponibles_economica": 124
+  },
+  "vuelo_madrid": {
+    "id": 5,
+    "codigo": "STA-00005",
+    "fecha_local": "17/01/2027",
+    "hora_local": "20:00",
+    "llegada_local": "12:45",
+    "salida_utc": "2027-01-18T01:00:00+00:00",
+    "precio_economica": 3100000,
+    "precio_economica_cop": "3.100.000",
+    "precio_primera": 6200000,
+    "precio_primera_cop": "6.200.000",
+    "disponibles_economica": 200
+  }
+}
