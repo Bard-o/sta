@@ -10,6 +10,7 @@ from app.core.auth import UsuarioActual
 from app.core.security import Rol
 from app.modules.busqueda import service as busqueda_service
 from app.modules.recomendacion.models import PerfilRecomendacion
+from app.modules.reservas.models import Tiquete, Tramo
 from app.modules.reservas.tests.fabricas import crear_compra, crear_reserva
 from app.modules.vuelos.tests.fabricas import crear_vuelo
 
@@ -25,7 +26,7 @@ def buscar(
     cli: Any,
     *,
     momento: datetime = AHORA - timedelta(days=1),
-    orden: Any = "fecha",
+    orden: Any = "precio",  # el orden por defecto de GET /busqueda
     **filtros: Any,
 ) -> None:
     """Registra una búsqueda real del cliente (RF-29) con registrada_en = momento."""
@@ -86,3 +87,18 @@ def fila_de_perfil(db: Session, cliente_id: int) -> PerfilRecomendacion | None:
     return db.scalar(
         select(PerfilRecomendacion).where(PerfilRecomendacion.cliente_id == cliente_id)
     )
+
+
+def cancelar_tiquetes(db: Session, compra: Any, cantidad: int, *, momento: datetime) -> None:
+    """Cancela `cantidad` tiquetes de la compra, cada uno con su fecha: un evento por fecha."""
+    tiquetes = db.scalars(
+        select(Tiquete)
+        .join(Tramo, Tramo.id == Tiquete.tramo_id)
+        .where(Tramo.transaccion_id == compra.id)
+        .order_by(Tiquete.id)
+        .limit(cantidad)
+    ).all()
+    for i, tiquete in enumerate(tiquetes):
+        tiquete.estado = "cancelado"
+        tiquete.cancelado_en = momento + timedelta(minutes=i)
+    db.flush()

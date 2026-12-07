@@ -14,6 +14,7 @@ from app.modules.recomendacion.service import (
 from app.modules.recomendacion.tests.apoyo import (
     AHORA,
     buscar,
+    cancelar_tiquetes,
     cliente,
     comprar,
     reservar,
@@ -90,14 +91,65 @@ def test_rf61_una_cancelacion_resta_peso_a_lo_cancelado(db: Session, crear_usuar
     assert "MDE" in perfil.destinos
 
 
+def test_rf61_cancelar_una_compra_no_toca_lo_de_otra_compra(db: Session, crear_usuario: Any):
+    """RF-61: cancelar por completo una compra deja intactos origen, clase, franja y día de otra."""
+    con_cancelada = cliente(crear_usuario, "reco_con_cancelada")
+    solo_una = cliente(crear_usuario, "reco_solo_una")
+    fecha = AHORA - timedelta(days=5)
+    for dias, cli in ((20, con_cancelada), (27, solo_una)):
+        comprar(db, cli, vuelo(db, destino="BOG", dias=dias), pagada_en=fecha, clase="primera")
+    cancelada = crear_compra(
+        db,
+        con_cancelada.id,
+        vuelo(db, destino="MDE", dias=21),
+        cantidad=3,
+        estado="activa",
+        pagada_en=fecha,
+    )
+    cancelar_tiquetes(db, cancelada, 3, momento=AHORA - timedelta(days=1))
+
+    perfil = perfil_de(db, con_cancelada.id, ahora=AHORA)
+    esperado = perfil_de(db, solo_una.id, ahora=AHORA)
+
+    assert "MDE" not in perfil.destinos
+    assert perfil.origenes == pytest.approx(esperado.origenes)
+    assert perfil.clases == pytest.approx(esperado.clases)
+    assert perfil.franjas == pytest.approx(esperado.franjas)
+    assert perfil.dias == pytest.approx(esperado.dias)
+    assert perfil.rutas == pytest.approx(esperado.rutas)
+
+
+def test_rf61_cancelar_un_tiquete_de_cinco_resta_solo_su_parte(db: Session, crear_usuario: Any):
+    """RF-61: cancelar 1 de 5 tiquetes reduce el peso del destino un 20 %, no más."""
+    parcial = cliente(crear_usuario, "reco_parcial")
+    completa = cliente(crear_usuario, "reco_completa")
+    fecha = AHORA - timedelta(days=5)
+    compras = {}
+    for dias, cli in ((20, parcial), (22, completa)):
+        compras[cli.id] = crear_compra(
+            db,
+            cli.id,
+            vuelo(db, destino="MDE", dias=dias),
+            cantidad=5,
+            estado="activa",
+            pagada_en=fecha,
+        )
+    cancelar_tiquetes(db, compras[parcial.id], 1, momento=AHORA - timedelta(days=1))
+
+    reducido = perfil_de(db, parcial.id, ahora=AHORA).destinos["MDE"]
+    completo = perfil_de(db, completa.id, ahora=AHORA).destinos["MDE"]
+
+    assert reducido == pytest.approx(completo * 0.8)
+
+
 def test_rf61_casi_siempre_busca_con_precio_maximo_tiene_sensibilidad_alta(
     db: Session, crear_usuario: Any
 ):
     """RF-61: 4 de 5 búsquedas con precio máximo dan una sensibilidad al precio alta."""
     cli = cliente(crear_usuario)
     for _ in range(4):
-        buscar(db, cli, precio_max=300_000)
-    buscar(db, cli)
+        buscar(db, cli, orden="fecha", precio_max=300_000)
+    buscar(db, cli, orden="fecha")
 
     perfil = perfil_de(db, cli.id, ahora=AHORA)
 
@@ -108,7 +160,7 @@ def test_rf61_sin_senales_de_precio_la_sensibilidad_es_baja(db: Session, crear_u
     """RF-61: buscar sin precio máximo ni orden por precio no da señal de precio."""
     cli = cliente(crear_usuario)
     for _ in range(5):
-        buscar(db, cli, origen="PEI")
+        buscar(db, cli, orden="fecha", origen="PEI")
 
     assert perfil_de(db, cli.id, ahora=AHORA).sensibilidad_precio == 0.0
 

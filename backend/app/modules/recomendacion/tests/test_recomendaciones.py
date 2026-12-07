@@ -36,22 +36,22 @@ def test_rf62_hu44_entre_1_y_4_de_vuelos_futuros_con_cupo_y_a_la_venta(
     cli = cliente(crear_usuario)
     otro = cliente(crear_usuario, "reco_otro")
     _tres_busquedas(db, cli, origen="PEI", destino="BOG")
-    validos = [vuelo(db, dias=d) for d in (3, 4, 5, 6, 7)]
-    vuelo(db, dias=8, estado="cancelado")
+    # Los inválidos salen antes que los válidos: si no se filtraran, ocuparían el top 4.
+    vuelo(db, dias=2, estado="cancelado")
     vuelo(db, salida=AHORA - timedelta(days=1), estado="realizado")
     vuelo(db, salida=AHORA - timedelta(hours=2))
     vuelo(db, salida=AHORA + timedelta(minutes=30))  # dentro del límite de venta nacional
-    lleno = vuelo(db, dias=9, capacidad_primera=1, capacidad_economica=1)
+    lleno = vuelo(db, dias=1, capacidad_primera=1, capacidad_economica=1)
     comprar(db, otro, lleno, clase="primera")
     comprar(db, otro, lleno, clase="economica")
+    validos = [vuelo(db, dias=d) for d in (3, 4, 5, 6, 7)]
 
     resultado = recomendaciones_de(db, cli.id, ahora=AHORA)
 
     assert resultado.estado == "con_recomendaciones"
     assert 1 <= len(resultado.recomendaciones) <= 4
-    assert len(resultado.recomendaciones) == 4
+    assert [r.vuelo_id for r in resultado.recomendaciones] == [v.id for v in validos[:4]]
     for r in resultado.recomendaciones:
-        assert r.vuelo_id in {v.id for v in validos}
         assert r.salida > AHORA + timedelta(hours=1)
         assert r.disponibles > 0
         assert r.motivo.startswith("Porque ")
@@ -126,8 +126,9 @@ def test_rf62_motivo_por_precio_con_y_sin_promocion(db: Session, crear_usuario: 
     """RF-62: quien busca precios bajos recibe primero el vuelo en promoción."""
     cli = cliente(crear_usuario)
     _tres_busquedas(db, cli, precio_max=500_000, orden="precio")
-    con = vuelo(db, origen="CTG", destino="SMR", dias=10)
-    sin = vuelo(db, origen="CTG", destino="SMR", dias=11)
+    # El de promoción sale después: gana por puntuación, no por el desempate de la salida.
+    sin = vuelo(db, origen="CTG", destino="SMR", dias=10)
+    con = vuelo(db, origen="CTG", destino="SMR", dias=11)
     crear_promocion_bd(
         db,
         con,
@@ -147,6 +148,41 @@ def test_rf62_motivo_por_precio_con_y_sin_promocion(db: Session, crear_usuario: 
     assert segundo.vuelo_id == sin.id
     assert segundo.motivo == "Porque buscas precios bajos."
     assert segundo.porcentaje_descuento is None
+
+
+def test_rf62_sin_cupo_en_ninguna_clase_el_vuelo_se_descarta(db: Session, crear_usuario: Any):
+    """RF-62: un vuelo sin sillas libres en ninguna clase no se recomienda."""
+    cli = cliente(crear_usuario)
+    otro = cliente(crear_usuario, "reco_otro")
+    comprar(db, cli, vuelo(db, dias=20))
+    lleno = vuelo(db, dias=10, capacidad_primera=1, capacidad_economica=1)
+    comprar(db, otro, lleno, clase="economica")
+    comprar(db, otro, lleno, clase="primera")
+
+    assert recomendaciones_de(db, cli.id, ahora=AHORA) == ResultadoRecomendacion(
+        estado="sin_vuelos", recomendaciones=[]
+    )
+
+
+def test_rf62_la_mayor_puntuacion_va_primero_aunque_salga_despues(db: Session, crear_usuario: Any):
+    """RF-62: el orden es por puntuación; la salida solo desempata."""
+    cli = cliente(crear_usuario)
+    _tres_busquedas(db, cli, orden="fecha", origen="PEI", destino="BOG")
+    menos_afin = vuelo(db, destino="MDE", dias=5)  # solo comparte el origen
+    mas_afin = vuelo(db, dias=20)  # misma ruta
+
+    resultado = recomendaciones_de(db, cli.id, ahora=AHORA)
+
+    assert [r.vuelo_id for r in resultado.recomendaciones] == [mas_afin.id, menos_afin.id]
+
+
+def test_rf62_un_precio_medio_no_basta_para_recomendar_por_precio(db: Session, crear_usuario: Any):
+    """RF-61 · RF-62: ordenar por precio (el defecto) no es buscar precios bajos."""
+    cli = cliente(crear_usuario)
+    _tres_busquedas(db, cli, origen="PEI", destino="BOG")  # orden por defecto: precio
+    vuelo(db, origen="CTG", destino="SMR", dias=10)
+
+    assert recomendaciones_de(db, cli.id, ahora=AHORA).estado == "sin_vuelos"
 
 
 def test_rf62_orden_por_puntuacion_y_desempate_por_salida(db: Session, crear_usuario: Any):
