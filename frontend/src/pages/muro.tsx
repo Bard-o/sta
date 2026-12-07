@@ -11,6 +11,8 @@ import { MensajeMuro } from "./muro/mensaje";
 export function MuroPage() {
   const [params, setParams] = useSearchParams();
   const pagina = Math.max(1, Math.trunc(Number(params.get("pagina"))) || 1);
+  // HU-49: el enlace del chatbot (`/muro?escribir=1`) abre el muro listo para escribir.
+  const escribir = params.get("escribir") === "1";
   const muro = useMuro(pagina);
   const items = muro.data?.items ?? [];
 
@@ -69,7 +71,7 @@ export function MuroPage() {
           )}
         </section>
 
-        <FormularioMensaje onPublicado={() => cambiarPagina(1)} />
+        <FormularioMensaje onPublicado={() => cambiarPagina(1)} enfocar={escribir} />
       </div>
     </div>
   );
