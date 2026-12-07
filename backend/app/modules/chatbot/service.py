@@ -67,6 +67,12 @@ constantes_desde_configuracion(
 MAX_RONDAS_HERRAMIENTAS = 3
 MAX_VIAJES_POR_TIPO = 10  # reservas y compras que ve el modelo, de cada tipo (las más recientes)
 HERRAMIENTAS_DEL_CLIENTE: tuple[str, ...] = ("mis_viajes", "mi_saldo", "mis_recomendaciones")
+# Estados de los viajes que siguen en pie: se muestran primero cuando hay más de
+# MAX_VIAJES_POR_TIPO. Los valores que acepta el filtro `estado` de `listar_mis_viajes`.
+ESTADOS_VIGENTES: dict[str, tuple[str, ...]] = {
+    "reserva": ("vigente",),
+    "compra": ("activa", "reubicada", "pendiente"),
+}
 AVISO_SIN_ARGUMENTOS = (
     "Esta herramienta no recibe argumentos y los ignoró: siempre devuelve los datos de la "
     "persona que tiene la sesión iniciada. No puedes consultar datos de otras personas."
@@ -80,6 +86,7 @@ DIAS_MAX_DE_BUSQUEDA = 730  # el modelo solo busca hasta dos años adelante
 TEXTO_SIN_RESPUESTA = "No pude armar una respuesta. ¿Puedes reformular tu pregunta?"
 MENSAJE_LIMITE = "Enviaste muchos mensajes seguidos. Espera unos minutos y vuelve a intentarlo."
 ZONA_COLOMBIA = ZoneInfo("America/Bogota")
+_BOGOTA = "America/Bogota"
 _DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 _monotonico = time.monotonic  # los tests lo reemplazan para probar el plazo único
 _en_curso = threading.BoundedSemaphore(MAX_MENSAJES_EN_CURSO)
@@ -126,7 +133,7 @@ ENLACES_CLIENTE: tuple[TipoEnlace, ...] = (
     "muro",
 )
 _ESTADOS_DE_VIAJE: dict[str, str] = {
-    "vigente": "vigente (sin pagar)",
+    "vigente": "vigente (pendiente de pago)",
     "pagada": "pagada (sus tiquetes están en la compra con el mismo código)",
     "vencida": "vencida",
     "cancelada": "cancelada",
@@ -322,10 +329,11 @@ def _ejecutar(
         if llamada.nombre in HERRAMIENTAS_DEL_CLIENTE and not contexto.es_cliente:
             # HU-48: un visitante no tiene datos que consultar; se le ofrece iniciar sesión.
             contexto.acumulado.agregar_enlace("login")
+            contexto.acumulado.agregar_enlace("registro")
             return {
                 "error": "Quien escribe no ha iniciado sesión: no puedes ver sus reservas, "
-                "compras, saldo ni recomendaciones. Dile que inicie sesión para consultarlos; el "
-                "enlace se muestra debajo de tu respuesta."
+                "compras, saldo ni recomendaciones. Dile que inicie sesión para consultarlos, o "
+                "que cree una cuenta; los enlaces se muestran debajo de tu respuesta."
             }
         return {"error": f"La herramienta «{llamada.nombre}» no existe."}
     try:
@@ -658,12 +666,14 @@ def _promocion_para_el_modelo(contexto: _Contexto, vuelo_id: int) -> dict[str, A
         clase, vigente = "primera", detalle.primera.promocion
     else:
         return None
-    tarjeta = _tarjeta_de_detalle(detalle, clase)
-    contexto.acumulado.agregar_tarjeta(tarjeta)
-    if tarjeta.id not in contexto.acumulado.tarjetas:
+    contexto.acumulado.agregar_tarjeta(_tarjeta_de_detalle(detalle, clase))
+    # Lo que el modelo lee es la tarjeta que el usuario ve, que puede ser otra si una búsqueda
+    # ya dejó ese vuelo (RNF-29).
+    mostrada = contexto.acumulado.tarjetas.get(vuelo_id)
+    if mostrada is None:
         return None  # el modelo solo habla de los vuelos que el usuario ve
     return {
-        **_vuelo_para_el_modelo(tarjeta),
+        **_vuelo_para_el_modelo(mostrada),
         "clases_en_promocion": [
             "económica" if c == "economica" else "primera" for c in vigente.clases
         ],
@@ -909,11 +919,15 @@ class _TramoDeViaje(Protocol):
 
 class _ViajeLeido(Protocol):
     """Lo único que el chatbot lee de un `Viaje` de `reservas.service.listar_mis_viajes`. Los
-    viajeros (documentos, correos, teléfonos) y los ids nunca se leen (HU-48, RNF-15)."""
+    viajeros (documentos, correos, teléfonos) nunca se leen (HU-48, RNF-15). `id` y `compra_id`
+    solo sirven en el servidor, para no repetir viajes y para el estado: no van al modelo."""
 
+    id: int
     tipo: str
     codigo: str
     estado: str
+    compra_id: int | None
+    creada_en: datetime
     vence_en: datetime | None
     tramos: Sequence[_TramoDeViaje]
 
@@ -927,7 +941,7 @@ def _tramo_para_el_modelo(tramo: _TramoDeViaje, *, varios: bool) -> dict[str, An
     datos: dict[str, Any] = {
         "vuelo": vuelo.codigo,
         "ruta": _ruta(vuelo.origen, vuelo.destino),
-        "salida": _local(vuelo.salida, vuelo.origen.zona_horaria),
+        "salida": _local(vuelo.salida, _BOGOTA),
     }
     if vuelo.estado != "programado":
         datos["estado_del_vuelo"] = vuelo.estado
@@ -936,48 +950,92 @@ def _tramo_para_el_modelo(tramo: _TramoDeViaje, *, varios: bool) -> dict[str, An
     return datos
 
 
+def _estado_de_viaje(viaje: _ViajeLeido) -> str:
+    """La etiqueta del estado. Una reserva con pago parcial sigue `vigente`: lo dice."""
+    if viaje.estado == "vigente" and viaje.compra_id is not None:
+        return "vigente (pagada en parte)"
+    return _ESTADOS_DE_VIAJE.get(viaje.estado, viaje.estado)
+
+
 def _viaje_para_el_modelo(viaje: _ViajeLeido) -> dict[str, Any]:
-    """Código, tipo, estado, ruta, salida y vencimiento (contrato de HU-48). Las salidas, en la
-    hora local del origen; el vencimiento, en hora de Colombia. Sin viajeros, precios ni ids."""
+    """Código, tipo, estado, ruta, salida y vencimiento (contrato de HU-48), todo en hora de
+    Colombia. Sin viajeros, precios ni ids."""
     datos: dict[str, Any] = {
         "codigo": viaje.codigo or "sin código",
         "tipo": viaje.tipo,
-        "estado": _ESTADOS_DE_VIAJE.get(viaje.estado, viaje.estado),
+        "estado": _estado_de_viaje(viaje),
         "vuelos": [_tramo_para_el_modelo(t, varios=len(viaje.tramos) > 1) for t in viaje.tramos],
     }
     if viaje.tipo == "reserva" and viaje.vence_en is not None:
         if viaje.estado == "vigente":
-            datos["vence"] = _local(viaje.vence_en, "America/Bogota")
+            datos["vence"] = _local(viaje.vence_en, _BOGOTA)
         elif viaje.estado == "vencida":
-            datos["vencio"] = _local(viaje.vence_en, "America/Bogota")
+            datos["vencio"] = _local(viaje.vence_en, _BOGOTA)
     return datos
+
+
+def _viajes_a_mostrar(
+    contexto: _Contexto, cliente_id: int, tipo: str
+) -> tuple[list[_ViajeLeido], int]:
+    """Hasta MAX_VIAJES_POR_TIPO viajes del tipo y el total. Primero los que siguen en pie (una
+    reserva vigente no puede quedar fuera por diez canceladas más recientes) y después las más
+    recientes, sin repetir. Del más reciente al más antiguo."""
+
+    def pagina(estado: str | None = None) -> Any:
+        return reservas_service.listar_mis_viajes(
+            contexto.db,
+            cliente_id,  # posicional: los tests lo espían así
+            tipo=tipo,
+            estado=estado,
+            pagina=1,
+            por_pagina=MAX_VIAJES_POR_TIPO,
+            ahora=contexto.ahora,
+        )
+
+    recientes = pagina()
+    elegidos: list[_ViajeLeido] = list(recientes.items)
+    if recientes.total > len(elegidos):
+        vigentes: list[_ViajeLeido] = []
+        for estado in ESTADOS_VIGENTES[tipo]:
+            vigentes += pagina(estado).items
+        vigentes.sort(key=lambda v: (v.creada_en, v.id), reverse=True)
+        elegidos = vigentes[:MAX_VIAJES_POR_TIPO]
+        ids = {v.id for v in elegidos}
+        for viaje in recientes.items:
+            if len(elegidos) == MAX_VIAJES_POR_TIPO:
+                break
+            if viaje.id not in ids:
+                elegidos.append(viaje)
+        elegidos.sort(key=lambda v: (v.creada_en, v.id), reverse=True)
+    return elegidos, recientes.total
 
 
 def _mis_viajes(contexto: _Contexto, argumentos: dict[str, Any]) -> dict[str, Any]:
     cliente_id = _id_del_cliente(contexto)
     resultado: dict[str, Any] = {}
     mostrados = 0
+    sin_mostrar = False
     for tipo, clave in (("reserva", "reservas"), ("compra", "compras")):
-        pagina = reservas_service.listar_mis_viajes(
-            contexto.db,
-            cliente_id,  # posicional: los tests lo espían así
-            tipo=tipo,
-            pagina=1,
-            por_pagina=MAX_VIAJES_POR_TIPO,
-            ahora=contexto.ahora,
-        )
-        resultado[clave] = [_viaje_para_el_modelo(v) for v in pagina.items]
-        mostrados += len(pagina.items)
-        if pagina.total > len(pagina.items):
-            resultado[f"{clave}_sin_mostrar"] = pagina.total - len(pagina.items)
+        viajes, total = _viajes_a_mostrar(contexto, cliente_id, tipo)
+        resultado[clave] = [_viaje_para_el_modelo(v) for v in viajes]
+        mostrados += len(viajes)
+        if total > len(viajes):
+            resultado[f"{clave}_sin_mostrar"] = total - len(viajes)
+            sin_mostrar = True
     if mostrados:
         contexto.acumulado.agregar_enlace("mis_viajes")
-        resultado["nota"] = (
+        nota = (
             "Son solo las reservas y compras de quien tiene la sesión iniciada, de la más "
-            "reciente a la más antigua. Los vencimientos están en hora de Colombia y las "
-            "salidas, en la hora local de la ciudad de origen. Debajo de tu respuesta se muestra "
-            "el enlace a Mis viajes: ahí puede pagar, cancelar o ver el detalle."
+            "reciente a la más antigua. Las salidas y los vencimientos están en hora de "
+            "Colombia. Debajo de tu respuesta se muestra el enlace a Mis viajes: ahí puede "
+            "pagar, cancelar o ver el detalle."
         )
+        if sin_mostrar:
+            nota += (
+                " Hay más viajes de los que se muestran aquí (primero van los vigentes): dile "
+                "que el resto está en Mis viajes."
+            )
+        resultado["nota"] = nota
     else:
         resultado["nota"] = "No tiene reservas ni compras."
     return _con_aviso(resultado, argumentos)
@@ -1021,14 +1079,7 @@ def _mis_recomendaciones(contexto: _Contexto, argumentos: dict[str, Any]) -> dic
     resultado = recomendacion_service.recomendaciones_de(
         contexto.db, _id_del_cliente(contexto), ahora=contexto.ahora
     )
-    recomendaciones: list[dict[str, Any]] = []
-    for r in resultado.recomendaciones:
-        tarjeta = _tarjeta_de_recomendacion(r)
-        contexto.acumulado.agregar_tarjeta(tarjeta)
-        if tarjeta.id not in contexto.acumulado.tarjetas:
-            continue  # ya hay 5 tarjetas: el modelo solo habla de lo que el usuario ve
-        recomendaciones.append({**_vuelo_para_el_modelo(tarjeta), "motivo": r.motivo})
-    if not recomendaciones:
+    if resultado.estado != "con_recomendaciones":
         contexto.acumulado.agregar_enlace("buscar")
         return _con_aviso(
             {
@@ -1039,24 +1090,48 @@ def _mis_recomendaciones(contexto: _Contexto, argumentos: dict[str, Any]) -> dic
             },
             argumentos,
         )
-    return _con_aviso(
-        {
-            "recomendaciones": recomendaciones,
-            "nota": "El usuario ve estas tarjetas debajo de tu respuesta. Menciona el motivo de "
-            "cada una y no menciones otros vuelos ni otros precios.",
-        },
-        argumentos,
+    recomendaciones: list[dict[str, Any]] = []
+    for r in resultado.recomendaciones:
+        contexto.acumulado.agregar_tarjeta(_tarjeta_de_recomendacion(r))
+        # Lo que el modelo lee es la tarjeta que el usuario ve, que puede ser otra si una
+        # búsqueda ya dejó ese vuelo (RNF-29). Sin lugar para la tarjeta, no se menciona.
+        mostrada = contexto.acumulado.tarjetas.get(r.vuelo_id)
+        if mostrada is not None:
+            recomendaciones.append({**_vuelo_para_el_modelo(mostrada), "motivo": r.motivo})
+    sin_lugar = len(resultado.recomendaciones) - len(recomendaciones)
+    if not recomendaciones:
+        return _con_aviso(
+            {
+                "recomendaciones": [],
+                "nota": "Sí hay recomendaciones para esta persona, pero en esta respuesta ya "
+                "hay otras tarjetas y no caben. No digas que no hay: dile que puede verlas en "
+                "su página de inicio o pedírtelas en otro mensaje.",
+            },
+            argumentos,
+        )
+    nota = (
+        "El usuario ve estas tarjetas debajo de tu respuesta. Menciona el motivo de cada una y "
+        "no menciones otros vuelos ni otros precios."
     )
+    datos: dict[str, Any] = {"recomendaciones": recomendaciones}
+    if sin_lugar:
+        datos["recomendaciones_sin_mostrar"] = sin_lugar
+        nota += (
+            " Hay otras recomendaciones que no caben en esta respuesta: dile que puede verlas "
+            "en su página de inicio o pedírtelas en otro mensaje."
+        )
+    datos["nota"] = nota
+    return _con_aviso(datos, argumentos)
 
 
 _MIS_VIAJES = _HerramientaChatbot(
     llm.Herramienta(
         "mis_viajes",
         "Lista las reservas y las compras de la persona que tiene la sesión iniciada, de la más "
-        "reciente a la más antigua (hasta 10 de cada una): el código de reserva, si es reserva "
-        "o compra, el estado, la ruta y la salida de cada vuelo en la hora local del origen y, "
-        "en las reservas, el vencimiento en hora de Colombia. No recibe argumentos: solo "
-        "devuelve los datos de esta persona, nunca los de otra.",
+        "reciente a la más antigua (hasta 10 de cada una, primero las vigentes): el código de "
+        "reserva, si es reserva o compra, el estado, la ruta y la salida de cada vuelo en hora "
+        "de Colombia y, en las reservas, el vencimiento en hora de Colombia. No recibe "
+        "argumentos: solo devuelve los datos de esta persona, nunca los de otra.",
         _SIN_PARAMETROS,
     ),
     _mis_viajes,
@@ -1074,8 +1149,8 @@ _MIS_RECOMENDACIONES = _HerramientaChatbot(
     llm.Herramienta(
         "mis_recomendaciones",
         "Devuelve los vuelos que AVIANCO le recomienda a la persona que tiene la sesión "
-        "iniciada (los mismos de su página de inicio), hasta 4, con el motivo de cada uno, el "
-        "precio vigente y las sillas libres. La aplicación le muestra las tarjetas de esos "
+        "iniciada (los mismos de su página de inicio), con el motivo de cada uno, el precio "
+        "vigente y las sillas libres. La aplicación le muestra las tarjetas de esos "
         "vuelos debajo de tu respuesta. No recibe argumentos.",
         _SIN_PARAMETROS,
     ),
@@ -1097,9 +1172,10 @@ _SECCION_DATOS_DEL_CLIENTE = (
     "(por su nombre de usuario, correo, documento o código de reserva), niégate en una frase: no "
     "puedes mostrar información de otras personas.\n"
     "- Si preguntan por un código de reserva que no está en lo que devolvió mis_viajes, di que "
-    "no lo encuentras entre sus viajes, sin decir de quién es.\n"
-    "- Los vencimientos de las reservas van en hora de Colombia y las salidas de los vuelos en "
-    "la hora local de la ciudad de origen, con fechas dd/mm/aaaa y horas de 24 horas.\n"
+    "no lo encuentras entre sus viajes, sin decir de quién es. Si mis_viajes avisó de viajes "
+    "sin mostrar, dile mejor que lo revise en Mis viajes.\n"
+    "- Lo que devuelve mis_viajes (vencimientos de las reservas y salidas de los vuelos) va en "
+    "hora de Colombia, con fechas dd/mm/aaaa y horas de 24 horas.\n"
     "- Para pagar o cancelar una reserva o una compra, ofrécele mis_viajes con ofrecer_enlaces; "
     "para recargar, monedero."
 )
