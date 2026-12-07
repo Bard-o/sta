@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { ApiError } from "@/api/client";
@@ -32,10 +32,24 @@ type CampoApi = (typeof CAMPOS_API)[number];
 const esCampoApi = (campo: string): campo is CampoApi =>
   (CAMPOS_API as readonly string[]).includes(campo);
 
-/** Formulario de HU-41: publica un mensaje con su tipo y avisa que ya no se puede cambiar. */
-export function FormularioMensaje({ onPublicado }: { onPublicado?: () => void }) {
+/** Formulario de HU-41: publica un mensaje con su tipo y avisa que ya no se puede cambiar.
+ *  Con `enfocar` (HU-49) lleva la vista al campo del mensaje y lo deja listo para escribir. */
+export function FormularioMensaje({
+  onPublicado,
+  enfocar = false,
+}: {
+  onPublicado?: () => void;
+  enfocar?: boolean;
+}) {
   const publicar = usePublicarMensaje();
   const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
+  const formulario = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    if (!enfocar) return;
+    formulario.current?.querySelector("textarea")?.scrollIntoView?.({ block: "center" });
+  }, [enfocar]);
+
   const form = useForm<Entrada, unknown, Datos>({
     resolver: zodResolver(esquema),
     mode: "onTouched",
@@ -69,7 +83,7 @@ export function FormularioMensaje({ onPublicado }: { onPublicado?: () => void })
   return (
     <Glass as="section" title="Escribir un mensaje">
       <Form {...form}>
-        <form onSubmit={enviar} noValidate className="flex flex-col gap-3">
+        <form ref={formulario} onSubmit={enviar} noValidate className="flex flex-col gap-3">
           <FormField
             control={form.control}
             name="tipo"
@@ -90,6 +104,7 @@ export function FormularioMensaje({ onPublicado }: { onPublicado?: () => void })
           <CampoArea<Entrada>
             name="texto"
             label="Mensaje"
+            autoFocus={enfocar}
             placeholder="Cuéntanos qué pasó e incluye el código de vuelo o de reserva si aplica."
           />
 

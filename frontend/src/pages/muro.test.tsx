@@ -1,5 +1,6 @@
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Link } from "react-router";
 import type { Schemas } from "@/api/client";
 import { RequireRole } from "@/auth/require-role";
 import { MuroPage } from "@/pages/muro";
@@ -327,5 +328,52 @@ describe("S27 · Muro del cliente (HU-41)", () => {
 
     await waitFor(() => expect(ultima().searchParams.get("pagina")).toBe("2"));
     expect(ultima().searchParams.get("por_pagina")).toBe("20");
+  });
+});
+
+describe("S27 · Escalamiento desde el chatbot (HU-49)", () => {
+  it("HU-49: /muro?escribir=1 abre el muro con el campo del mensaje enfocado", async () => {
+    responderApi(base());
+    abrir("/muro?escribir=1");
+
+    await screen.findByText("Tú, 28/09/2026 19:02");
+    expect(area()).toHaveFocus();
+  });
+
+  it("HU-49: /muro?escribir=1 lleva la vista hasta el campo del mensaje", async () => {
+    const desplazar = vi.spyOn(Element.prototype, "scrollIntoView");
+    responderApi(base());
+    abrir("/muro?escribir=1");
+
+    await screen.findByText("Tú, 28/09/2026 19:02");
+    expect(desplazar).toHaveBeenCalledWith({ block: "center" });
+    expect(desplazar.mock.instances.at(-1)).toBe(area());
+    desplazar.mockRestore();
+  });
+
+  it("HU-49: sin el parámetro, el muro no roba el foco", async () => {
+    responderApi(base());
+    abrir();
+
+    await screen.findByText("Tú, 28/09/2026 19:02");
+    expect(area()).not.toHaveFocus();
+  });
+
+  it("HU-49: el enlace del chatbot abre el muro listo para escribir", async () => {
+    responderApi(base());
+    const { router } = renderRutas(
+      [
+        { path: "/chat", element: <Link to="/muro?escribir=1">Escribir en mi muro</Link> },
+        { path: "/muro", element: <MuroPage /> },
+      ],
+      "/chat",
+    );
+
+    await userEvent.click(screen.getByRole("link", { name: "Escribir en mi muro" }));
+
+    expect(router.state.location.pathname).toBe("/muro");
+    expect(router.state.location.search).toBe("?escribir=1");
+    await screen.findByText("Tú, 28/09/2026 19:02");
+    expect(area()).toHaveFocus();
   });
 });
