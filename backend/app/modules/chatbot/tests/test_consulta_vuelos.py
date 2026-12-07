@@ -310,7 +310,10 @@ def test_hu47_promociones_vigentes_dan_tarjetas_y_el_enlace_a_noticias(
     a Noticias."""
     ahora = datetime.now(UTC)
     vigente = crear_vuelo_publico(db)
-    crear_promocion_bd(db, vigente, porcentaje=30)
+    # 03:20 y 04:10 UTC son las 22:20 y las 23:10 del día anterior en Bogotá: la fecha cambia.
+    inicio = (ahora - timedelta(days=1)).replace(hour=3, minute=20, second=0, microsecond=0)
+    fin = (ahora + timedelta(days=9)).replace(hour=4, minute=10, second=0, microsecond=0)
+    crear_promocion_bd(db, vigente, porcentaje=30, inicio=inicio, fin=fin)
     cerrado = crear_vuelo_publico(db, salida=ahora + timedelta(minutes=30))
     crear_promocion_bd(db, cerrado, porcentaje=50)
     vencida = crear_vuelo_publico(db, salida=SALIDA + timedelta(hours=1))
@@ -333,6 +336,11 @@ def test_hu47_promociones_vigentes_dan_tarjetas_y_el_enlace_a_noticias(
     assert len(promociones) == 1
     assert promociones[0]["descuento"] == "30 %"
     assert promociones[0]["clases_en_promocion"] == ["económica"]
+    formato = "%d/%m/%Y %H:%M"
+    assert promociones[0]["rige_desde"] == inicio.astimezone(ZONA_COLOMBIA).strftime(formato)
+    assert promociones[0]["vence"] == fin.astimezone(ZONA_COLOMBIA).strftime(formato)
+    assert promociones[0]["rige_desde"] != inicio.strftime(formato)  # no es la hora UTC
+    assert promociones[0]["rige_desde"].endswith("22:20")
 
 
 def test_hu47_una_promocion_solo_de_primera_muestra_la_tarjeta_de_primera(

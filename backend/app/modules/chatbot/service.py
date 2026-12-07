@@ -683,7 +683,8 @@ def _promocion_para_el_modelo(contexto: _Contexto, vuelo_id: int) -> dict[str, A
         "clases_en_promocion": [
             "económica" if c == "economica" else "primera" for c in vigente.clases
         ],
-        "vence": _local(vigente.fin, "America/Bogota"),
+        "rige_desde": _local(vigente.inicio, _BOGOTA),
+        "vence": _local(vigente.fin, _BOGOTA),
     }
 
 
@@ -753,8 +754,9 @@ _PROMOCIONES_VIGENTES = _HerramientaChatbot(
         "promociones_vigentes",
         "Lista las promociones vigentes de vuelos que todavía están a la venta: el vuelo, la "
         "ruta, la salida en hora local, el porcentaje de descuento, las clases a las que aplica, "
-        "el precio con descuento y hasta cuándo rige (hora de Colombia). Devuelve hasta 5. La "
-        "aplicación le muestra al usuario las tarjetas de esos vuelos debajo de tu respuesta.",
+        "el precio con descuento y desde cuándo y hasta cuándo rige (hora de Colombia). Devuelve "
+        "hasta 5. La aplicación le muestra al usuario las tarjetas de esos vuelos debajo de tu "
+        "respuesta.",
         _SIN_PARAMETROS,
     ),
     _promociones_vigentes,
@@ -1258,6 +1260,9 @@ def _secciones_de_instrucciones(usuario: UsuarioActual | None, ahora: datetime) 
         "- Si la persona quiere reservar o comprar un vuelo que ya le mostraste, usa "
         "vuelo_de_la_conversacion si está disponible y dile que abra el vuelo para "
         "reservarlo.\n"
+        "- Al hablar de una promoción da el porcentaje, las clases a las que aplica, el precio "
+        "con descuento y la vigencia completa: desde cuándo y hasta cuándo rige, con fecha y "
+        "hora.\n"
         "- Si no sabes la respuesta o no está en estas reglas, dilo con honestidad y ofrece el "
         "muro o el registro (sección Escalamiento). No inventes políticas.",
         "Reglas de AVIANCO\n"
