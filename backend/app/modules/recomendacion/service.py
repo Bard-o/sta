@@ -5,8 +5,8 @@ El perfil de un cliente se aprende de sus eventos (reservas, compras y cancelaci
 `reservas.service.eventos_de_cliente`) y de sus búsquedas (`busqueda.service.busquedas_de`).
 Cada evento pesa su peso base por un decaimiento exponencial con vida media de 90 días:
 
-- compra 3.0 > reserva 2.0 > búsqueda 1.0; una cancelación vale -2.0 y resta sobre las mismas
-  dimensiones del vuelo cancelado;
+- compra 3.0 > reserva 2.0 > búsqueda 1.0; una cancelación quita del vuelo cancelado la fracción de
+  tiquetes que cancela (sin pasar de cero ni tocar otros vuelos);
 - las dimensiones con pesos son destino, ruta, origen, franja (en hora local del origen), tipo de
   día (fin de semana o entre semana) y clase; además hay una antelación habitual (promedio
   ponderado de los días entre la compra o reserva y la salida) y una sensibilidad al precio;
@@ -15,7 +15,8 @@ Cada evento pesa su peso base por un decaimiento exponencial con vida media de 9
 
 Los vuelos candidatos se puntúan sumando, por dimensión, la participación del perfil por la
 importancia de la dimensión (destino 1.0, ruta 1.2, origen 0.6, franja 0.5, día 0.4, precio 0.8,
-clase 0.3, antelación 0.3). El motivo sale de la plantilla de la dimensión que más aportó.
+clase 0.3, antelación 0.3); la de precio solo cuenta con sensibilidad alta (0.6 o más). El motivo
+sale de la plantilla de la dimensión que más aportó.
 
 Ninguna función de este módulo hace `commit`: el router (o quien llame) confirma, y la tarea
 programada la confirma el planificador.
@@ -61,7 +62,7 @@ SENSIBILIDAD_PRECIO_ALTA = 0.6  # RF-61: desde aquí el cliente "busca precios b
 Franja = Literal["madrugada", "manana", "tarde", "noche"]
 TipoDia = Literal["fin_de_semana", "entre_semana"]
 
-_PESO_POR_EVENTO: dict[str, float] = {"compra": 3.0, "reserva": 2.0, "cancelacion": -2.0}
+_PESO_POR_EVENTO: dict[str, float] = {"compra": 3.0, "reserva": 2.0}
 _PESO_BUSQUEDA = 1.0
 _VIDA_MEDIA = timedelta(days=90)
 _SENAL_PRECIO_MAXIMO = 1.0
@@ -371,6 +372,16 @@ def _contar_reservas_y_compras(
     return len({(e.tipo, e.fecha) for e in eventos if e.tipo != "cancelacion"})
 
 
+@dataclass
+class _PesoDeVuelo:
+    """Lo que un cliente hizo en un vuelo y una clase, para netear las cancelaciones."""
+
+    evento: reservas_service.EventoDeCliente
+    peso: float = 0.0
+    tiquetes: int = 0
+    cancelados: int = 0
+
+
 def _calcular_perfil(
     cliente_id: int,
     eventos: Sequence[reservas_service.EventoDeCliente],
@@ -381,8 +392,28 @@ def _calcular_perfil(
         dim: defaultdict(float) for dim in _DIMENSIONES_CON_PESOS
     }
     precio_positivo = precio_total = antelacion_suma = antelacion_peso = 0.0
+    # Por (vuelo, clase): peso de compras y reservas, tiquetes originales y tiquetes cancelados.
+    por_vuelo: dict[tuple[int, str], _PesoDeVuelo] = {}
     for e in eventos:
+        acumulado = por_vuelo.setdefault((e.vuelo_id, e.clase), _PesoDeVuelo(evento=e))
+        if e.tipo == "cancelacion":
+            acumulado.cancelados += e.cantidad_tiquetes
+            continue
         peso = _PESO_POR_EVENTO[e.tipo] * _decaimiento(e.fecha, momento)
+        acumulado.peso += peso
+        acumulado.tiquetes += e.cantidad_tiquetes
+        precio_total += peso
+        if e.con_promocion:
+            precio_positivo += peso
+        antelacion_suma += peso * max(0.0, e.antelacion.total_seconds() / 86400)
+        antelacion_peso += peso
+    for acumulado in por_vuelo.values():
+        # Cancelar quita del peso de ese vuelo la fracción de tiquetes cancelados, sin pasar de 0
+        # y sin tocar lo que el cliente hizo en otros vuelos.
+        e = acumulado.evento
+        if acumulado.tiquetes <= 0:
+            continue
+        cancelada = min(1.0, acumulado.cancelados / acumulado.tiquetes)
         _sumar(
             pesos,
             origen=e.origen,
@@ -390,15 +421,8 @@ def _calcular_perfil(
             franja=_franja(e.salida, e.origen_zona_horaria),
             tipo_dia=_tipo_dia(e.salida, e.origen_zona_horaria),
             clase=e.clase,
-            peso=peso,
+            peso=max(0.0, acumulado.peso * (1 - cancelada)),
         )
-        if e.tipo == "cancelacion":
-            continue
-        precio_total += peso
-        if e.con_promocion:
-            precio_positivo += peso
-        antelacion_suma += peso * max(0.0, e.antelacion.total_seconds() / 86400)
-        antelacion_peso += peso
     for b in busquedas:
         peso = _PESO_BUSQUEDA * _decaimiento(b.registrada_en, momento)
         criterios = b.criterios
@@ -561,13 +585,20 @@ def _aportes(
     datos = _datos_de_clase(detalle, clase)
     con_promocion = datos.promocion is not None
     afinidad_precio = 0.5 * (1.0 if con_promocion else 0.0) + 0.5 * (precio_minimo / datos.precio)
+    # RF-61: solo quien de verdad busca precios bajos puntúa por precio; la sensibilidad media del
+    # orden por defecto (precio) no basta para recomendar un vuelo sin otra afinidad.
+    sensibilidad = (
+        perfil.sensibilidad_precio
+        if perfil.sensibilidad_precio >= SENSIBILIDAD_PRECIO_ALTA
+        else 0.0
+    )
     base: dict[DimensionPerfil, float] = {
         "destino": _participacion(perfil.destinos, vuelo.destino_codigo),
         "ruta": _participacion(perfil.rutas, f"{vuelo.origen_codigo}-{vuelo.destino_codigo}"),
         "origen": _participacion(perfil.origenes, vuelo.origen_codigo),
         "franja": _participacion(perfil.franjas, _franja(vuelo.salida, zona)),
         "dia_semana": _participacion(perfil.dias, _tipo_dia(vuelo.salida, zona)),
-        "precio": perfil.sensibilidad_precio * afinidad_precio,
+        "precio": sensibilidad * afinidad_precio,
         "clase": _participacion(perfil.clases, clase),
         "antelacion": _afinidad_antelacion(perfil.antelacion_dias, vuelo.salida - momento),
     }
