@@ -23,7 +23,9 @@ SALIDA = (datetime.now(UTC) + timedelta(days=30)).replace(
     hour=11, minute=0, second=0, microsecond=0
 )
 FECHA = SALIDA.date().isoformat()  # la fecha local de SALIDA
-HERRAMIENTAS_CLIENTE = frozenset({"mis_viajes", "mi_saldo", "mis_recomendaciones"})
+HERRAMIENTAS_CLIENTE = frozenset(
+    {"mis_viajes", "mi_saldo", "mis_movimientos", "mis_recomendaciones"}
+)
 # 03:20 UTC dentro de 2 días = 22:20 del día anterior en Bogotá: la fecha cambia con la zona.
 VENCE = (datetime.now(UTC) + timedelta(days=2)).replace(hour=3, minute=20, second=0, microsecond=0)
 

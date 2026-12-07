@@ -105,13 +105,15 @@ def test_hu48_rnf15_si_el_modelo_pide_mis_viajes_sin_sesion_no_hay_datos_y_sale_
     y el servidor agrega los enlaces a /login y /registro."""
     datos = sembrar_dos_clientes(db, crear_usuario)
     llm_falso.llamar_varias(
-        ("mis_viajes", {"cliente_id": datos.laura.id}), ("mi_saldo", None)
+        ("mis_viajes", {"cliente_id": datos.laura.id}),
+        ("mi_saldo", None),
+        ("mis_movimientos", None),
     ).responder("Inicia sesión.")
 
     cuerpo = enviar(client, "¿Cuáles son mis reservas y mi saldo?").json()
 
     resultados = resultados_de_herramientas(llm_falso)
-    assert len(resultados) == 2
+    assert len(resultados) == 3
     assert all("error" in resultado for resultado in resultados)
     puesto = lo_que_puso_el_servidor(llm_falso)
     for dato in ("H4N8WQ", "P3DR0S", "200.000"):
@@ -155,3 +157,5 @@ def test_rnf15_el_id_del_cliente_solo_sale_de_una_sesion_de_cliente(
         service._id_del_cliente(contexto)
     with pytest.raises(NoAutenticado):
         service._mi_saldo(contexto, {})
+    with pytest.raises(NoAutenticado):
+        service._mis_movimientos(contexto, {})

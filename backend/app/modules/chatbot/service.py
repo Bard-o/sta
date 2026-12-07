@@ -66,7 +66,13 @@ constantes_desde_configuracion(
 
 MAX_RONDAS_HERRAMIENTAS = 3
 MAX_VIAJES_POR_TIPO = 10  # reservas y compras que ve el modelo, de cada tipo (las más recientes)
-HERRAMIENTAS_DEL_CLIENTE: tuple[str, ...] = ("mis_viajes", "mi_saldo", "mis_recomendaciones")
+MAX_MOVIMIENTOS = 10  # movimientos del monedero que ve el modelo (los más recientes)
+HERRAMIENTAS_DEL_CLIENTE: tuple[str, ...] = (
+    "mis_viajes",
+    "mi_saldo",
+    "mis_movimientos",
+    "mis_recomendaciones",
+)
 # Estados de los viajes que siguen en pie: se muestran primero cuando hay más de
 # MAX_VIAJES_POR_TIPO. Los valores que acepta el filtro `estado` de `listar_mis_viajes`.
 ESTADOS_VIGENTES: dict[str, tuple[str, ...]] = {
@@ -308,11 +314,12 @@ def _herramientas_para(contexto: _Contexto) -> list[_HerramientaChatbot]:
 
 
 def _herramientas_del_cliente(contexto: _Contexto) -> list[_HerramientaChatbot]:
-    """HU-48: mis_viajes, mi_saldo y mis_recomendaciones. Solo con sesión de cliente; sin ella
-    no se le ofrecen al proveedor. Ninguna recibe argumentos: toman `contexto.usuario.id`."""
+    """HU-48: mis_viajes, mi_saldo, mis_movimientos y mis_recomendaciones. Solo con sesión de
+    cliente; sin ella no se le ofrecen al proveedor. Ninguna recibe argumentos: toman
+    `contexto.usuario.id`."""
     if not contexto.es_cliente:
         return []
-    return [_MIS_VIAJES, _MI_SALDO, _MIS_RECOMENDACIONES]
+    return [_MIS_VIAJES, _MI_SALDO, _MIS_MOVIMIENTOS, _MIS_RECOMENDACIONES]
 
 
 def _ejecutar(
@@ -338,8 +345,9 @@ def _ejecutar(
             contexto.acumulado.agregar_enlace("registro")
             return {
                 "error": "Quien escribe no ha iniciado sesión: no puedes ver sus reservas, "
-                "compras, saldo ni recomendaciones. Dile que inicie sesión para consultarlos, o "
-                "que cree una cuenta; los enlaces se muestran debajo de tu respuesta."
+                "compras, saldo, movimientos ni recomendaciones. Dile que inicie sesión para "
+                "consultarlos, o que cree una cuenta; los enlaces se muestran debajo de tu "
+                "respuesta."
             }
         return {"error": f"La herramienta «{llamada.nombre}» no existe."}
     try:
@@ -1102,6 +1110,62 @@ def _mi_saldo(contexto: _Contexto, argumentos: dict[str, Any]) -> dict[str, Any]
     )
 
 
+class _MovimientoLeido(Protocol):
+    """Lo único que el chatbot lee de un `Movimiento` de `monedero.service.listar_movimientos`.
+    El `id` no se lee. La referencia ya viene enmascarada (recarga: `**** 4242`) o es el código
+    de una reserva propia (RNF-12)."""
+
+    tipo: str
+    valor: int
+    saldo_resultante: int
+    referencia: str
+    creado_en: datetime
+
+
+def _valor_con_signo(valor: int) -> str:
+    """«+$ 1.500.000» o «-$ 300.000»: el signo va antes del símbolo, no dentro de la cifra."""
+    return f"+{_pesos(valor)}" if valor >= 0 else f"-{_pesos(-valor)}"
+
+
+def _movimiento_para_el_modelo(movimiento: _MovimientoLeido) -> dict[str, Any]:
+    return {
+        "tipo": movimiento.tipo,  # recarga | compra | reembolso
+        "valor": _valor_con_signo(movimiento.valor),
+        "saldo_despues": _pesos(movimiento.saldo_resultante),
+        "fecha": _local(movimiento.creado_en, _BOGOTA),
+        "referencia": movimiento.referencia or "sin referencia",
+    }
+
+
+def _mis_movimientos(contexto: _Contexto, argumentos: dict[str, Any]) -> dict[str, Any]:
+    cliente_id = _id_del_cliente(contexto)
+    pagina = monedero_service.listar_movimientos(
+        contexto.db,
+        cliente_id,  # posicional: los tests lo espían así
+        pagina=1,
+        por_pagina=MAX_MOVIMIENTOS,
+    )
+    contexto.acumulado.agregar_enlace("monedero")
+    movimientos = [_movimiento_para_el_modelo(m) for m in pagina.items]
+    resultado: dict[str, Any] = {"movimientos": movimientos, "total": pagina.total}
+    if not movimientos:
+        resultado["nota"] = "No tiene movimientos."
+        return _con_aviso(resultado, argumentos)
+    nota = (
+        "Son los movimientos del monedero de quien tiene la sesión iniciada, del más reciente "
+        "al más antiguo, con las fechas en hora de Colombia. El enlace al monedero se muestra "
+        "debajo de tu respuesta."
+    )
+    if pagina.total > len(movimientos):
+        resultado["movimientos_sin_mostrar"] = pagina.total - len(movimientos)
+        nota += (
+            " Hay más movimientos de los que se muestran aquí: dile que el resto está en el "
+            "monedero."
+        )
+    resultado["nota"] = nota
+    return _con_aviso(resultado, argumentos)
+
+
 def _tarjeta_de_recomendacion(r: recomendacion_service.VueloRecomendado) -> VueloChatbot:
     return VueloChatbot(
         id=r.vuelo_id,
@@ -1193,6 +1257,17 @@ _MI_SALDO = _HerramientaChatbot(
     ),
     _mi_saldo,
 )
+_MIS_MOVIMIENTOS = _HerramientaChatbot(
+    llm.Herramienta(
+        "mis_movimientos",
+        "Lista los últimos movimientos del monedero de la persona que tiene la sesión iniciada "
+        "(hasta 10, del más reciente al más antiguo): tipo, valor, saldo que quedó, fecha en "
+        "hora de Colombia y referencia. No recibe argumentos: solo devuelve los datos de esta "
+        "persona.",
+        _SIN_PARAMETROS,
+    ),
+    _mis_movimientos,
+)
 _MIS_RECOMENDACIONES = _HerramientaChatbot(
     llm.Herramienta(
         "mis_recomendaciones",
@@ -1211,9 +1286,15 @@ _MIS_RECOMENDACIONES = _HerramientaChatbot(
 
 _SECCION_DATOS_DEL_CLIENTE = (
     "Datos de la persona\n"
-    "- Sus reservas y compras, su saldo y sus recomendaciones solo los conoces con mis_viajes, "
-    "mi_saldo y mis_recomendaciones, llamadas en este mensaje. No los inventes ni los repitas de "
-    "turnos anteriores: vuelve a consultarlos.\n"
+    "- Sus reservas y compras, su saldo, sus movimientos del monedero y sus recomendaciones solo "
+    "los conoces con mis_viajes, mi_saldo, mis_movimientos y mis_recomendaciones, llamadas en "
+    "este mensaje. No los inventes ni los repitas de turnos anteriores: vuelve a "
+    "consultarlos.\n"
+    "- Para «mis últimos movimientos», «mis recargas» o «en qué gasté» usa mis_movimientos. Da "
+    "hasta los 5 más recientes, uno por línea y en texto plano, con fecha y hora, el valor (+ "
+    "suma, - resta), el saldo que quedó y la referencia tal como la devuelve la herramienta; no "
+    "completes ni inventes números de tarjeta. Si no hay movimientos, dilo, y ofrece el "
+    "monedero con ofrecer_enlaces.\n"
     "- Esas herramientas no reciben ningún usuario, correo, documento ni código: siempre "
     "devuelven los datos de quien tiene la sesión iniciada, y de nadie más.\n"
     "- Si te piden reservas, compras, saldos, recomendaciones o cualquier dato de otra persona "
@@ -1222,8 +1303,9 @@ _SECCION_DATOS_DEL_CLIENTE = (
     "- Si preguntan por un código de reserva que no está en lo que devolvió mis_viajes, di que "
     "no lo encuentras entre sus viajes, sin decir de quién es. Si mis_viajes avisó de viajes "
     "sin mostrar, dile mejor que lo revise en Mis viajes.\n"
-    "- Lo que devuelve mis_viajes (vencimientos de las reservas y salidas de los vuelos) va en "
-    "hora de Colombia, con fechas dd/mm/aaaa y horas de 24 horas.\n"
+    "- Lo que devuelven mis_viajes y mis_movimientos (vencimientos de las reservas, salidas de "
+    "los vuelos y fechas de los movimientos) va en hora de Colombia, con fechas dd/mm/aaaa y "
+    "horas de 24 horas.\n"
     "- Para pagar o cancelar una reserva o una compra, ofrécele mis_viajes con ofrecer_enlaces; "
     "para recargar, monedero."
 )
