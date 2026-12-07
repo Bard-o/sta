@@ -452,6 +452,11 @@ def test_rnf15_el_texto_de_los_mensajes_no_llega_al_log(
         ("razono<channel|>Respuesta", "Respuesta"),
         ("<think>a</think>Listo", "Listo"),
         ("a < b | c > d", "a < b | c > d"),
+        ("razon<channel|>", service.TEXTO_SIN_RESPUESTA),
+        ("<|channel>thought\nrazono sin cerrar", service.TEXTO_SIN_RESPUESTA),
+        ("<think>razona sin cerrar", service.TEXTO_SIN_RESPUESTA),
+        ("Hola <|channel>x<channel|>", "Hola"),
+        ("<|im_start|>assistant\nHola", "Hola"),
     ],
 )
 def test_hu46_el_texto_sin_marcas_especiales_llega_limpio(
@@ -460,11 +465,17 @@ def test_hu46_el_texto_sin_marcas_especiales_llega_limpio(
     """HU-46: las marcas de la plantilla del modelo (`<channel|>`, `<|im_end|>`, razonamiento)
     no llegan al usuario; un texto normal con `<`, `|` y `>` no se toca."""
     llm_falso.responder(crudo)
+    if esperado == service.TEXTO_SIN_RESPUESTA:
+        llm_falso.responder("")
 
     cuerpo = enviar(client, "Hola").json()
 
     assert cuerpo["texto"] == esperado
-    assert len(llm_falso.peticiones) == 1
+    if esperado == service.TEXTO_SIN_RESPUESTA:
+        # Todo era razonamiento: queda vacío, se reintenta una vez y sigue vacío.
+        assert len(llm_falso.peticiones) == 2
+    else:
+        assert len(llm_falso.peticiones) == 1
 
 
 def test_hu46_un_texto_que_solo_trae_marcas_se_reintenta_una_vez(
@@ -479,8 +490,12 @@ def test_hu46_un_texto_que_solo_trae_marcas_se_reintenta_una_vez(
     assert cuerpo["texto"] == "Tu reserva está vigente."
     assert service.AVISO_RESPUESTA_VACIA not in str(cuerpo)
     assert len(llm_falso.peticiones) == 2
-    aviso = llm_falso.peticiones[1].mensajes[-1]
-    assert (aviso.rol, aviso.contenido) == ("user", service.AVISO_RESPUESTA_VACIA)
+    mensajes = llm_falso.peticiones[1].mensajes
+    assert [m.rol for m in mensajes] == ["system", "user", "assistant", "user"]  # se alternan
+    assert mensajes[1].contenido == "¿Mi reserva?"
+    assert mensajes[2].contenido == service.TURNO_VACIO_DEL_ASISTENTE
+    assert mensajes[3].contenido == service.AVISO_RESPUESTA_VACIA
+    assert "<channel|>" not in mensajes[2].contenido
     assert llm_falso.peticiones[0].mensajes[-1].contenido == "¿Mi reserva?"
 
 
@@ -553,3 +568,26 @@ def test_hu46_las_instrucciones_exigen_espanol_y_fecha_completa(
     assert "Nunca respondas solo con una interjección" in sistema
     assert "di siempre la fecha y la hora completas" in sistema
     assert "Respondes solo sobre AVIANCO" in sistema
+
+
+def test_hu46_si_el_reintento_falla_hay_texto_de_respaldo_y_no_503(
+    client: TestClient, llm_falso: LLMFalso
+):
+    """HU-46, RF-71: el reintento es un extra; si el proveedor falla en él, responde 200 con el
+    texto fijo, como antes de existir el reintento."""
+    llm_falso.responder("<channel|>").fallar()
+
+    respuesta = enviar(client, "Hola")
+
+    assert respuesta.status_code == 200
+    assert respuesta.json()["texto"] == service.TEXTO_SIN_RESPUESTA
+    assert len(llm_falso.peticiones) == 2
+
+
+def test_rf71_si_falla_el_proveedor_en_la_primera_llamada_sigue_el_503(
+    client: TestClient, llm_falso: LLMFalso
+):
+    """RF-71: solo el reintento queda protegido; una falla de la primera llamada es 503."""
+    llm_falso.fallar()
+
+    assert enviar(client, "Hola").status_code == 503

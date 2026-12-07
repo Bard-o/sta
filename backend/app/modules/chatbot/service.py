@@ -90,6 +90,8 @@ PROMOCIONES_A_REVISAR = 20  # por página
 PAGINAS_DE_PROMOCIONES = 5
 DIAS_MAX_DE_BUSQUEDA = 730  # el modelo solo busca hasta dos años adelante
 TEXTO_SIN_RESPUESTA = "No pude armar una respuesta. ¿Puedes reformular tu pregunta?"
+# El turno del asistente que el servidor pone en su lugar cuando su texto quedó vacío.
+TURNO_VACIO_DEL_ASISTENTE = "(sin respuesta)"
 # Lo que el servidor le dice al modelo si su texto quedó vacío al quitarle las marcas especiales.
 # No sale en la respuesta ni en el historial.
 AVISO_RESPUESTA_VACIA = (
@@ -1560,6 +1562,7 @@ def _conversar(
     definiciones = [h.definicion for h in herramientas]
     rondas = 0
     reintentado = False
+    en_reintento = False  # la llamada que sigue es el reintento por respuesta vacía
     while True:
         restante = fin - _monotonico()
         if restante < llm.TIEMPO_MINIMO_INTENTO:
@@ -1576,7 +1579,10 @@ def _conversar(
                 plazo_segundos=restante,
             )
         except llm.ProveedorNoDisponible:
+            if en_reintento:
+                break  # el reintento es opcional: se usa el texto de respaldo, no el 503
             raise ChatbotNoDisponible() from None
+        en_reintento = False
         if not ejecutar or not respuesta.llamadas:
             # Un texto que solo traía marcas especiales queda vacío: se pide otra vez, una sola
             # vez y si alcanza el plazo. Un texto que ya venía vacío no se reintenta.
@@ -1586,7 +1592,10 @@ def _conversar(
                 and not _sanear_texto(respuesta.texto)
                 and fin - _monotonico() >= llm.TIEMPO_MINIMO_INTENTO
             ):
-                reintentado = True
+                reintentado = en_reintento = True
+                # Un turno neutro del asistente en lugar del vacío: las plantillas estrictas
+                # exigen que `user` y `assistant` se alternen.
+                mensajes.append(llm.Mensaje.asistente(TURNO_VACIO_DEL_ASISTENTE))
                 mensajes.append(llm.Mensaje.usuario(AVISO_RESPUESTA_VACIA))
                 continue
             break
@@ -1608,23 +1617,43 @@ def _conversar(
 
 _PENSAMIENTO = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _CANAL_DE_RAZONAMIENTO = re.compile(r"<\|channel>.*?<channel\|>", re.DOTALL | re.IGNORECASE)
+_RAZONAMIENTO_SIN_CERRAR = re.compile(r"<\|channel>.*|<think>.*", re.DOTALL | re.IGNORECASE)
 _FIN_DE_CANAL = re.compile(r"<channel\|>", re.IGNORECASE)
+_INICIO_DE_TURNO = re.compile(
+    r"<\|im_start\|>[ \t]*(?:assistant|system|user)?[ \t]*\n?", re.IGNORECASE
+)
 _MARCAS_ESPECIALES = re.compile(r"<\|[^<>|\n]{1,40}\|?>|<[^<>|\s]{1,40}\|>")
+
+
+def _quitar_marcas(texto: str) -> str:
+    """Quita el razonamiento que quedó abierto (salida cortada), el inicio de turno
+    `<|im_start|>assistant` y las marcas sueltas."""
+    texto = _RAZONAMIENTO_SIN_CERRAR.sub("", texto)
+    texto = _INICIO_DE_TURNO.sub("", texto)
+    return _MARCAS_ESPECIALES.sub("", texto).strip()
 
 
 def _sanear_texto(texto: str) -> str:
     """Quita del texto del modelo el razonamiento y las marcas especiales de su plantilla
-    (`<think>…</think>`, `<|channel>…<channel|>`, `<|im_end|>`).
+    (`<think>…</think>`, `<|channel>…<channel|>`, `<|im_end|>`, `<|im_start|>assistant`).
 
     Si hay un `<channel|>`, lo que va antes es razonamiento filtrado: se conserva solo lo que
-    sigue al último. Si después no queda nada, se quitan solo los bloques completos. Un texto
-    normal, como «a < b | c > d», no se toca.
+    sigue al último, y si no sigue nada el texto queda vacío. Salvo que antes haya un bloque
+    `<|channel>…<channel|>` completo: entonces solo se quita ese bloque. Un razonamiento que
+    quedó abierto, sin cierre, se corta hasta el final. Un texto normal, como
+    «a < b | c > d», no se toca.
     """
     texto = _PENSAMIENTO.sub("", texto)
-    despues = _FIN_DE_CANAL.split(texto)[-1]
-    if not _MARCAS_ESPECIALES.sub("", despues).strip():
-        despues = _CANAL_DE_RAZONAMIENTO.sub("", texto)
-    return _MARCAS_ESPECIALES.sub("", despues).strip()
+    if _FIN_DE_CANAL.search(texto):
+        despues = _FIN_DE_CANAL.split(texto)[-1]
+        if _quitar_marcas(despues):
+            texto = despues
+        else:
+            sin_bloques = _CANAL_DE_RAZONAMIENTO.sub("", texto)
+            if sin_bloques == texto:
+                return ""
+            texto = sin_bloques
+    return _quitar_marcas(texto)
 
 
 def _armar_respuesta(contexto: _Contexto, texto: str) -> RespuestaChatbot:
