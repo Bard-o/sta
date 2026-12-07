@@ -13,10 +13,12 @@ from sqlalchemy.orm import Session
 
 from app.core.security import Rol
 from app.core.testing import LLMFalso
+from app.modules.chatbot.schemas import VueloChatbot
 from app.modules.chatbot.service import ZONA_COLOMBIA
 from app.modules.chatbot.tests.apoyo import (
     FECHA,
     SALIDA,
+    claves,
     contar,
     crear_vuelo_publico,
     definicion,
@@ -79,6 +81,65 @@ def test_hu47_rf68_busca_vuelos_y_devuelve_tarjetas_con_el_precio_vigente(
     assert "$ 224.000" in str(herramienta)
     assert "$ 280.000" in str(herramienta)
     assert f"{SALIDA:%d/%m/%Y} 06:00" in str(herramienta)  # hora local de Bogotá, no UTC
+
+
+def test_hu47_rnf29_buscar_vuelos_da_al_modelo_el_precio_de_las_dos_clases(
+    client: TestClient, llm_falso: LLMFalso, db: Session
+):
+    """HU-47, RNF-29: el modelo ve el precio vigente de económica y de primera, así que puede
+    contestar por las dos aunque la tarjeta muestre una sola clase."""
+    vuelo = crear_vuelo_publico(db)
+    crear_promocion_bd(db, vuelo, porcentaje=20)
+    llm_falso.llamar("buscar_vuelos", {"codigo": vuelo.codigo}).responder("Cuesta lo siguiente.")
+
+    cuerpo = enviar(client, f"¿Cuánto cuesta el vuelo {vuelo.codigo}?").json()
+
+    resultado = resultado_de_herramienta(llm_falso)
+    clases = resultado["vuelos"][0]["clases"]
+    assert set(clases) == {"económica", "primera"}
+    assert clases["primera"] == {"precio": "$ 750.000", "sillas_libres": 25}
+    assert clases["económica"]["precio"] == "$ 224.000"
+    assert clases["económica"]["precio_sin_descuento"] == "$ 280.000"
+    assert clases["económica"]["descuento"] == "20 %"
+    assert "clases" in resultado["nota"]
+    assert not claves(resultado) & {"id", "vuelo_id"}
+    # El contrato de las tarjetas no cambia: sigue con una sola clase.
+    assert cuerpo["vuelos"][0]["clase"] == "economica"
+    assert set(cuerpo["vuelos"][0]) == set(VueloChatbot.model_fields)
+
+
+def test_hu47_rnf29_con_clase_primera_la_tarjeta_es_de_primera_y_clases_trae_ambas(
+    client: TestClient, llm_falso: LLMFalso, db: Session
+):
+    """HU-47, RNF-29: la clase pedida solo cambia la tarjeta; `clases` sigue trayendo las dos."""
+    vuelo = crear_vuelo_publico(db)
+    llm_falso.llamar("buscar_vuelos", {"codigo": vuelo.codigo, "clase": "primera"}).responder("Ok.")
+
+    cuerpo = enviar(client, "Quiero el vuelo en primera").json()
+
+    assert cuerpo["vuelos"][0]["clase"] == "primera"
+    vuelo_del_modelo = resultado_de_herramienta(llm_falso)["vuelos"][0]
+    assert vuelo_del_modelo["clase"] == "primera"
+    assert vuelo_del_modelo["precio"] == "$ 750.000"
+    assert vuelo_del_modelo["clases"]["económica"]["precio"] == "$ 280.000"
+    assert vuelo_del_modelo["clases"]["primera"]["precio"] == "$ 750.000"
+
+
+def test_hu47_rnf29_vuelo_de_la_conversacion_tambien_da_las_dos_clases(
+    client: TestClient, llm_falso: LLMFalso, db: Session
+):
+    """HU-47, RNF-29: al releer un vuelo de la conversación el modelo también ve las dos clases."""
+    vuelo = crear_vuelo_publico(db)
+    crear_promocion_bd(db, vuelo, porcentaje=20)
+    llm_falso.llamar("vuelo_de_la_conversacion", {"codigo": vuelo.codigo}).responder("Ok.")
+
+    enviar(client, "¿Y el precio de ese vuelo?", _historial(vuelo.id))
+
+    releido = resultado_de_herramienta(llm_falso)["vuelo"]
+    assert releido["clases"]["primera"]["precio"] == "$ 750.000"
+    assert releido["clases"]["económica"]["precio"] == "$ 224.000"
+    assert releido["clases"]["económica"]["precio_sin_descuento"] == "$ 280.000"
+    assert "id" not in claves(releido)
 
 
 def test_hu47_con_clase_primera_la_tarjeta_muestra_primera(

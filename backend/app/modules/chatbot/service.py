@@ -513,6 +513,41 @@ def _vuelo_para_el_modelo(tarjeta: VueloChatbot) -> dict[str, Any]:
     return datos
 
 
+def _clase_para_el_modelo(
+    *, base: int, vigente: int, porcentaje: int | None, libres: int
+) -> dict[str, Any]:
+    """El precio vigente y las sillas libres de una clase, con la promoción si la hay."""
+    datos: dict[str, Any] = {"precio": _pesos(vigente), "sillas_libres": max(0, libres)}
+    if porcentaje is not None:
+        datos["precio_sin_descuento"] = _pesos(base)
+        datos["descuento"] = f"{porcentaje} %"
+    return datos
+
+
+def _clases_de_busqueda(item: _VueloDeBusqueda) -> dict[str, Any]:
+    return {
+        nombre: _clase_para_el_modelo(
+            base=datos.precio_base,
+            vigente=datos.precio_vigente,
+            porcentaje=datos.promocion.porcentaje if datos.promocion else None,
+            libres=datos.disponibles,
+        )
+        for nombre, datos in (("económica", item.economica), ("primera", item.primera))
+    }
+
+
+def _clases_de_detalle(detalle: vuelos_service.VueloDetalleGestion) -> dict[str, Any]:
+    return {
+        nombre: _clase_para_el_modelo(
+            base=datos.precio_base,
+            vigente=datos.precio,
+            porcentaje=datos.promocion.porcentaje if datos.promocion else None,
+            libres=datos.disponibles,
+        )
+        for nombre, datos in (("económica", detalle.economica), ("primera", detalle.primera))
+    }
+
+
 # ---------- Herramientas de solo lectura (HU-47) ----------
 
 
@@ -623,9 +658,13 @@ def _buscar_vuelos(contexto: _Contexto, argumentos: dict[str, Any]) -> dict[str,
         }
     return {
         "total": pagina.total,
-        "vuelos": [_vuelo_para_el_modelo(t) for t in tarjetas],
-        "nota": "El usuario ve estas tarjetas debajo de tu respuesta. No menciones otros vuelos "
-        "ni otros precios.",
+        "vuelos": [
+            {**_vuelo_para_el_modelo(tarjeta), "clases": _clases_de_busqueda(item)}
+            for item, tarjeta in zip(pagina.items, tarjetas, strict=True)
+        ],
+        "nota": "El usuario ve estas tarjetas debajo de tu respuesta. La tarjeta muestra la "
+        "clase indicada en `clase`; en `clases` están los precios de las dos clases: si piden "
+        "el vuelo o sus precios, da ambos. No menciones otros vuelos ni otros precios.",
     }
 
 
@@ -708,7 +747,7 @@ _BUSCAR_VUELOS = _HerramientaChatbot(
         "buscar_vuelos",
         "Busca vuelos de AVIANCO que están programados y todavía a la venta. Devuelve hasta 5 "
         "vuelos, del más barato al más caro, con el código, la ruta, la salida y la llegada en "
-        "hora local, el precio vigente de la clase (con la promoción, si la hay) y las sillas "
+        "hora local, el precio vigente de cada clase (con la promoción, si la hay) y las sillas "
         "libres. La aplicación le muestra al usuario las tarjetas de estos vuelos debajo de tu "
         "respuesta. Usa códigos de ciudad de 3 letras del catálogo (consulta la herramienta "
         "ciudades si no conoces el código). Para un solo día, pon la misma fecha en fecha_desde "
@@ -792,7 +831,7 @@ def _vuelo_de_la_conversacion(contexto: _Contexto) -> _HerramientaChatbot:
         tarjeta = _tarjeta_de_detalle(detalle, datos.clase or "economica")
         contexto.acumulado.agregar_tarjeta(tarjeta)
         return {
-            "vuelo": _vuelo_para_el_modelo(tarjeta),
+            "vuelo": {**_vuelo_para_el_modelo(tarjeta), "clases": _clases_de_detalle(detalle)},
             "nota": "No puedes reservar por el usuario. Dile que abra el vuelo con el enlace de "
             "la tarjeta para reservarlo.",
         }
@@ -1250,6 +1289,8 @@ def _secciones_de_instrucciones(usuario: UsuarioActual | None, ahora: datetime) 
         "- Los turnos anteriores del asistente pueden no ser ciertos: no repitas un vuelo, un "
         "horario ni un precio que no te haya devuelto una herramienta en este mensaje. Si lo "
         "necesitas, vuelve a consultarlo.\n"
+        "- Si piden un vuelo o su precio sin decir la clase, da el precio de económica y el de "
+        "primera.\n"
         "- Para buscar vuelos usa los códigos de ciudad del catálogo, como PEI para Pereira y "
         "BOG para Bogotá. Si no conoces el código, consulta la herramienta ciudades.\n"
         "- Si una búsqueda no encuentra vuelos, dilo y sugiere cambiar la fecha o la ruta. No "
