@@ -574,10 +574,12 @@ def eventos_de_cliente(
 def vuelos_de_cliente(db: Session, cliente_id: int) -> set[int]:
     """Vuelos que el cliente ya reservó o compró y la recomendación excluye (RF-62, HU-44).
 
-    Incluye las reservas vigentes con tiquetes reservados y las compras activas o reubicadas
-    con tiquetes comprados o pendientes de decisión. Las canceladas, vencidas y reembolsadas
+    Incluye las reservas vigentes con tiquetes reservados, las compras activas o reubicadas
+    con tiquetes comprados o pendientes de decisión, y las compras pendientes cuyo bloqueo de
+    pago no ha vencido, con sus tiquetes bloqueados. Las canceladas, vencidas y reembolsadas
     no aparecen, y los vuelos de otros clientes tampoco. No hace commit.
     """
+    ahora = datetime.now(UTC)
     return set(
         db.scalars(
             select(Tiquete.vuelo_id)
@@ -595,6 +597,16 @@ def vuelos_de_cliente(db: Session, cliente_id: int) -> set[int]:
                         Transaccion.tipo == "compra",
                         Transaccion.estado.in_(("activa", "reubicada")),
                         Tiquete.estado.in_(_ESTADOS_VIGENTES_DE_COMPRA),
+                    ),
+                    # Mismo criterio que `_bloqueo_vencido`, expresado en SQL: un bloqueo nulo
+                    # o ya cumplido no cuenta, aunque la tarea que libera las sillas no haya
+                    # corrido todavía.
+                    and_(
+                        Transaccion.tipo == "compra",
+                        Transaccion.estado == "pendiente",
+                        Transaccion.bloqueo_hasta.is_not(None),
+                        Transaccion.bloqueo_hasta > ahora,
+                        Tiquete.estado == "bloqueado",
                     ),
                 ),
             )
