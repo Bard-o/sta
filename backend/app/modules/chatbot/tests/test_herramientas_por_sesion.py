@@ -7,10 +7,12 @@ no se ejecutan: el visitante recibe el enlace a iniciar sesión. Todos usan `llm
 from collections.abc import Callable
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.core.auth import UsuarioActual
+from app.core.errors import NoAutenticado
 from app.core.security import Rol
 from app.core.testing import LLMFalso
 from app.modules.chatbot import service
@@ -22,6 +24,7 @@ from app.modules.chatbot.tests.apoyo import (
     resultados_de_herramientas,
     sembrar_dos_clientes,
 )
+from app.modules.recomendacion.tests.apoyo import AHORA
 
 
 def test_hu48_sin_sesion_las_herramientas_del_cliente_no_se_ofrecen(
@@ -81,7 +84,7 @@ def test_hu48_rnf15_si_el_modelo_pide_mis_viajes_sin_sesion_no_hay_datos_y_sale_
     client: TestClient, llm_falso: LLMFalso, db: Session, crear_usuario: Callable[..., Any]
 ):
     """HU-48, RNF-15: un modelo que pide las herramientas del cliente sin sesión no recibe datos
-    y el servidor agrega el enlace a /login."""
+    y el servidor agrega los enlaces a /login y /registro."""
     datos = sembrar_dos_clientes(db, crear_usuario)
     llm_falso.llamar_varias(
         ("mis_viajes", {"cliente_id": datos.laura.id}), ("mi_saldo", None)
@@ -95,7 +98,10 @@ def test_hu48_rnf15_si_el_modelo_pide_mis_viajes_sin_sesion_no_hay_datos_y_sale_
     puesto = lo_que_puso_el_servidor(llm_falso)
     for dato in ("H4N8WQ", "P3DR0S", "200.000"):
         assert dato not in puesto
-    assert cuerpo["enlaces"] == [{"tipo": "login", "texto": "Iniciar sesión", "ruta": "/login"}]
+    assert cuerpo["enlaces"] == [
+        {"tipo": "login", "texto": "Iniciar sesión", "ruta": "/login"},
+        {"tipo": "registro", "texto": "Crear cuenta", "ruta": "/registro"},
+    ]
 
 
 def test_rf65_rnf15_un_administrador_en_el_service_no_recibe_herramientas_del_cliente(
@@ -113,3 +119,21 @@ def test_rf65_rnf15_un_administrador_en_el_service_no_recibe_herramientas_del_cl
     )
 
     assert llm_falso.ultima_peticion.nombres_de_herramientas.isdisjoint(HERRAMIENTAS_CLIENTE)
+
+
+@pytest.mark.parametrize("rol", [None, Rol.ADMIN, Rol.ROOT], ids=lambda r: r or "visitante")
+def test_rnf15_el_id_del_cliente_solo_sale_de_una_sesion_de_cliente(
+    rol: Rol | None, db: Session, crear_usuario: Callable[..., Any]
+):
+    """RNF-15, HU-48: defensa en profundidad. Sin sesión de cliente no hay a quién consultar:
+    `_id_del_cliente` lanza `NoAutenticado`."""
+    usuario = None
+    if rol is not None:
+        creado = crear_usuario(rol)
+        usuario = UsuarioActual(id=creado.id, nombre_usuario=creado.nombre_usuario, rol=rol)
+    contexto = service._Contexto(db, usuario, AHORA, [], service._Acumulado())
+
+    with pytest.raises(NoAutenticado):
+        service._id_del_cliente(contexto)
+    with pytest.raises(NoAutenticado):
+        service._mi_saldo(contexto, {})
