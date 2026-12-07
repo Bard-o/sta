@@ -358,7 +358,13 @@ def test_hu47_las_herramientas_ofrecidas_son_de_solo_lectura(
     enviar(cliente, "Hola", historial)
 
     nombres = [p.nombres_de_herramientas for p in llm_falso.peticiones]
-    assert nombres == [base, base | {"vuelo_de_la_conversacion"}] * 2
+    cliente_base = base | set(service.HERRAMIENTAS_DEL_CLIENTE)
+    assert nombres == [
+        base,
+        base | {"vuelo_de_la_conversacion"},
+        cliente_base,
+        cliente_base | {"vuelo_de_la_conversacion"},
+    ]
     for nombre in set().union(*nombres):
         assert not any(t in nombre for t in ("reserv", "compr", "cancel", "check", "silla"))
 
