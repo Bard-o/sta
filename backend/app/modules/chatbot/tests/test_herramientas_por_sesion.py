@@ -19,6 +19,7 @@ from app.modules.chatbot import service
 from app.modules.chatbot.schemas import MensajeChatbotEntrada
 from app.modules.chatbot.tests.apoyo import (
     HERRAMIENTAS_CLIENTE,
+    definicion,
     enviar,
     lo_que_puso_el_servidor,
     resultados_de_herramientas,
@@ -78,6 +79,23 @@ def test_hu48_las_instrucciones_del_visitante_lo_mandan_a_iniciar_sesion(
     sistema = llm_falso.ultima_peticion.mensajes[0].contenido
     assert "No tienes acceso a sus reservas" in sistema
     assert "pide los enlaces login y registro" in sistema
+    assert "antes de responder" in sistema
+
+
+def test_hu48_la_descripcion_de_ofrecer_enlaces_del_visitante_pide_login_para_sus_datos(
+    client: TestClient, client_como: Callable[[Rol], TestClient], llm_falso: LLMFalso
+):
+    """HU-48: al visitante la herramienta le dice que use `login` cuando pregunte por sus datos;
+    al cliente no le ofrece `login`."""
+    llm_falso.responder("Hola.").responder("Hola.")
+
+    enviar(client, "Hola")
+    enviar(client_como(Rol.CLIENTE), "Hola")
+
+    visitante = definicion(llm_falso, "ofrecer_enlaces", 0)
+    assert "úsalo siempre que pregunte por sus reservas" in visitante.descripcion
+    cliente = definicion(llm_falso, "ofrecer_enlaces", 1)
+    assert "login" not in cliente.descripcion
 
 
 def test_hu48_rnf15_si_el_modelo_pide_mis_viajes_sin_sesion_no_hay_datos_y_sale_login(

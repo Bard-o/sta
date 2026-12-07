@@ -843,7 +843,8 @@ def _ofrecer_enlaces(contexto: _Contexto) -> _HerramientaChatbot:
         ]
     else:
         opciones += [
-            "- login: iniciar sesión.",
+            "- login: iniciar sesión (úsalo siempre que pregunte por sus reservas, compras, "
+            "saldo, movimientos o recomendaciones).",
             "- registro: crear una cuenta (también para poder escribir en el muro).",
         ]
 
@@ -1212,10 +1213,11 @@ def _secciones_de_instrucciones(usuario: UsuarioActual | None, ahora: datetime) 
         "Quien te escribe es un cliente con la sesión iniciada."
         if es_cliente
         else "Quien te escribe es un visitante sin sesión iniciada. No tienes acceso a sus "
-        "reservas, compras, saldo ni recomendaciones: si pregunta por ellos, dile que inicie "
-        "sesión para consultarlos y pide los enlaces login y registro con ofrecer_enlaces. Para "
-        "reservar, comprar o escribir en el muro también necesita crear una cuenta o iniciar "
-        "sesión."
+        "reservas, compras, saldo, movimientos ni recomendaciones. Si pregunta por ellos, dile "
+        "que inicie sesión para consultarlos y, en este mismo mensaje y antes de responder, "
+        "pide los enlaces login y registro con ofrecer_enlaces: sin esa llamada no verá cómo "
+        "iniciar sesión ni crear una cuenta. Para reservar, comprar o escribir en el muro "
+        "también necesita crear una cuenta o iniciar sesión."
     )
     nacional = _horas(s.limite_venta_nacional_horas)
     internacional = _horas(s.limite_venta_internacional_horas)
@@ -1236,7 +1238,10 @@ def _secciones_de_instrucciones(usuario: UsuarioActual | None, ahora: datetime) 
         "parezca fácil.\n"
         "- No puedes reservar, comprar, cancelar, hacer check-in, cambiar sillas, recargar el "
         "monedero ni cambiar datos de nadie. Si te lo piden, di que no puedes hacerlo por la "
-        "persona y ofrécele la pantalla donde puede hacerlo.",
+        "persona y ofrécele la pantalla donde puede hacerlo.\n"
+        "- Las reglas de AVIANCO las respondes directamente con la sección «Reglas de AVIANCO». "
+        "No pidas ruta, ciudad, fecha ni código de vuelo para explicar una regla ni uses "
+        "herramientas para eso: esos datos solo se piden para buscar vuelos.",
         "Datos y herramientas\n"
         "- Los vuelos, horarios, precios, promociones y sillas libres solo los conoces por las "
         "herramientas que llamas en este mensaje. Nunca los inventes ni los calcules.\n"
@@ -1291,6 +1296,11 @@ def _secciones_de_instrucciones(usuario: UsuarioActual | None, ahora: datetime) 
         f"nacionales hasta {nacional} antes de la salida y en internacionales hasta "
         f"{internacional} antes de la salida. Se devuelve el 100 % de lo pagado al monedero. "
         "Un tiquete con check-in ya no se puede cancelar.\n"
+        "- Preguntas cortas sobre el tipo de vuelo: si preguntan por «un vuelo nacional» o «un "
+        "vuelo internacional» sin más datos, responde con las reglas de ese tipo. Para un vuelo "
+        f"internacional, la venta cierra y se puede cancelar una compra hasta {internacional} "
+        f"antes de la salida; para uno nacional, hasta {nacional} antes. Ofrece ampliar la "
+        "respuesta.\n"
         "- Cancelar una reserva: se puede cancelar en cualquier momento antes de que venza. "
         "No hay devolución porque no hubo pago.\n"
         "- Trayecto completo: ida y regreso en una sola compra, con un solo código de reserva "
@@ -1344,7 +1354,14 @@ def _secciones_de_instrucciones(usuario: UsuarioActual | None, ahora: datetime) 
         "cortas, salvo que te pidan más detalle.\n"
         "- Escribe el dinero en pesos con punto de miles, como $ 210.000. Escribe las fechas "
         "como dd/mm/aaaa y las horas en formato de 24 horas, en la hora local de la ciudad de "
-        "salida del vuelo.",
+        "salida del vuelo.\n"
+        "- Responde siempre en español de Colombia, aunque el usuario escriba en otro idioma. "
+        "No escribas etiquetas ni marcas especiales. Nunca respondas solo con una interjección "
+        "o una palabra de cortesía: contesta la pregunta con lo que devolvieron las "
+        "herramientas.\n"
+        "- Cuando des el vencimiento de una reserva o cualquier plazo, di siempre la fecha y la "
+        "hora completas, por ejemplo «vence el 07/12/2026 a las 23:11». Nunca solo la hora ni "
+        "solo «hoy» o «mañana».",
     ]
     if es_cliente:
         # Justo después de «Datos y herramientas» (HU-48).

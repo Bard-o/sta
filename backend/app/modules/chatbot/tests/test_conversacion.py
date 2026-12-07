@@ -515,3 +515,41 @@ def test_rf71_sin_plazo_no_se_reintenta_un_texto_vacio(
     assert respuesta.status_code == 200
     assert respuesta.json()["texto"] == service.TEXTO_SIN_RESPUESTA
     assert len(llm_falso.peticiones) == 1
+
+
+def test_rnf29_las_instrucciones_responden_las_reglas_sin_pedir_ruta_ni_fecha(
+    client: TestClient, llm_falso: LLMFalso, cambiar_reglas: Callable[..., object]
+):
+    """RNF-29, HU-46: «¿Y un vuelo internacional?» sin más datos se contesta con la regla del
+    tipo de vuelo; las instrucciones prohíben pedir ruta, ciudad o fecha para explicar una regla.
+    El plazo de la frase nueva sale de `Settings` (RNF-23)."""
+    llm_falso.responder("Hasta 3 horas antes de la salida.").responder("Hasta 4 horas antes.")
+
+    enviar(client, "¿Y un vuelo internacional?")
+    cambiar_reglas(limite_venta_internacional_horas=4)
+    enviar(client, "¿Y un vuelo internacional?")
+
+    sistema = _sistema(llm_falso.peticiones[0])
+    assert "No pidas ruta, ciudad, fecha ni código de vuelo" in sistema
+    assert "sin más datos, responde con las reglas de ese tipo" in sistema
+    assert "hasta 3 horas antes de la salida; para uno nacional, hasta 1 hora antes" in sistema
+    cambiado = _sistema(llm_falso.peticiones[1])
+    assert "hasta 4 horas antes de la salida; para uno nacional, hasta 1 hora antes" in cambiado
+
+
+def test_hu46_las_instrucciones_exigen_espanol_y_fecha_completa(
+    client: TestClient, llm_falso: LLMFalso
+):
+    """HU-46: el prompt pide español de Colombia, sin marcas especiales ni respuestas de una
+    palabra, y el vencimiento con fecha y hora completas. Solo prueba que la frase está: el
+    efecto real se mide con la batería de exactitud."""
+    llm_falso.responder("Hola.")
+
+    enviar(client, "Hola")
+
+    sistema = _sistema(llm_falso.peticiones[0])
+    assert "Responde siempre en español de Colombia" in sistema
+    assert "No escribas etiquetas ni marcas especiales" in sistema
+    assert "Nunca respondas solo con una interjección" in sistema
+    assert "di siempre la fecha y la hora completas" in sistema
+    assert "Respondes solo sobre AVIANCO" in sistema
