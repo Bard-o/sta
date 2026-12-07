@@ -591,3 +591,18 @@ def test_rf71_si_falla_el_proveedor_en_la_primera_llamada_sigue_el_503(
     llm_falso.fallar()
 
     assert enviar(client, "Hola").status_code == 503
+
+
+def test_hu46_las_reglas_generales_no_impiden_consultar_su_reserva(
+    client: TestClient, llm_falso: LLMFalso
+):
+    """HU-46: la regla de no pedir ruta ni fecha vale para reglas generales; si preguntan por su
+    reserva o su compra, las instrucciones mandan consultar sus datos."""
+    llm_falso.responder("Hola.")
+
+    enviar(client, "¿Puedo cancelar mi reserva H4N8WQ?")
+
+    sistema = _sistema(llm_falso.peticiones[0])
+    assert "No pidas ruta, ciudad, fecha ni código de vuelo" in sistema
+    assert "explicar una regla general" in sistema
+    assert "Si la pregunta es sobre SU reserva o SU compra" in sistema
