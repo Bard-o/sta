@@ -152,6 +152,42 @@ def test_vuelos_de_cliente_incluye_reservas_vigentes_y_compras_activas(
     }
 
 
+def test_rf62_vuelos_de_cliente_incluye_compra_pendiente_con_bloqueo_vigente(
+    db: Session, crear_usuario: Callable[..., Any]
+) -> None:
+    """RF-62: mientras el bloqueo de pago está vigente, el vuelo no se recomienda."""
+    cliente = cliente_con_perfil(db, crear_usuario, nombre_usuario="vuelos_pendiente_vigente")
+    vuelo = crear_vuelo(db, origen="PEI", destino="BOG", salida=SALIDA)
+    crear_compra(
+        db,
+        cliente.id,
+        vuelo,
+        estado="pendiente",
+        estado_tiquete="bloqueado",
+        bloqueo_hasta=datetime.now(UTC) + timedelta(minutes=10),
+    )
+
+    assert service.vuelos_de_cliente(db, cliente.id) == {vuelo.id}
+
+
+def test_rf62_vuelos_de_cliente_excluye_compra_pendiente_con_bloqueo_vencido(
+    db: Session, crear_usuario: Callable[..., Any]
+) -> None:
+    """RF-62: un bloqueo vencido no cuenta aunque la tarea no haya liberado las sillas."""
+    cliente = cliente_con_perfil(db, crear_usuario, nombre_usuario="vuelos_pendiente_vencido")
+    vuelo = crear_vuelo(db, origen="PEI", destino="BOG", salida=SALIDA)
+    crear_compra(
+        db,
+        cliente.id,
+        vuelo,
+        estado="pendiente",
+        estado_tiquete="bloqueado",
+        bloqueo_hasta=datetime.now(UTC) - timedelta(seconds=1),
+    )
+
+    assert service.vuelos_de_cliente(db, cliente.id) == set()
+
+
 def test_vuelos_de_cliente_excluye_canceladas_vencidas_y_reembolsadas(
     db: Session, crear_usuario: Callable[..., Any]
 ) -> None:
