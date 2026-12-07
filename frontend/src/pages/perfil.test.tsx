@@ -567,10 +567,10 @@ describe("S05 · Correos que recibes (HU-08)", () => {
       },
     });
     renderRutas(rutas, "/perfil");
-    await userEvent.click(await screen.findByRole("switch"));
+    await userEvent.click(await screen.findByRole("switch", { name: "Noticias de vuelos y promociones" }));
 
     expect(await screen.findByRole("link", { name: "Verificar correo" })).toBeVisible();
-    expect(screen.getByRole("switch")).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "Noticias de vuelos y promociones" })).not.toBeChecked();
   });
 
   it("el administrador no ve las suscripciones", async () => {
@@ -579,6 +579,105 @@ describe("S05 · Correos que recibes (HU-08)", () => {
 
     await campo("Nombres");
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+  });
+});
+
+describe("S05 · Correo de recomendaciones (HU-45)", () => {
+  const RECOMENDACIONES = "Recomendaciones semanales";
+
+  it("HU-45: muestra el estado guardado del correo semanal", async () => {
+    servidor({ ...PERFIL_LAURA, suscrito_recomendaciones: false });
+    renderRutas(rutas, "/perfil");
+
+    const interruptor = await screen.findByRole("switch", { name: RECOMENDACIONES });
+    expect(interruptor).not.toBeChecked();
+  });
+
+  it("HU-45: al desactivarlo envía solo la preferencia de recomendaciones", async () => {
+    responderApi({
+      [SESION]: sesionDe(CLIENTE),
+      [DESACTIVACION]: LIBRE,
+      [PERFIL]: { status: 200, body: { ...PERFIL_LAURA, suscrito_noticias: true } },
+      [SUSCRIPCION]: {
+        status: 200,
+        body: { noticias: true, recomendaciones: false },
+      },
+    });
+    renderRutas(rutas, "/perfil");
+
+    const noticias = await screen.findByRole("switch", {
+      name: "Noticias de vuelos y promociones",
+    });
+    const recomendaciones = screen.getByRole("switch", { name: RECOMENDACIONES });
+    expect(recomendaciones).toBeChecked();
+
+    await userEvent.click(recomendaciones);
+
+    await waitFor(() => expect(recomendaciones).not.toBeChecked());
+    expect(await peticiones(SUSCRIPCION)[0].json()).toEqual({ recomendaciones: false });
+    expect(noticias).toBeChecked();
+  });
+
+  it("HU-45: al activarlo desde apagado envía solo la preferencia de recomendaciones", async () => {
+    responderApi({
+      [SESION]: sesionDe(CLIENTE),
+      [DESACTIVACION]: LIBRE,
+      [PERFIL]: { status: 200, body: { ...PERFIL_LAURA, suscrito_recomendaciones: false } },
+      [SUSCRIPCION]: { status: 200, body: { noticias: true, recomendaciones: true } },
+    });
+    renderRutas(rutas, "/perfil");
+
+    const recomendaciones = await screen.findByRole("switch", { name: RECOMENDACIONES });
+    expect(recomendaciones).not.toBeChecked();
+
+    await userEvent.click(recomendaciones);
+
+    await waitFor(() => expect(recomendaciones).toBeChecked());
+    expect(await peticiones(SUSCRIPCION)[0].json()).toEqual({ recomendaciones: true });
+  });
+
+  it("HU-45: si el servidor falla, el interruptor conserva su estado y muestra el mensaje", async () => {
+    responderApi({
+      [SESION]: sesionDe(CLIENTE),
+      [DESACTIVACION]: LIBRE,
+      [PERFIL]: { status: 200, body: PERFIL_LAURA },
+      [SUSCRIPCION]: {
+        status: 500,
+        body: {
+          error: {
+            codigo: "error_interno",
+            mensaje: "No pudimos guardar tu preferencia. Inténtalo de nuevo.",
+          },
+        },
+      },
+    });
+    renderRutas(rutas, "/perfil");
+
+    const recomendaciones = await screen.findByRole("switch", { name: RECOMENDACIONES });
+    expect(recomendaciones).toBeChecked();
+
+    await userEvent.click(recomendaciones);
+
+    expect(
+      await screen.findByText("No pudimos guardar tu preferencia. Inténtalo de nuevo."),
+    ).toBeVisible();
+    expect(recomendaciones).toBeChecked();
+  });
+
+  it("HU-45: el administrador no ve el interruptor de recomendaciones", async () => {
+    servidor({ ...PERFIL_LAURA, rol: "admin", nombre_usuario: "cruiz" }, ADMIN);
+    renderRutas(rutas, "/perfil");
+
+    await campo("Nombres");
+    expect(screen.queryByRole("switch", { name: RECOMENDACIONES })).not.toBeInTheDocument();
+  });
+
+  it("RNF-27: el interruptor de recomendaciones usa sta-switch (área táctil de 44 px en celular)", async () => {
+    servidor();
+    renderRutas(rutas, "/perfil");
+
+    const interruptor = await screen.findByRole("switch", { name: RECOMENDACIONES });
+    expect(interruptor).toHaveClass("sta-switch");
   });
 });
 
