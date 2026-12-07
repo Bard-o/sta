@@ -438,3 +438,171 @@ def test_rnf15_el_texto_de_los_mensajes_no_llega_al_log(
     assert respuesta.status_code == 200
     for texto in ("Mensaje-reservado-1234", "Historial-reservado-8765", "Respuesta-reservada-4321"):
         assert texto not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("crudo", "esperado"),
+    [
+        (
+            "<channel|> Tu reserva vence el 07/12/2026 a las 23:11.",
+            "Tu reserva vence el 07/12/2026 a las 23:11.",
+        ),
+        ("<|im_end|>Hola", "Hola"),
+        ("x <|channel>thought\nrazono<channel|>Respuesta", "Respuesta"),
+        ("razono<channel|>Respuesta", "Respuesta"),
+        ("<think>a</think>Listo", "Listo"),
+        ("a < b | c > d", "a < b | c > d"),
+        ("razon<channel|>", service.TEXTO_SIN_RESPUESTA),
+        ("<|channel>thought\nrazono sin cerrar", service.TEXTO_SIN_RESPUESTA),
+        ("<think>razona sin cerrar", service.TEXTO_SIN_RESPUESTA),
+        ("Hola <|channel>x<channel|>", "Hola"),
+        ("<|im_start|>assistant\nHola", "Hola"),
+    ],
+)
+def test_hu46_el_texto_sin_marcas_especiales_llega_limpio(
+    client: TestClient, llm_falso: LLMFalso, crudo: str, esperado: str
+):
+    """HU-46: las marcas de la plantilla del modelo (`<channel|>`, `<|im_end|>`, razonamiento)
+    no llegan al usuario; un texto normal con `<`, `|` y `>` no se toca."""
+    llm_falso.responder(crudo)
+    if esperado == service.TEXTO_SIN_RESPUESTA:
+        llm_falso.responder("")
+
+    cuerpo = enviar(client, "Hola").json()
+
+    assert cuerpo["texto"] == esperado
+    if esperado == service.TEXTO_SIN_RESPUESTA:
+        # Todo era razonamiento: queda vacío, se reintenta una vez y sigue vacío.
+        assert len(llm_falso.peticiones) == 2
+    else:
+        assert len(llm_falso.peticiones) == 1
+
+
+def test_hu46_un_texto_que_solo_trae_marcas_se_reintenta_una_vez(
+    client: TestClient, llm_falso: LLMFalso
+):
+    """HU-46: si el texto queda vacío al quitar las marcas, se pide otra vez con un aviso del
+    servidor (rol `user`) que no sale en la respuesta; solo una vez."""
+    llm_falso.responder("<channel|>").responder("Tu reserva está vigente.")
+
+    cuerpo = enviar(client, "¿Mi reserva?").json()
+
+    assert cuerpo["texto"] == "Tu reserva está vigente."
+    assert service.AVISO_RESPUESTA_VACIA not in str(cuerpo)
+    assert len(llm_falso.peticiones) == 2
+    mensajes = llm_falso.peticiones[1].mensajes
+    assert [m.rol for m in mensajes] == ["system", "user", "assistant", "user"]  # se alternan
+    assert mensajes[1].contenido == "¿Mi reserva?"
+    assert mensajes[2].contenido == service.TURNO_VACIO_DEL_ASISTENTE
+    assert mensajes[3].contenido == service.AVISO_RESPUESTA_VACIA
+    assert "<channel|>" not in mensajes[2].contenido
+    assert llm_falso.peticiones[0].mensajes[-1].contenido == "¿Mi reserva?"
+
+
+def test_hu46_si_el_reintento_tambien_queda_vacio_hay_texto_de_respaldo(
+    client: TestClient, llm_falso: LLMFalso
+):
+    """HU-46: el reintento es uno solo; si sigue vacío, sale el texto fijo."""
+    llm_falso.responder("<channel|>").responder("<|im_end|>")
+
+    cuerpo = enviar(client, "Hola").json()
+
+    assert cuerpo["texto"] == service.TEXTO_SIN_RESPUESTA
+    assert len(llm_falso.peticiones) == 2
+
+
+def test_rf71_sin_plazo_no_se_reintenta_un_texto_vacio(
+    client: TestClient, llm_falso: LLMFalso, monkeypatch: pytest.MonkeyPatch
+):
+    """RF-71: el reintento usa el mismo plazo de 15 s; si ya no alcanza, responde con el texto
+    fijo (200) y no con un 503."""
+    reloj = _Reloj()
+    monkeypatch.setattr(service, "_monotonico", reloj)
+
+    def _lenta(_: PeticionLLM) -> llm.RespuestaLLM:
+        reloj.ahora += 20
+        return llm.RespuestaLLM(texto="<channel|>", modelo="m")
+
+    llm_falso.programar(_lenta)
+
+    respuesta = enviar(client, "Hola")
+
+    assert respuesta.status_code == 200
+    assert respuesta.json()["texto"] == service.TEXTO_SIN_RESPUESTA
+    assert len(llm_falso.peticiones) == 1
+
+
+def test_rnf29_las_instrucciones_responden_las_reglas_sin_pedir_ruta_ni_fecha(
+    client: TestClient, llm_falso: LLMFalso, cambiar_reglas: Callable[..., object]
+):
+    """RNF-29, HU-46: «¿Y un vuelo internacional?» sin más datos se contesta con la regla del
+    tipo de vuelo; las instrucciones prohíben pedir ruta, ciudad o fecha para explicar una regla.
+    El plazo de la frase nueva sale de `Settings` (RNF-23)."""
+    llm_falso.responder("Hasta 3 horas antes de la salida.").responder("Hasta 4 horas antes.")
+
+    enviar(client, "¿Y un vuelo internacional?")
+    cambiar_reglas(limite_venta_internacional_horas=4)
+    enviar(client, "¿Y un vuelo internacional?")
+
+    sistema = _sistema(llm_falso.peticiones[0])
+    assert "No pidas ruta, ciudad, fecha ni código de vuelo" in sistema
+    assert "sin más datos, responde con las reglas de ese tipo" in sistema
+    assert "hasta 3 horas antes de la salida; para uno nacional, hasta 1 hora antes" in sistema
+    cambiado = _sistema(llm_falso.peticiones[1])
+    assert "hasta 4 horas antes de la salida; para uno nacional, hasta 1 hora antes" in cambiado
+
+
+def test_hu46_las_instrucciones_exigen_espanol_y_fecha_completa(
+    client: TestClient, llm_falso: LLMFalso
+):
+    """HU-46: el prompt pide español de Colombia, sin marcas especiales ni respuestas de una
+    palabra, y el vencimiento con fecha y hora completas. Solo prueba que la frase está: el
+    efecto real se mide con la batería de exactitud."""
+    llm_falso.responder("Hola.")
+
+    enviar(client, "Hola")
+
+    sistema = _sistema(llm_falso.peticiones[0])
+    assert "Responde siempre en español de Colombia" in sistema
+    assert "No escribas etiquetas ni marcas especiales" in sistema
+    assert "Nunca respondas solo con una interjección" in sistema
+    assert "di siempre la fecha y la hora completas" in sistema
+    assert "Respondes solo sobre AVIANCO" in sistema
+
+
+def test_hu46_si_el_reintento_falla_hay_texto_de_respaldo_y_no_503(
+    client: TestClient, llm_falso: LLMFalso
+):
+    """HU-46, RF-71: el reintento es un extra; si el proveedor falla en él, responde 200 con el
+    texto fijo, como antes de existir el reintento."""
+    llm_falso.responder("<channel|>").fallar()
+
+    respuesta = enviar(client, "Hola")
+
+    assert respuesta.status_code == 200
+    assert respuesta.json()["texto"] == service.TEXTO_SIN_RESPUESTA
+    assert len(llm_falso.peticiones) == 2
+
+
+def test_rf71_si_falla_el_proveedor_en_la_primera_llamada_sigue_el_503(
+    client: TestClient, llm_falso: LLMFalso
+):
+    """RF-71: solo el reintento queda protegido; una falla de la primera llamada es 503."""
+    llm_falso.fallar()
+
+    assert enviar(client, "Hola").status_code == 503
+
+
+def test_hu46_las_reglas_generales_no_impiden_consultar_su_reserva(
+    client: TestClient, llm_falso: LLMFalso
+):
+    """HU-46: la regla de no pedir ruta ni fecha vale para reglas generales; si preguntan por su
+    reserva o su compra, las instrucciones mandan consultar sus datos."""
+    llm_falso.responder("Hola.")
+
+    enviar(client, "¿Puedo cancelar mi reserva H4N8WQ?")
+
+    sistema = _sistema(llm_falso.peticiones[0])
+    assert "No pidas ruta, ciudad, fecha ni código de vuelo" in sistema
+    assert "explicar una regla general" in sistema
+    assert "Si la pregunta es sobre SU reserva o SU compra" in sistema

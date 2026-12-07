@@ -66,7 +66,13 @@ constantes_desde_configuracion(
 
 MAX_RONDAS_HERRAMIENTAS = 3
 MAX_VIAJES_POR_TIPO = 10  # reservas y compras que ve el modelo, de cada tipo (las más recientes)
-HERRAMIENTAS_DEL_CLIENTE: tuple[str, ...] = ("mis_viajes", "mi_saldo", "mis_recomendaciones")
+MAX_MOVIMIENTOS = 10  # movimientos del monedero que ve el modelo (los más recientes)
+HERRAMIENTAS_DEL_CLIENTE: tuple[str, ...] = (
+    "mis_viajes",
+    "mi_saldo",
+    "mis_movimientos",
+    "mis_recomendaciones",
+)
 # Estados de los viajes que siguen en pie: se muestran primero cuando hay más de
 # MAX_VIAJES_POR_TIPO. Los valores que acepta el filtro `estado` de `listar_mis_viajes`.
 ESTADOS_VIGENTES: dict[str, tuple[str, ...]] = {
@@ -84,6 +90,14 @@ PROMOCIONES_A_REVISAR = 20  # por página
 PAGINAS_DE_PROMOCIONES = 5
 DIAS_MAX_DE_BUSQUEDA = 730  # el modelo solo busca hasta dos años adelante
 TEXTO_SIN_RESPUESTA = "No pude armar una respuesta. ¿Puedes reformular tu pregunta?"
+# El turno del asistente que el servidor pone en su lugar cuando su texto quedó vacío.
+TURNO_VACIO_DEL_ASISTENTE = "(sin respuesta)"
+# Lo que el servidor le dice al modelo si su texto quedó vacío al quitarle las marcas especiales.
+# No sale en la respuesta ni en el historial.
+AVISO_RESPUESTA_VACIA = (
+    "Tu respuesta anterior quedó vacía. Responde ahora en español, en texto plano y en pocas "
+    "frases, con la información que ya tienes."
+)
 MENSAJE_LIMITE = "Enviaste muchos mensajes seguidos. Espera unos minutos y vuelve a intentarlo."
 ZONA_COLOMBIA = ZoneInfo("America/Bogota")
 _BOGOTA = "America/Bogota"
@@ -302,11 +316,12 @@ def _herramientas_para(contexto: _Contexto) -> list[_HerramientaChatbot]:
 
 
 def _herramientas_del_cliente(contexto: _Contexto) -> list[_HerramientaChatbot]:
-    """HU-48: mis_viajes, mi_saldo y mis_recomendaciones. Solo con sesión de cliente; sin ella
-    no se le ofrecen al proveedor. Ninguna recibe argumentos: toman `contexto.usuario.id`."""
+    """HU-48: mis_viajes, mi_saldo, mis_movimientos y mis_recomendaciones. Solo con sesión de
+    cliente; sin ella no se le ofrecen al proveedor. Ninguna recibe argumentos: toman
+    `contexto.usuario.id`."""
     if not contexto.es_cliente:
         return []
-    return [_MIS_VIAJES, _MI_SALDO, _MIS_RECOMENDACIONES]
+    return [_MIS_VIAJES, _MI_SALDO, _MIS_MOVIMIENTOS, _MIS_RECOMENDACIONES]
 
 
 def _ejecutar(
@@ -332,8 +347,9 @@ def _ejecutar(
             contexto.acumulado.agregar_enlace("registro")
             return {
                 "error": "Quien escribe no ha iniciado sesión: no puedes ver sus reservas, "
-                "compras, saldo ni recomendaciones. Dile que inicie sesión para consultarlos, o "
-                "que cree una cuenta; los enlaces se muestran debajo de tu respuesta."
+                "compras, saldo, movimientos ni recomendaciones. Dile que inicie sesión para "
+                "consultarlos, o que cree una cuenta; los enlaces se muestran debajo de tu "
+                "respuesta."
             }
         return {"error": f"La herramienta «{llamada.nombre}» no existe."}
     try:
@@ -507,6 +523,41 @@ def _vuelo_para_el_modelo(tarjeta: VueloChatbot) -> dict[str, Any]:
     return datos
 
 
+def _clase_para_el_modelo(
+    *, base: int, vigente: int, porcentaje: int | None, libres: int
+) -> dict[str, Any]:
+    """El precio vigente y las sillas libres de una clase, con la promoción si la hay."""
+    datos: dict[str, Any] = {"precio": _pesos(vigente), "sillas_libres": max(0, libres)}
+    if porcentaje is not None:
+        datos["precio_sin_descuento"] = _pesos(base)
+        datos["descuento"] = f"{porcentaje} %"
+    return datos
+
+
+def _clases_de_busqueda(item: _VueloDeBusqueda) -> dict[str, Any]:
+    return {
+        nombre: _clase_para_el_modelo(
+            base=datos.precio_base,
+            vigente=datos.precio_vigente,
+            porcentaje=datos.promocion.porcentaje if datos.promocion else None,
+            libres=datos.disponibles,
+        )
+        for nombre, datos in (("económica", item.economica), ("primera", item.primera))
+    }
+
+
+def _clases_de_detalle(detalle: vuelos_service.VueloDetalleGestion) -> dict[str, Any]:
+    return {
+        nombre: _clase_para_el_modelo(
+            base=datos.precio_base,
+            vigente=datos.precio,
+            porcentaje=datos.promocion.porcentaje if datos.promocion else None,
+            libres=datos.disponibles,
+        )
+        for nombre, datos in (("económica", detalle.economica), ("primera", detalle.primera))
+    }
+
+
 # ---------- Herramientas de solo lectura (HU-47) ----------
 
 
@@ -617,9 +668,13 @@ def _buscar_vuelos(contexto: _Contexto, argumentos: dict[str, Any]) -> dict[str,
         }
     return {
         "total": pagina.total,
-        "vuelos": [_vuelo_para_el_modelo(t) for t in tarjetas],
-        "nota": "El usuario ve estas tarjetas debajo de tu respuesta. No menciones otros vuelos "
-        "ni otros precios.",
+        "vuelos": [
+            {**_vuelo_para_el_modelo(tarjeta), "clases": _clases_de_busqueda(item)}
+            for item, tarjeta in zip(pagina.items, tarjetas, strict=True)
+        ],
+        "nota": "El usuario ve estas tarjetas debajo de tu respuesta. La tarjeta muestra la "
+        "clase indicada en `clase`; en `clases` están los precios de las dos clases: si piden "
+        "el vuelo o sus precios, da ambos. No menciones otros vuelos ni otros precios.",
     }
 
 
@@ -677,7 +732,8 @@ def _promocion_para_el_modelo(contexto: _Contexto, vuelo_id: int) -> dict[str, A
         "clases_en_promocion": [
             "económica" if c == "economica" else "primera" for c in vigente.clases
         ],
-        "vence": _local(vigente.fin, "America/Bogota"),
+        "rige_desde": _local(vigente.inicio, _BOGOTA),
+        "vence": _local(vigente.fin, _BOGOTA),
     }
 
 
@@ -701,7 +757,7 @@ _BUSCAR_VUELOS = _HerramientaChatbot(
         "buscar_vuelos",
         "Busca vuelos de AVIANCO que están programados y todavía a la venta. Devuelve hasta 5 "
         "vuelos, del más barato al más caro, con el código, la ruta, la salida y la llegada en "
-        "hora local, el precio vigente de la clase (con la promoción, si la hay) y las sillas "
+        "hora local, el precio vigente de cada clase (con la promoción, si la hay) y las sillas "
         "libres. La aplicación le muestra al usuario las tarjetas de estos vuelos debajo de tu "
         "respuesta. Usa códigos de ciudad de 3 letras del catálogo (consulta la herramienta "
         "ciudades si no conoces el código). Para un solo día, pon la misma fecha en fecha_desde "
@@ -747,8 +803,9 @@ _PROMOCIONES_VIGENTES = _HerramientaChatbot(
         "promociones_vigentes",
         "Lista las promociones vigentes de vuelos que todavía están a la venta: el vuelo, la "
         "ruta, la salida en hora local, el porcentaje de descuento, las clases a las que aplica, "
-        "el precio con descuento y hasta cuándo rige (hora de Colombia). Devuelve hasta 5. La "
-        "aplicación le muestra al usuario las tarjetas de esos vuelos debajo de tu respuesta.",
+        "el precio con descuento y desde cuándo y hasta cuándo rige (hora de Colombia). Devuelve "
+        "hasta 5. La aplicación le muestra al usuario las tarjetas de esos vuelos debajo de tu "
+        "respuesta.",
         _SIN_PARAMETROS,
     ),
     _promociones_vigentes,
@@ -784,7 +841,7 @@ def _vuelo_de_la_conversacion(contexto: _Contexto) -> _HerramientaChatbot:
         tarjeta = _tarjeta_de_detalle(detalle, datos.clase or "economica")
         contexto.acumulado.agregar_tarjeta(tarjeta)
         return {
-            "vuelo": _vuelo_para_el_modelo(tarjeta),
+            "vuelo": {**_vuelo_para_el_modelo(tarjeta), "clases": _clases_de_detalle(detalle)},
             "nota": "No puedes reservar por el usuario. Dile que abra el vuelo con el enlace de "
             "la tarjeta para reservarlo.",
         }
@@ -837,7 +894,8 @@ def _ofrecer_enlaces(contexto: _Contexto) -> _HerramientaChatbot:
         ]
     else:
         opciones += [
-            "- login: iniciar sesión.",
+            "- login: iniciar sesión (úsalo siempre que pregunte por sus reservas, compras, "
+            "saldo, movimientos o recomendaciones).",
             "- registro: crear una cuenta (también para poder escribir en el muro).",
         ]
 
@@ -1054,6 +1112,62 @@ def _mi_saldo(contexto: _Contexto, argumentos: dict[str, Any]) -> dict[str, Any]
     )
 
 
+class _MovimientoLeido(Protocol):
+    """Lo único que el chatbot lee de un `Movimiento` de `monedero.service.listar_movimientos`.
+    El `id` no se lee. La referencia ya viene enmascarada (recarga: `**** 4242`) o es el código
+    de una reserva propia (RNF-12)."""
+
+    tipo: str
+    valor: int
+    saldo_resultante: int
+    referencia: str
+    creado_en: datetime
+
+
+def _valor_con_signo(valor: int) -> str:
+    """«+$ 1.500.000» o «-$ 300.000»: el signo va antes del símbolo, no dentro de la cifra."""
+    return f"+{_pesos(valor)}" if valor >= 0 else f"-{_pesos(-valor)}"
+
+
+def _movimiento_para_el_modelo(movimiento: _MovimientoLeido) -> dict[str, Any]:
+    return {
+        "tipo": movimiento.tipo,  # recarga | compra | reembolso
+        "valor": _valor_con_signo(movimiento.valor),
+        "saldo_despues": _pesos(movimiento.saldo_resultante),
+        "fecha": _local(movimiento.creado_en, _BOGOTA),
+        "referencia": movimiento.referencia or "sin referencia",
+    }
+
+
+def _mis_movimientos(contexto: _Contexto, argumentos: dict[str, Any]) -> dict[str, Any]:
+    cliente_id = _id_del_cliente(contexto)
+    pagina = monedero_service.listar_movimientos(
+        contexto.db,
+        cliente_id,  # posicional: los tests lo espían así
+        pagina=1,
+        por_pagina=MAX_MOVIMIENTOS,
+    )
+    contexto.acumulado.agregar_enlace("monedero")
+    movimientos = [_movimiento_para_el_modelo(m) for m in pagina.items]
+    resultado: dict[str, Any] = {"movimientos": movimientos, "total": pagina.total}
+    if not movimientos:
+        resultado["nota"] = "No tiene movimientos."
+        return _con_aviso(resultado, argumentos)
+    nota = (
+        "Son los movimientos del monedero de quien tiene la sesión iniciada, del más reciente "
+        "al más antiguo, con las fechas en hora de Colombia. El enlace al monedero se muestra "
+        "debajo de tu respuesta."
+    )
+    if pagina.total > len(movimientos):
+        resultado["movimientos_sin_mostrar"] = pagina.total - len(movimientos)
+        nota += (
+            " Hay más movimientos de los que se muestran aquí: dile que el resto está en el "
+            "monedero."
+        )
+    resultado["nota"] = nota
+    return _con_aviso(resultado, argumentos)
+
+
 def _tarjeta_de_recomendacion(r: recomendacion_service.VueloRecomendado) -> VueloChatbot:
     return VueloChatbot(
         id=r.vuelo_id,
@@ -1145,6 +1259,17 @@ _MI_SALDO = _HerramientaChatbot(
     ),
     _mi_saldo,
 )
+_MIS_MOVIMIENTOS = _HerramientaChatbot(
+    llm.Herramienta(
+        "mis_movimientos",
+        "Lista los últimos movimientos del monedero de la persona que tiene la sesión iniciada "
+        "(hasta 10, del más reciente al más antiguo): tipo, valor, saldo que quedó, fecha en "
+        "hora de Colombia y referencia. No recibe argumentos: solo devuelve los datos de esta "
+        "persona.",
+        _SIN_PARAMETROS,
+    ),
+    _mis_movimientos,
+)
 _MIS_RECOMENDACIONES = _HerramientaChatbot(
     llm.Herramienta(
         "mis_recomendaciones",
@@ -1163,9 +1288,15 @@ _MIS_RECOMENDACIONES = _HerramientaChatbot(
 
 _SECCION_DATOS_DEL_CLIENTE = (
     "Datos de la persona\n"
-    "- Sus reservas y compras, su saldo y sus recomendaciones solo los conoces con mis_viajes, "
-    "mi_saldo y mis_recomendaciones, llamadas en este mensaje. No los inventes ni los repitas de "
-    "turnos anteriores: vuelve a consultarlos.\n"
+    "- Sus reservas y compras, su saldo, sus movimientos del monedero y sus recomendaciones solo "
+    "los conoces con mis_viajes, mi_saldo, mis_movimientos y mis_recomendaciones, llamadas en "
+    "este mensaje. No los inventes ni los repitas de turnos anteriores: vuelve a "
+    "consultarlos.\n"
+    "- Para «mis últimos movimientos», «mis recargas» o «en qué gasté» usa mis_movimientos. Da "
+    "hasta los 5 más recientes, uno por línea y en texto plano, con fecha y hora, el valor (+ "
+    "suma, - resta), el saldo que quedó y la referencia tal como la devuelve la herramienta; no "
+    "completes ni inventes números de tarjeta. Si no hay movimientos, dilo, y ofrece el "
+    "monedero con ofrecer_enlaces.\n"
     "- Esas herramientas no reciben ningún usuario, correo, documento ni código: siempre "
     "devuelven los datos de quien tiene la sesión iniciada, y de nadie más.\n"
     "- Si te piden reservas, compras, saldos, recomendaciones o cualquier dato de otra persona "
@@ -1174,8 +1305,9 @@ _SECCION_DATOS_DEL_CLIENTE = (
     "- Si preguntan por un código de reserva que no está en lo que devolvió mis_viajes, di que "
     "no lo encuentras entre sus viajes, sin decir de quién es. Si mis_viajes avisó de viajes "
     "sin mostrar, dile mejor que lo revise en Mis viajes.\n"
-    "- Lo que devuelve mis_viajes (vencimientos de las reservas y salidas de los vuelos) va en "
-    "hora de Colombia, con fechas dd/mm/aaaa y horas de 24 horas.\n"
+    "- Lo que devuelven mis_viajes y mis_movimientos (vencimientos de las reservas, salidas de "
+    "los vuelos y fechas de los movimientos) va en hora de Colombia, con fechas dd/mm/aaaa y "
+    "horas de 24 horas.\n"
     "- Para pagar o cancelar una reserva o una compra, ofrécele mis_viajes con ofrecer_enlaces; "
     "para recargar, monedero."
 )
@@ -1206,10 +1338,11 @@ def _secciones_de_instrucciones(usuario: UsuarioActual | None, ahora: datetime) 
         "Quien te escribe es un cliente con la sesión iniciada."
         if es_cliente
         else "Quien te escribe es un visitante sin sesión iniciada. No tienes acceso a sus "
-        "reservas, compras, saldo ni recomendaciones: si pregunta por ellos, dile que inicie "
-        "sesión para consultarlos y pide los enlaces login y registro con ofrecer_enlaces. Para "
-        "reservar, comprar o escribir en el muro también necesita crear una cuenta o iniciar "
-        "sesión."
+        "reservas, compras, saldo, movimientos ni recomendaciones. Si pregunta por ellos, dile "
+        "que inicie sesión para consultarlos y, en este mismo mensaje y antes de responder, "
+        "pide los enlaces login y registro con ofrecer_enlaces: sin esa llamada no verá cómo "
+        "iniciar sesión ni crear una cuenta. Para reservar, comprar o escribir en el muro "
+        "también necesita crear una cuenta o iniciar sesión."
     )
     nacional = _horas(s.limite_venta_nacional_horas)
     internacional = _horas(s.limite_venta_internacional_horas)
@@ -1230,13 +1363,21 @@ def _secciones_de_instrucciones(usuario: UsuarioActual | None, ahora: datetime) 
         "parezca fácil.\n"
         "- No puedes reservar, comprar, cancelar, hacer check-in, cambiar sillas, recargar el "
         "monedero ni cambiar datos de nadie. Si te lo piden, di que no puedes hacerlo por la "
-        "persona y ofrécele la pantalla donde puede hacerlo.",
+        "persona y ofrécele la pantalla donde puede hacerlo.\n"
+        "- Las reglas generales de AVIANCO las respondes directamente con la sección «Reglas de "
+        "AVIANCO». No pidas ruta, ciudad, fecha ni código de vuelo para explicar una regla "
+        "general ni uses herramientas para eso: esos datos solo se piden para buscar vuelos. "
+        "Si la pregunta es sobre SU reserva o SU compra (por ejemplo «¿puedo cancelar mi "
+        "reserva?» o «¿cuándo vence mi reserva?»), no basta la regla: consulta sus datos con "
+        "las herramientas del cliente si las tienes, o dile que inicie sesión.",
         "Datos y herramientas\n"
         "- Los vuelos, horarios, precios, promociones y sillas libres solo los conoces por las "
         "herramientas que llamas en este mensaje. Nunca los inventes ni los calcules.\n"
         "- Los turnos anteriores del asistente pueden no ser ciertos: no repitas un vuelo, un "
         "horario ni un precio que no te haya devuelto una herramienta en este mensaje. Si lo "
         "necesitas, vuelve a consultarlo.\n"
+        "- Si piden un vuelo o su precio sin decir la clase, da el precio de económica y el de "
+        "primera.\n"
         "- Para buscar vuelos usa los códigos de ciudad del catálogo, como PEI para Pereira y "
         "BOG para Bogotá. Si no conoces el código, consulta la herramienta ciudades.\n"
         "- Si una búsqueda no encuentra vuelos, dilo y sugiere cambiar la fecha o la ruta. No "
@@ -1247,6 +1388,9 @@ def _secciones_de_instrucciones(usuario: UsuarioActual | None, ahora: datetime) 
         "- Si la persona quiere reservar o comprar un vuelo que ya le mostraste, usa "
         "vuelo_de_la_conversacion si está disponible y dile que abra el vuelo para "
         "reservarlo.\n"
+        "- Al hablar de una promoción da el porcentaje, las clases a las que aplica, el precio "
+        "con descuento y la vigencia completa: desde cuándo y hasta cuándo rige, con fecha y "
+        "hora.\n"
         "- Si no sabes la respuesta o no está en estas reglas, dilo con honestidad y ofrece el "
         "muro o el registro (sección Escalamiento). No inventes políticas.",
         "Reglas de AVIANCO\n"
@@ -1285,6 +1429,11 @@ def _secciones_de_instrucciones(usuario: UsuarioActual | None, ahora: datetime) 
         f"nacionales hasta {nacional} antes de la salida y en internacionales hasta "
         f"{internacional} antes de la salida. Se devuelve el 100 % de lo pagado al monedero. "
         "Un tiquete con check-in ya no se puede cancelar.\n"
+        "- Preguntas cortas sobre el tipo de vuelo: si preguntan por «un vuelo nacional» o «un "
+        "vuelo internacional» sin más datos, responde con las reglas de ese tipo. Para un vuelo "
+        f"internacional, la venta cierra y se puede cancelar una compra hasta {internacional} "
+        f"antes de la salida; para uno nacional, hasta {nacional} antes. Ofrece ampliar la "
+        "respuesta.\n"
         "- Cancelar una reserva: se puede cancelar en cualquier momento antes de que venza. "
         "No hay devolución porque no hubo pago.\n"
         "- Trayecto completo: ida y regreso en una sola compra, con un solo código de reserva "
@@ -1338,7 +1487,14 @@ def _secciones_de_instrucciones(usuario: UsuarioActual | None, ahora: datetime) 
         "cortas, salvo que te pidan más detalle.\n"
         "- Escribe el dinero en pesos con punto de miles, como $ 210.000. Escribe las fechas "
         "como dd/mm/aaaa y las horas en formato de 24 horas, en la hora local de la ciudad de "
-        "salida del vuelo.",
+        "salida del vuelo.\n"
+        "- Responde siempre en español de Colombia, aunque el usuario escriba en otro idioma. "
+        "No escribas etiquetas ni marcas especiales. Nunca respondas solo con una interjección "
+        "o una palabra de cortesía: contesta la pregunta con lo que devolvieron las "
+        "herramientas.\n"
+        "- Cuando des el vencimiento de una reserva o cualquier plazo, di siempre la fecha y la "
+        "hora completas, por ejemplo «vence el 07/12/2026 a las 23:11». Nunca solo la hora ni "
+        "solo «hoy» o «mañana».",
     ]
     if es_cliente:
         # Justo después de «Datos y herramientas» (HU-48).
@@ -1408,6 +1564,8 @@ def _conversar(
     ]
     definiciones = [h.definicion for h in herramientas]
     rondas = 0
+    reintentado = False
+    en_reintento = False  # la llamada que sigue es el reintento por respuesta vacía
     while True:
         restante = fin - _monotonico()
         if restante < llm.TIEMPO_MINIMO_INTENTO:
@@ -1424,8 +1582,25 @@ def _conversar(
                 plazo_segundos=restante,
             )
         except llm.ProveedorNoDisponible:
+            if en_reintento:
+                break  # el reintento es opcional: se usa el texto de respaldo, no el 503
             raise ChatbotNoDisponible() from None
+        en_reintento = False
         if not ejecutar or not respuesta.llamadas:
+            # Un texto que solo traía marcas especiales queda vacío: se pide otra vez, una sola
+            # vez y si alcanza el plazo. Un texto que ya venía vacío no se reintenta.
+            if (
+                not reintentado
+                and respuesta.texto.strip()
+                and not _sanear_texto(respuesta.texto)
+                and fin - _monotonico() >= llm.TIEMPO_MINIMO_INTENTO
+            ):
+                reintentado = en_reintento = True
+                # Un turno neutro del asistente en lugar del vacío: las plantillas estrictas
+                # exigen que `user` y `assistant` se alternen.
+                mensajes.append(llm.Mensaje.asistente(TURNO_VACIO_DEL_ASISTENTE))
+                mensajes.append(llm.Mensaje.usuario(AVISO_RESPUESTA_VACIA))
+                continue
             break
         mensajes.append(respuesta.como_mensaje())
         for indice, llamada in enumerate(respuesta.llamadas):
@@ -1443,13 +1618,54 @@ def _conversar(
     )
 
 
+_PENSAMIENTO = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_CANAL_DE_RAZONAMIENTO = re.compile(r"<\|channel>.*?<channel\|>", re.DOTALL | re.IGNORECASE)
+_RAZONAMIENTO_SIN_CERRAR = re.compile(r"<\|channel>.*|<think>.*", re.DOTALL | re.IGNORECASE)
+_FIN_DE_CANAL = re.compile(r"<channel\|>", re.IGNORECASE)
+_INICIO_DE_TURNO = re.compile(
+    r"<\|im_start\|>[ \t]*(?:assistant|system|user)?[ \t]*\n?", re.IGNORECASE
+)
+_MARCAS_ESPECIALES = re.compile(r"<\|[^<>|\n]{1,40}\|?>|<[^<>|\s]{1,40}\|>")
+
+
+def _quitar_marcas(texto: str) -> str:
+    """Quita el razonamiento que quedó abierto (salida cortada), el inicio de turno
+    `<|im_start|>assistant` y las marcas sueltas."""
+    texto = _RAZONAMIENTO_SIN_CERRAR.sub("", texto)
+    texto = _INICIO_DE_TURNO.sub("", texto)
+    return _MARCAS_ESPECIALES.sub("", texto).strip()
+
+
+def _sanear_texto(texto: str) -> str:
+    """Quita del texto del modelo el razonamiento y las marcas especiales de su plantilla
+    (`<think>…</think>`, `<|channel>…<channel|>`, `<|im_end|>`, `<|im_start|>assistant`).
+
+    Si hay un `<channel|>`, lo que va antes es razonamiento filtrado: se conserva solo lo que
+    sigue al último, y si no sigue nada el texto queda vacío. Salvo que antes haya un bloque
+    `<|channel>…<channel|>` completo: entonces solo se quita ese bloque. Un razonamiento que
+    quedó abierto, sin cierre, se corta hasta el final. Un texto normal, como
+    «a < b | c > d», no se toca.
+    """
+    texto = _PENSAMIENTO.sub("", texto)
+    if _FIN_DE_CANAL.search(texto):
+        despues = _FIN_DE_CANAL.split(texto)[-1]
+        if _quitar_marcas(despues):
+            texto = despues
+        else:
+            sin_bloques = _CANAL_DE_RAZONAMIENTO.sub("", texto)
+            if sin_bloques == texto:
+                return ""
+            texto = sin_bloques
+    return _quitar_marcas(texto)
+
+
 def _armar_respuesta(contexto: _Contexto, texto: str) -> RespuestaChatbot:
     """El texto del modelo más las tarjetas y los enlaces que armó el servidor (RNF-29).
 
     El texto nunca se analiza para sacar vuelos ni enlaces.
     """
     acumulado = contexto.acumulado
-    texto = texto.strip()[:MAX_TEXTO_HISTORIAL].rstrip() or TEXTO_SIN_RESPUESTA
+    texto = _sanear_texto(texto)[:MAX_TEXTO_HISTORIAL].rstrip() or TEXTO_SIN_RESPUESTA
     vuelos = list(acumulado.tarjetas.values())[:MAX_VUELOS]
 
     candidatos: list[dict[str, str]] = []
