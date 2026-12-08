@@ -1,0 +1,59 @@
+# Sobreescritura de producción (issue #283). Se usa junto al compose de desarrollo:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# No publica Postgres ni el backend, quita la recarga en caliente y el código montado, y sirve el
+# frontend compilado (frontend/dist) desde Caddy, que además pone HTTPS. Guía: docs/despliegue.md.
+services:
+  db:
+    ports: !reset []
+    restart: unless-stopped
+
+  mailpit:
+    # La bandeja no es pública: solo se ve por un túnel SSH (ssh -L 8025:127.0.0.1:8025 …).
+    ports: !override
+      - "127.0.0.1:8025:8025"
+    restart: unless-stopped
+
+  backend:
+    ports: !reset []
+    restart: unless-stopped
+    # Sin --reload y con 2 procesos. El código sale de la imagen, no de un volumen.
+    command:
+      - sh
+      - -c
+      - >-
+        uv run alembic upgrade head
+        && uv run python -m app.seed
+        && uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+        --proxy-headers --forwarded-allow-ips "$${FORWARDED_ALLOW_IPS}"
+    volumes: !override
+      - archivos:/data/archivos
+
+  # El servidor de Vite es de desarrollo: no arranca con `up`. Sirve para compilar una vez:
+  #   docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm --no-deps \
+  #     frontend npm run build
+  frontend:
+    profiles: ["compilar"]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      # Un dominio (o <ip>.sslip.io) da HTTPS automático. `:80` sirve solo http, sin cifrar.
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./frontend/dist:/srv:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  caddy-data:
+  caddy-config:
