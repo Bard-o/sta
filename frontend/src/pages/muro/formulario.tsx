@@ -47,7 +47,11 @@ export function FormularioMensaje({
 
   useEffect(() => {
     if (!enfocar) return;
-    formulario.current?.querySelector("textarea")?.scrollIntoView?.({ block: "center" });
+    // `enfocar` llega cuando ya cargaron los mensajes del muro: antes, estos empujaban el campo
+    // hacia abajo y quedaba casi fuera de la pantalla (#277). El foco no desplaza la vista.
+    const campo = formulario.current?.querySelector("textarea");
+    campo?.focus({ preventScroll: true });
+    campo?.scrollIntoView?.({ block: "center" });
   }, [enfocar]);
 
   const form = useForm<Entrada, unknown, Datos>({
@@ -104,7 +108,6 @@ export function FormularioMensaje({
           <CampoArea<Entrada>
             name="texto"
             label="Mensaje"
-            autoFocus={enfocar}
             placeholder="Cuéntanos qué pasó e incluye el código de vuelo o de reserva si aplica."
           />
 
