@@ -306,15 +306,8 @@ def _contexto(db: Session, filas: list[RegistroAuditoria]) -> _Contexto:
 
 
 def _clientes_de_mensajes(muro_service: Any, db: Session, mensaje_ids: set[int]) -> dict[int, int]:
-    """Mensaje del muro -> cliente dueño, con la función pública de `muro.service`.
-
-    La función llega con el contrato de la iteración 4 (@pandi-5). Mientras no esté, el
-    «Objeto» de `muro.responder` cae al formato genérico.
-    """
-    if not mensaje_ids:
-        return {}
-    funcion = getattr(muro_service, "clientes_de_mensajes", None)
-    return funcion(db, sorted(mensaje_ids)) if funcion is not None else {}
+    """Mensaje del muro -> cliente dueño, con la función pública de `muro.service`."""
+    return muro_service.clientes_de_mensajes(db, sorted(mensaje_ids)) if mensaje_ids else {}
 
 
 def _a_registro(fila: RegistroAuditoria, contexto: _Contexto) -> RegistroVisto:

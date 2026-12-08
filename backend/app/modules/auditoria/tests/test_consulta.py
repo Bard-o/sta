@@ -13,7 +13,6 @@ from sqlalchemy.orm import Session
 from app.core.security import Rol
 from app.core.testing import CONTRASENA_TEST
 from app.modules.auditoria.models import RegistroAuditoria
-from app.modules.muro import service as muro_service
 from app.modules.muro.tests.fabricas import cliente_muro, mensaje_muro
 from app.modules.vuelos.tests.fabricas import crear_vuelo
 
@@ -399,9 +398,9 @@ def test_hu50_muro_responder_muestra_el_muro_del_cliente(
     db: Session,
     client: TestClient,
     crear_usuario: Callable[..., Any],
-    monkeypatch,
 ):
-    """HU-50: la respuesta del muro se muestra como «Muro de {cliente}», recortada a 80."""
+    """HU-50: la respuesta del muro se muestra como «Muro de {cliente}», recortada a 80. Usa la
+    función real de `muro`: un parche la dejaba faltar sin que ningún test fallara (#278)."""
     admin = crear_usuario(Rol.ADMIN, nombre_usuario="cruiz")
     cliente = cliente_muro(db, crear_usuario, nombre_usuario="lauragomez")
     mensaje = mensaje_muro(db, cliente.id)
@@ -413,13 +412,6 @@ def test_hu50_muro_responder_muestra_el_muro_del_cliente(
         entidad="mensaje_muro",
         entidad_id=mensaje.id,
         despues={"respuesta_id": 1, "texto": texto},
-    )
-    # La función pública de `muro` llega con el contrato de la iteración 4 (@pandi-5).
-    monkeypatch.setattr(
-        muro_service,
-        "clientes_de_mensajes",
-        lambda _db, _ids: {mensaje.id: cliente.id},
-        raising=False,
     )
     _entrar(client, admin)
 

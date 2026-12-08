@@ -128,3 +128,19 @@ def test_hu42_un_cliente_inexistente_o_que_no_es_cliente_responde_404(
 
     assert inexistente.value.mensaje == "El cliente no existe."
     assert no_es_cliente.value.mensaje == "El cliente no existe."
+
+
+def test_hu50_clientes_de_mensajes_devuelve_el_cliente_de_cada_mensaje(
+    db: Session, crear_usuario: Any
+):
+    """HU-50: mensaje -> cliente dueño; un id que no existe no aparece y sin ids no consulta."""
+    laura = cliente_muro(db, crear_usuario, nombre_usuario="lauragomez")
+    pedro = cliente_muro(db, crear_usuario, nombre_usuario="pedrosalas")
+    de_laura = mensaje_muro(db, laura.id)
+    de_pedro = mensaje_muro(db, pedro.id)
+
+    assert service.clientes_de_mensajes(db, [de_laura.id, de_pedro.id, 999_999]) == {
+        de_laura.id: laura.id,
+        de_pedro.id: pedro.id,
+    }
+    assert service.clientes_de_mensajes(db, []) == {}
