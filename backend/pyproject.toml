@@ -37,6 +37,8 @@ ignore = [
 "app/modules/reservas/tests/test_sillas.py" = ["S311"]
 # Datos sintéticos reproducibles con semilla para la prueba de carga; no es criptografía.
 "scripts/carga/sembrar.py" = ["S311"]
+# Datos de demostración reproducibles con semilla; no es criptografía.
+"scripts/demo/sembrar.py" = ["S311"]
 "app/core/testing.py" = ["S105", "S106"]
 
 [tool.pytest.ini_options]
