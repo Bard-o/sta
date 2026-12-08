@@ -5,6 +5,7 @@ mensajes y las respuestas no se editan ni se borran. Ninguna función hace commi
 transacción de quien llama (RNF-17), que en los endpoints es el router.
 """
 
+from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta
 from html import escape
 from zoneinfo import ZoneInfo
@@ -154,6 +155,22 @@ def obtener_muro_de_cliente(
         pagina=pagina,
         por_pagina=por_pagina,
     )
+
+
+def clientes_de_mensajes(db: Session, mensaje_ids: Iterable[int]) -> dict[int, int]:
+    """Mensaje del muro -> id del cliente dueño (HU-50, para mostrar «Muro de {cliente}»).
+
+    Los ids que no existen no aparecen en el resultado.
+    """
+    ids = sorted(set(mensaje_ids))
+    if not ids:
+        return {}
+    filas = db.execute(
+        select(models.MensajeMuro.id, models.MensajeMuro.cliente_id).where(
+            models.MensajeMuro.id.in_(ids)
+        )
+    )
+    return {mensaje_id: cliente_id for mensaje_id, cliente_id in filas}
 
 
 def responder_mensaje(

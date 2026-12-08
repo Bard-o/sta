@@ -351,6 +351,20 @@ describe("S27 · Escalamiento desde el chatbot (HU-49)", () => {
     desplazar.mockRestore();
   });
 
+  it("HU-49: el desplazamiento ocurre después de cargar los mensajes", async () => {
+    const mensajesVisibles: boolean[] = [];
+    const desplazar = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {
+      mensajesVisibles.push(screen.queryByText("Tú, 28/09/2026 19:02") !== null);
+    });
+    responderApi(base());
+    abrir("/muro?escribir=1");
+
+    await screen.findByText("Tú, 28/09/2026 19:02");
+    await waitFor(() => expect(desplazar).toHaveBeenCalled());
+    expect(mensajesVisibles).toEqual([true]);
+    desplazar.mockRestore();
+  });
+
   it("HU-49: sin el parámetro, el muro no roba el foco", async () => {
     responderApi(base());
     abrir();

@@ -71,7 +71,11 @@ export function MuroPage() {
           )}
         </section>
 
-        <FormularioMensaje onPublicado={() => cambiarPagina(1)} enfocar={escribir} />
+        {/* El desplazamiento espera a que cargue el muro: los mensajes empujan el campo hacia abajo. */}
+        <FormularioMensaje
+          onPublicado={() => cambiarPagina(1)}
+          enfocar={escribir && !muro.isPending}
+        />
       </div>
     </div>
   );
