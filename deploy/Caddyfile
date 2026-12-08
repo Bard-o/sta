@@ -1,0 +1,24 @@
+# Proxy de producción (issue #283). SITE_ADDRESS viene del .env: un dominio, <ip>.sslip.io o :80.
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	# La API y el frontend comparten origen, como con el proxy de Vite: la cookie de sesión no
+	# necesita CORS. Caddy manda X-Forwarded-For con la IP del navegador (RNF-13); el backend
+	# solo le cree a las IP de la red de compose (FORWARDED_ALLOW_IPS).
+	handle /api/* {
+		reverse_proxy backend:8000
+	}
+
+	# El frontend compilado; cualquier ruta del cliente vuelve a index.html.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}
